@@ -26,3 +26,34 @@ print(rul.head())
 
 print("\nTRAINING ENGINES:", train["unit_id"].nunique())
 print("TEST ENGINES:", test["unit_id"].nunique())
+
+print("\nMISSING VALUES")
+print("Training:", train.isnull().sum().sum())
+print("Testing:", test.isnull().sum().sum())
+print("RUL:", rul.isnull().sum().sum())
+
+print("\nDUPLICATE ROWS:")
+print("Training:", train.duplicated().sum())
+print("Testing:", test.duplicated().sum())
+print("RUL:", rul.duplicated().sum())
+
+print("\nCHECK ENGINE-CYCLE CONSISTENCY")
+print("Training:", train["unit_id"].nunique())
+print("Testing:", test["unit_id"].nunique())  #The output of 100 for both datasets means that each contains 100 distinct engine IDs.
+
+print("\nREPEATED ENGINE-CYCLE COMBINATION")
+print("Training:", train.duplicated(subset = ['unit_id', 'cycle']).sum())
+print("Testing:", test.duplicated(subset = ['unit_id', 'cycle']).sum())
+
+print("\nMAXIMUM / MINIMUM CYCLES")
+print("\nTraining")  
+print("Maximum Cycle:")
+print(train.groupby("unit_id")['cycle'].max())
+print("\nMinimum Cycle:")
+print(train.groupby("unit_id")['cycle'].min())
+
+print("\nTesting")  
+print("Maximum Cycle:")
+print(test.groupby("unit_id")['cycle'].max())
+print("\nMinimum Cycle:")
+print(test.groupby("unit_id")['cycle'].min())
