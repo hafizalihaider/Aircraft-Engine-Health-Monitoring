@@ -1,15 +1,21 @@
+
 import pandas as pd
+import joblib
+from pathlib import Path
 from sklearn.model_selection import GroupShuffleSplit
-from sklearn.linear_model import LinearRegression
-from sklearn.ensemble import RandomForestRegressor
-from sklearn.metrics import mean_absolute_error, root_mean_squared_error
 from src.engine import Engine
 from src.engine_cycle import EngineCycle
 from src.rul_predictor import RULPredictor
+from src.health_monitor import HealthMonitor
 
 columns = ["unit_id", "cycle"] + [f"setting_{i}" for i in range(1, 4)] + [f"sensor_{i}" for i in range(1, 22)]
 sensor_columns = columns[5:]
 setting_columns = columns[2:5]
+subsets = ["FD001", "FD002", "FD003", "FD004"]
+
+dataset_dir = Path("dataset/CMAPSSData")
+model_dir = Path("models")
+
 
 def load_engines(df):
     engines = {}
@@ -23,18 +29,21 @@ def load_engines(df):
         engines[int(unit_id)] = engine
     return engines
 
+
 datasets = {}
 
-for fd in ["FD001", "FD002", "FD003", "FD004"]:
-    train_df = pd.read_csv(f"dataset/CMAPSSData/train_{fd}.txt", sep=r"\s+", header=None, names=columns)
-    test_df = pd.read_csv(f"dataset/CMAPSSData/test_{fd}.txt", sep=r"\s+", header=None, names=columns)
-    rul_df = pd.read_csv(f"dataset/CMAPSSData/RUL_{fd}.txt", sep=r"\s+", header=None)
+for fd in subsets:
+    train_df = pd.read_csv(dataset_dir / f"train_{fd}.txt", sep=r"\s+", header=None, names=columns)
+    test_df = pd.read_csv(dataset_dir / f"test_{fd}.txt", sep=r"\s+", header=None, names=columns)
+    rul_df = pd.read_csv(dataset_dir / f"RUL_{fd}.txt", sep=r"\s+", header=None)
 
-    train_df["RUL"] = train_df.groupby("unit_id")["cycle"].transform("max") - train_df["cycle"]
+    train_df["RUL"] = (train_df.groupby("unit_id")["cycle"].transform("max") - train_df["cycle"]).clip(upper=125)
 
     train_engines = load_engines(train_df)
     test_engines = load_engines(test_df)
-    test_rul = {i + 1: int(value) for i, value in enumerate(rul_df.iloc[:, 0])}
+
+    test_unit_ids = sorted(test_df["unit_id"].unique())
+    test_rul = dict(zip(test_unit_ids, rul_df.iloc[:, 0].astype(int)))
 
     if len(test_engines) != len(test_rul):
         raise ValueError(f"Test engine and RUL count mismatch in {fd}")
@@ -56,7 +65,7 @@ for fd in ["FD001", "FD002", "FD003", "FD004"]:
 
 ml_data = {}
 
-for fd in ["FD001", "FD002", "FD003", "FD004"]:
+for fd in subsets:
     train_df = datasets[fd]["train_df"]
     test_df = datasets[fd]["test_df"]
 
@@ -72,7 +81,6 @@ for fd in ["FD001", "FD002", "FD003", "FD004"]:
     y_val = y.iloc[val_idx]
 
     X_test = test_df[["cycle"] + setting_columns + sensor_columns]
-    test_rul = datasets[fd]["test_rul"]
 
     train_engine_ids = set(train_df.iloc[train_idx]["unit_id"])
     val_engine_ids = set(train_df.iloc[val_idx]["unit_id"])
@@ -86,7 +94,7 @@ for fd in ["FD001", "FD002", "FD003", "FD004"]:
         "y_train": y_train,
         "y_val": y_val,
         "X_test": X_test,
-        "test_rul": test_rul
+        "test_rul": datasets[fd]["test_rul"]
     }
 
     print(f"\n{fd} ML Data")
@@ -96,94 +104,22 @@ for fd in ["FD001", "FD002", "FD003", "FD004"]:
     print("Training engines:", len(train_engine_ids))
     print("Validation engines:", len(val_engine_ids))
     print("Test engines:", len(datasets[fd]["test_engines"]))
-    print("Test RUL values:", len(test_rul))
+    print("Test RUL values:", len(datasets[fd]["test_rul"]))
     print("Overlapping train/validation engines:", len(train_engine_ids & val_engine_ids))
 
-predictors = {}
 
 predictors = {}
 
-for fd in ["FD001", "FD002", "FD003", "FD004"]:
-    predictor = RULPredictor(LinearRegression())
-    predictor.train(ml_data[fd]["X_train"], ml_data[fd]["y_train"])
-    predictors[fd] = predictor
+for fd in subsets:
+    model_path = model_dir / f"{fd}_capped125_random_forest.joblib"
 
-for fd in predictors:
-    print(f"{fd} predictor:", type(predictors[fd]).__name__)
+    if not model_path.exists():
+        raise FileNotFoundError(f"Model not found: {model_path}")
 
-for fd in predictors:
-    predictor = predictors[fd]
-    X_val = ml_data[fd]["X_val"]
-    y_val = ml_data[fd]["y_val"]
+    predictors[fd] = joblib.load(model_path)
 
-    predictions = predictor.predict(X_val)
-
-    mae = mean_absolute_error(y_val, predictions)
-    rmse = root_mean_squared_error(y_val, predictions)
-
-    print(f"\n{fd}")
-    print("MAE:", mae)
-    print("RMSE:", rmse)
+    print(fd, "model loaded:", type(predictors[fd]).__name__)
 
 
-rf_predictors = {}
-
-for fd in ["FD001", "FD002", "FD003", "FD004"]:
-    predictor = RULPredictor(RandomForestRegressor(n_estimators=100, random_state=42))
-    predictor.train(ml_data[fd]["X_train"], ml_data[fd]["y_train"])
-    rf_predictors[fd] = predictor
-
-for fd in rf_predictors:
-    predictor = rf_predictors[fd]
-    X_val = ml_data[fd]["X_val"]
-    y_val = ml_data[fd]["y_val"]
-
-    predictions = predictor.predict(X_val)
-
-    mae = mean_absolute_error(y_val, predictions)
-    rmse = root_mean_squared_error(y_val, predictions)
-
-    print(f"\n{fd} Random Forest")
-    print("MAE:", mae)
-    print("RMSE:", rmse)
-
-
-
-results = {}
-
-for fd in ["FD001", "FD002", "FD003", "FD004"]:
-    linear_predictions = predictors[fd].predict(ml_data[fd]["X_val"])
-    rf_predictions = rf_predictors[fd].predict(ml_data[fd]["X_val"])
-
-    results[fd] = {
-        "Linear Regression MAE": mean_absolute_error(ml_data[fd]["y_val"], linear_predictions),
-        "Linear Regression RMSE": root_mean_squared_error(ml_data[fd]["y_val"], linear_predictions),
-        "Random Forest MAE": mean_absolute_error(ml_data[fd]["y_val"], rf_predictions),
-        "Random Forest RMSE": root_mean_squared_error(ml_data[fd]["y_val"], rf_predictions)
-    }
-
-for fd in results:
-    print(f"\n{fd}")
-    for metric, value in results[fd].items():
-        print(f"{metric}: {value:.2f}")
-
-
-test_results = {}
-
-for fd in ["FD001", "FD002", "FD003", "FD004"]:
-    test_df = datasets[fd]["test_df"]
-    last_cycles = test_df.groupby("unit_id").tail(1).sort_values("unit_id")
-
-    X_test = last_cycles[["cycle"] + setting_columns + sensor_columns]
-    y_test = pd.Series([datasets[fd]["test_rul"][unit_id] for unit_id in last_cycles["unit_id"]])
-
-    predictions = rf_predictors[fd].predict(X_test)
-
-    mae = mean_absolute_error(y_test, predictions)
-    rmse = root_mean_squared_error(y_test, predictions)
-
-    test_results[fd] = {"MAE": mae, "RMSE": rmse}
-
-    print(f"\n{fd} Test Evaluation")
-    print("MAE:", mae)
-    print("RMSE:", rmse)
+if __name__ == "__main__":
+    print("\nDataset, OOP objects, ML data and trained models loaded successfully.")
