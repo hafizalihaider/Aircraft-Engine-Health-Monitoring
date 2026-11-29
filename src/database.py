@@ -3,6 +3,7 @@ import sqlite3
 from pathlib import Path
 import math
 from numbers import Real
+from contextlib import closing
 
 class Database:
     def __init__(self, db_path="database/prediction_history.db"):
@@ -11,19 +12,20 @@ class Database:
         self.create_table()
 
     def create_table(self):
-        with sqlite3.connect(self.db_path) as connection:
-            connection.execute("""
-                CREATE TABLE IF NOT EXISTS predictions (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    subset TEXT NOT NULL,
-                    unit_id INTEGER NOT NULL,
-                    cycle INTEGER NOT NULL,
-                    predicted_rul REAL NOT NULL,
-                    status TEXT NOT NULL,
-                    recommendation TEXT NOT NULL,
-                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                )
-            """)
+        with closing(sqlite3.connect(self.db_path)) as connection:
+            with connection:
+                connection.execute("""
+                    CREATE TABLE IF NOT EXISTS predictions (
+                        id INTEGER PRIMARY KEY AUTOINCREMENT,
+                        subset TEXT NOT NULL,
+                        unit_id INTEGER NOT NULL,
+                        cycle INTEGER NOT NULL,
+                        predicted_rul REAL NOT NULL,
+                        status TEXT NOT NULL,
+                        recommendation TEXT NOT NULL,
+                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                    )
+                """)
 
 
 
@@ -58,12 +60,15 @@ class Database:
         """
 
         try:
-            with sqlite3.connect(self.db_path) as connection:
-                cursor = connection.execute(
-                    query,
-                    (subset, unit_id, cycle, float(predicted_rul), status, recommendation)
-                )
-                return cursor.lastrowid
+            with closing(sqlite3.connect(self.db_path)) as connection:
+                with connection:
+                    cursor = connection.execute(
+                        query,
+                        (subset, unit_id, cycle, float(predicted_rul), status, recommendation)
+                    )
+                    record_id = cursor.lastrowid
+
+            return record_id
 
         except sqlite3.Error as error:
             raise RuntimeError("Failed to save prediction") from error
@@ -86,7 +91,7 @@ class Database:
         """
 
         try:
-            with sqlite3.connect(self.db_path) as connection:
+            with closing(sqlite3.connect(self.db_path)) as connection:
                 return connection.execute(query, (limit,)).fetchall()
 
         except sqlite3.Error as error:
