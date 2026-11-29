@@ -52,4 +52,4 @@ Important engineering standards
 - Split training and validation data by engine, not randomly by individual rows.
 - Do not claim FD001 performance proves generalization to FD002–FD004.
 - Use Git branches and meaningful commits throughout development.
-Our current position: Day 10
+Our current position: Day 15
