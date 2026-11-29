@@ -1,5 +1,6 @@
 
 from pathlib import Path
+from contextlib import closing
 import joblib
 import pandas as pd
 import sqlite3
@@ -23,7 +24,7 @@ columns = (
 database = Database("database/integration_test.db")
 maintenance_manager = MaintenanceManager()
 
-with sqlite3.connect(database.db_path) as connection:
+with closing(sqlite3.connect(database.db_path)) as connection:
     initial_count = connection.execute(
         "SELECT COUNT(*) FROM predictions"
     ).fetchone()[0]
@@ -86,7 +87,7 @@ for subset in ["FD001", "FD002", "FD003", "FD004"]:
     total_engines += subset_count
     print(f"{subset}: {subset_count} engines integrated successfully")
 
-with sqlite3.connect(database.db_path) as connection:
+with closing(sqlite3.connect(database.db_path)) as connection:
     final_count = connection.execute(
         "SELECT COUNT(*) FROM predictions"
     ).fetchone()[0]
