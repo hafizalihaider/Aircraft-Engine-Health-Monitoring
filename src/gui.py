@@ -9,11 +9,10 @@ PROJECT_DIR = Path(__file__).resolve().parent.parent
 if str(PROJECT_DIR) not in sys.path:
     sys.path.insert(0, str(PROJECT_DIR))
 
-from main import get_engine_catalog, predict_engine
 from src.turbofan_viewer import TurbofanViewer
 from matplotlib.figure import Figure
 from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
-
+from main import get_engine_catalog, predict_engine, get_prediction_history
 
 class AircraftHealthMonitorGUI:
     BG = "#172229"
@@ -225,6 +224,21 @@ class AircraftHealthMonitorGUI:
             font=("Segoe UI", 9, "bold")
         ).pack(side="left", padx=12)
 
+        tk.Button(
+            right,
+            text="PREDICTION HISTORY",
+            command=self.open_prediction_history,
+            bg=self.CYAN,
+            fg=self.PANEL_DARK,
+            activebackground=self.GREEN,
+            activeforeground=self.PANEL_DARK,
+            font=("Segoe UI", 9, "bold"),
+            relief="flat",
+            cursor="hand2",
+            padx=10,
+            pady=5
+        ).pack(side="right", padx=(12, 0))
+
     def build_engine_panel(self, parent):
         panel = self.panel(parent, "ENGINE ANALYSIS / C-MAPSS DATA")
         panel.grid(row=0, column=0, sticky="nsew", padx=(0, 4))
@@ -265,9 +279,51 @@ class AircraftHealthMonitorGUI:
         )
         self.analyze_button.pack(side="left")
 
+        self.reset_button = tk.Button(
+            top,
+            text="RESET",
+            bg=self.BORDER,
+            fg=self.TEXT,
+            activebackground=self.PANEL_DARK,
+            relief="flat",
+            font=("Segoe UI", 8, "bold"),
+            cursor="hand2",
+            command=self.reset_dashboard
+        )
+        self.reset_button.pack(side="left", padx=5)
+
         model_path = PROJECT_DIR / "assets" / "engine" / "turbofan.glb"
         self.viewer = TurbofanViewer(panel, model_path)
         self.viewer.pack(fill="both", expand=True, padx=5, pady=(0, 5))
+
+    def reset_dashboard(self):
+        self.current_sensor_history = []
+
+        self.header_target.config(text="TARGET: ENGINE 001")
+        self.draw_rul_ring(None)
+
+        self.health_status_label.config(text="SENSOR HISTORY: —")
+        self.rul_detail_label.config(text="Awaiting engine analysis")
+
+        self.alert_status.config(text="AWAITING ANALYSIS", fg=self.MUTED)
+        self.alert_detail.config(text="Maintenance status will appear after analysis.")
+
+        self.increasing_label.config(text="Increasing sensors: —")
+        self.decreasing_label.config(text="Decreasing sensors: —")
+        self.stable_label.config(text="Stable sensors: —")
+
+        self.maintenance_text.config(text="Awaiting engine analysis.")
+
+        for label in self.maintenance_steps:
+            label.config(text="Awaiting analysis")
+
+        self.telemetry_text.config(state="normal")
+        self.telemetry_text.delete("1.0", "end")
+        self.telemetry_text.config(state="disabled")
+
+        self.update_sensor_plot([], self.selected_sensor.get())
+
+        self.log("Dashboard reset. Awaiting new analysis.", self.CYAN)
 
     def build_health_panel(self, parent):
         panel = self.panel(parent, "RUL ASSESSMENT / ENGINE HEALTH")
@@ -733,6 +789,101 @@ class AircraftHealthMonitorGUI:
                 self.current_sensor_history,
                 self.selected_sensor.get()
             )
+
+    def open_prediction_history(self):
+        history_window = tk.Toplevel(self.root)
+        history_window.title("AERIS | Prediction History")
+        history_window.geometry("1050x500")
+        history_window.configure(bg=self.BG)
+
+        header = tk.Frame(history_window, bg=self.PANEL_DARK)
+        header.pack(fill="x", padx=10, pady=10)
+
+        tk.Label(
+            header,
+            text="PREDICTION HISTORY",
+            bg=self.PANEL_DARK,
+            fg=self.TEXT,
+            font=("Segoe UI", 13, "bold")
+        ).pack(side="left", padx=10, pady=10)
+
+        ttk.Button(
+            header,
+            text="REFRESH",
+            command=lambda: self.refresh_prediction_history(tree, empty_label)
+        ).pack(side="right", padx=10)
+
+        columns = ("timestamp", "subset", "unit_id", "cycle", "rul", "status")
+
+        tree = ttk.Treeview(
+            history_window,
+            columns=columns,
+            show="headings",
+            height=16
+        )
+
+        headings = {
+            "timestamp": "TIMESTAMP",
+            "subset": "DATASET",
+            "unit_id": "ENGINE ID",
+            "cycle": "CYCLE",
+            "rul": "PREDICTED RUL",
+            "status": "MAINTENANCE STATUS"
+        }
+
+        widths = {
+            "timestamp": 180,
+            "subset": 100,
+            "unit_id": 100,
+            "cycle": 100,
+            "rul": 140,
+            "status": 220
+        }
+
+        for column in columns:
+            tree.heading(column, text=headings[column])
+            tree.column(column, width=widths[column], anchor="center")
+
+        tree.pack(fill="both", expand=True, padx=10, pady=5)
+
+        scrollbar = ttk.Scrollbar(history_window, orient="vertical", command=tree.yview)
+        scrollbar.pack(side="right", fill="y")
+        tree.configure(yscrollcommand=scrollbar.set)
+
+        empty_label = tk.Label(
+            history_window,
+            text="",
+            bg=self.BG,
+            fg=self.MUTED,
+            font=("Segoe UI", 10)
+        )
+        empty_label.pack(pady=5)
+
+        self.refresh_prediction_history(tree, empty_label)
+
+    def refresh_prediction_history(self, tree, empty_label):
+        for item in tree.get_children():
+            tree.delete(item)
+
+        try:
+            records = get_prediction_history(limit=100)
+
+            for record in records:
+                tree.insert("", "end", values=(
+                    record[7],
+                    record[1],
+                    record[2],
+                    record[3],
+                    f"{record[4]:.2f}",
+                    record[5]
+                ))
+
+            empty_label.config(
+                text="No prediction records found." if not records else ""
+            )
+
+        except Exception as error:
+            empty_label.config(text=f"Failed to load history: {error}")
 
     def analyze_engine(self):
         selected_engine = self.engine_var.get()

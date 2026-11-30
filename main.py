@@ -133,6 +133,9 @@ def predict_engine(subset, unit_id):
         "record_id": record_id
     }
 
+def get_prediction_history(limit=100):
+    return database.get_prediction_history(limit)
+
 
 def launch_application():
     import tkinter as tk

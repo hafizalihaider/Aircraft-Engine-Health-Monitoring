@@ -1,63 +1,74 @@
 
 import sqlite3
-from pathlib import Path
 import math
+from pathlib import Path
 from numbers import Real
 from contextlib import closing
 
+
 class Database:
-    def __init__(self, db_path="database/prediction_history.db"):
-        self.db_path = Path(db_path)
+    VALID_SUBSETS = {"FD001", "FD002", "FD003", "FD004"}
+    VALID_STATUSES = {
+        "Critical",
+        "Severe Warning",
+        "Warning",
+        "Caution",
+        "Normal"
+    }
+
+    def __init__(self, db_path=None):
+        if db_path is None:
+            self.db_path = Path(__file__).resolve().parent / "database" / "prediction_history.db"
+        else:
+            self.db_path = Path(db_path).resolve()
+
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.create_table()
 
     def create_table(self):
-        with closing(sqlite3.connect(self.db_path)) as connection:
-            with connection:
-                connection.execute("""
-                    CREATE TABLE IF NOT EXISTS predictions (
-                        id INTEGER PRIMARY KEY AUTOINCREMENT,
-                        subset TEXT NOT NULL,
-                        unit_id INTEGER NOT NULL,
-                        cycle INTEGER NOT NULL,
-                        predicted_rul REAL NOT NULL,
-                        status TEXT NOT NULL,
-                        recommendation TEXT NOT NULL,
-                        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
-                    )
-                """)
+        query = """
+            CREATE TABLE IF NOT EXISTS predictions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                subset TEXT NOT NULL,
+                unit_id INTEGER NOT NULL CHECK(unit_id > 0),
+                cycle INTEGER NOT NULL CHECK(cycle > 0),
+                predicted_rul REAL NOT NULL CHECK(predicted_rul >= 0 AND predicted_rul <= 125),
+                status TEXT NOT NULL,
+                recommendation TEXT NOT NULL,
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+            )
+        """
 
-
+        try:
+            with closing(sqlite3.connect(self.db_path)) as connection:
+                with connection:
+                    connection.execute(query)
+        except sqlite3.Error as error:
+            raise RuntimeError("Failed to initialize prediction database.") from error
 
     def save_prediction(self, subset, unit_id, cycle, predicted_rul, status, recommendation):
-        if subset not in ["FD001", "FD002", "FD003", "FD004"]:
-            raise ValueError("Invalid dataset subset")
+        if not isinstance(subset, str) or subset not in self.VALID_SUBSETS:
+            raise ValueError("Invalid dataset subset.")
 
         for name, value in [("unit_id", unit_id), ("cycle", cycle)]:
-            if not isinstance(value, int) or isinstance(value, bool):
-                raise TypeError(f"{name} must be an integer")
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise TypeError(f"{name} must be an integer.")
             if value <= 0:
-                raise ValueError(f"{name} must be positive")
+                raise ValueError(f"{name} must be positive.")
 
         if isinstance(predicted_rul, bool) or not isinstance(predicted_rul, Real):
-            raise TypeError("Predicted RUL must be numerical")
+            raise TypeError("Predicted RUL must be numerical.")
+
+        predicted_rul = float(predicted_rul)
 
         if not math.isfinite(predicted_rul) or not 0 <= predicted_rul <= 125:
-            raise ValueError("Predicted RUL must be between 0 and 125")
+            raise ValueError("Predicted RUL must be finite and between 0 and 125.")
 
-        valid_statuses = {
-            "Critical",
-            "Severe Warning",
-            "Warning",
-            "Caution",
-            "Normal"
-        }
-
-        if status not in valid_statuses:
-            raise ValueError("Invalid maintenance status")
+        if not isinstance(status, str) or status not in self.VALID_STATUSES:
+            raise ValueError("Invalid maintenance status.")
 
         if not isinstance(recommendation, str) or not recommendation.strip():
-            raise ValueError("Recommendation cannot be empty")
+            raise ValueError("Recommendation cannot be empty.")
 
         query = """
             INSERT INTO predictions
@@ -70,23 +81,21 @@ class Database:
                 with connection:
                     cursor = connection.execute(
                         query,
-                        (subset, unit_id, cycle, float(predicted_rul), status, recommendation)
+                        (subset, unit_id, cycle, predicted_rul, status, recommendation.strip())
                     )
                     record_id = cursor.lastrowid
 
             return record_id
 
         except sqlite3.Error as error:
-            raise RuntimeError("Failed to save prediction") from error
-
-
+            raise RuntimeError("Failed to save prediction.") from error
 
     def get_prediction_history(self, limit=100):
-        if not isinstance(limit, int) or isinstance(limit, bool):
-            raise TypeError("Limit must be an integer")
+        if isinstance(limit, bool) or not isinstance(limit, int):
+            raise TypeError("Limit must be an integer.")
 
         if limit <= 0:
-            raise ValueError("Limit must be positive")
+            raise ValueError("Limit must be positive.")
 
         query = """
             SELECT id, subset, unit_id, cycle, predicted_rul,
@@ -101,4 +110,4 @@ class Database:
                 return connection.execute(query, (limit,)).fetchall()
 
         except sqlite3.Error as error:
-            raise RuntimeError("Failed to retrieve prediction history") from error
+            raise RuntimeError("Failed to retrieve prediction history.") from error

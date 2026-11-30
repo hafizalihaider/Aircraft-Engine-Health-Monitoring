@@ -1,23 +1,39 @@
+
 import math
 from numbers import Real
 
 class EngineCycle:
     def __init__(self, cycle_number, operating_settings, sensor_data):
-        if not isinstance(cycle_number, int) or isinstance(cycle_number, bool) or cycle_number <= 0:
-            raise ValueError("Cycle number must be a positive integer")
+        if isinstance(cycle_number, bool) or not isinstance(cycle_number, int):
+            raise TypeError("Cycle number must be an integer.")
+
+        if cycle_number <= 0:
+            raise ValueError("Cycle number must be positive.")
+
+        try:
+            operating_settings = tuple(operating_settings)
+            sensor_data = tuple(sensor_data)
+        except TypeError as error:
+            raise TypeError("Operating settings and sensor data must be iterable.") from error
 
         if len(operating_settings) != 3:
-            raise ValueError("Exactly 3 operating settings are required")
+            raise ValueError("Exactly 3 operating settings are required.")
 
         if len(sensor_data) != 21:
-            raise ValueError("Exactly 21 sensor measurements are required")
+            raise ValueError("Exactly 21 sensor values are required.")
 
-        if not all(isinstance(x, Real) and math.isfinite(x) for x in operating_settings + sensor_data):
-            raise ValueError("Measurements must contain finite numerical values")
+        values = operating_settings + sensor_data
+
+        for value in values:
+            if isinstance(value, bool) or not isinstance(value, Real):
+                raise TypeError("All settings and sensor values must be numeric.")
+
+            if not math.isfinite(value):
+                raise ValueError("Settings and sensor values must be finite.")
 
         self._cycle_number = cycle_number
-        self._operating_settings = tuple(operating_settings)
-        self._sensor_data = tuple(sensor_data)
+        self._operating_settings = operating_settings
+        self._sensor_data = sensor_data
 
     @property
     def cycle_number(self):
@@ -31,8 +47,17 @@ class EngineCycle:
     def sensor_data(self):
         return self._sensor_data
 
-    def get_sensor_data(self):
-        return self._sensor_data
+    def get_sensor_data(self, sensor_index=None):
+        if sensor_index is None:
+            return self._sensor_data
+
+        if isinstance(sensor_index, bool) or not isinstance(sensor_index, int):
+            raise TypeError("Sensor index must be an integer.")
+
+        if not 0 <= sensor_index < 21:
+            raise IndexError("Sensor index must be between 0 and 20.")
+
+        return self._sensor_data[sensor_index]
 
     def __str__(self):
-        return f"Engine Cycle: {self.cycle_number}"
+        return f"EngineCycle(cycle={self._cycle_number})"
