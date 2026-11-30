@@ -45,7 +45,13 @@ class Database:
         if not math.isfinite(predicted_rul) or not 0 <= predicted_rul <= 125:
             raise ValueError("Predicted RUL must be between 0 and 125")
 
-        valid_statuses = ["Critical", "Warning", "Normal monitoring"]
+        valid_statuses = {
+            "Critical",
+            "Severe Warning",
+            "Warning",
+            "Caution",
+            "Normal"
+        }
 
         if status not in valid_statuses:
             raise ValueError("Invalid maintenance status")

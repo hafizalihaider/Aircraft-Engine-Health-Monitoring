@@ -20,7 +20,7 @@ dataset_dir = project_dir / "dataset" / "CMAPSSData"
 model_dir = project_dir / "models"
 
 maintenance_manager = MaintenanceManager()
-database = Database()
+database = Database(project_dir / "database" / "prediction_history.db")
 
 
 def load_engine(df, unit_id):
@@ -134,11 +134,14 @@ def predict_engine(subset, unit_id):
     }
 
 
+def launch_application():
+    import tkinter as tk
+    from src.gui import AircraftHealthMonitorGUI
+
+    root = tk.Tk()
+    app = AircraftHealthMonitorGUI(root)
+    root.mainloop()
+
+
 if __name__ == "__main__":
-    result = predict_engine("FD001", 1)
-
-    for key, value in result.items():
-        if key != "sensor_history":
-            print(f"{key}: {value}")
-
-    print(f"sensor_history_records: {len(result['sensor_history'])}")
+    launch_application()
