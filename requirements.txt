@@ -1,5 +1,9 @@
-pandas==3.0.5
+# Aircraft Engine Health Monitoring System
+# Verified installed package versions
+
 numpy==2.4.2
+pandas==3.0.5
 scikit-learn==1.9.0
 joblib==1.5.3
 matplotlib==3.10.8
+vtk==9.7.2
