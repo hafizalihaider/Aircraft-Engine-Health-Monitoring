@@ -1,23 +1,19 @@
-from sklearn.linear_model import LinearRegression
-from sklearn.ensemble import RandomForestRegressor
-from src.rul_predictor import RULPredictor
-from train_model import load_dataset, prepare_data, evaluate_model, subsets
+
+from train_model import load_dataset, prepare_data, compare_models, subsets
+
+print("C-MAPSS model comparison")
+print("Selection criterion: lowest validation MAE; RMSE breaks ties")
 
 for fd in subsets:
-    print(f"\nComparing models on {fd}...")
+    print(f"\n{'=' * 45}\n{fd}\n{'=' * 45}")
 
-    train_df, test_df, test_rul = load_dataset(fd)
+    train_df, _, _ = load_dataset(fd)
     X_train, X_val, y_train, y_val = prepare_data(train_df)
 
-    models = {
-        "Linear Regression": LinearRegression(),
-        "Random Forest": RandomForestRegressor(n_estimators=100, random_state=42, n_jobs=-1)
-    }
+    results, best_model_name = compare_models(X_train, X_val, y_train, y_val)
 
-    for name, model in models.items():
-        predictor = RULPredictor(model)
-        predictor.train(X_train, y_train)
+    print("\nValidation results:")
+    for name, scores in results.items():
+        print(f"{name}: MAE={scores['mae']:.2f}, RMSE={scores['rmse']:.2f}")
 
-        mae, rmse = evaluate_model(predictor, X_val, y_val)
-
-        print(f"{name}: MAE = {mae:.2f}, RMSE = {rmse:.2f}")
+    print(f"\nBest validation model: {best_model_name}")

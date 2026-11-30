@@ -1,12 +1,18 @@
 
 import pandas as pd
 import joblib
-from pathlib import Path
 import numpy as np
+from pathlib import Path
 from sklearn.model_selection import GroupShuffleSplit
+from sklearn.linear_model import LinearRegression
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.metrics import mean_absolute_error, root_mean_squared_error
 from src.rul_predictor import RULPredictor
+
+PROJECT_DIR = Path(__file__).resolve().parent
+DATASET_DIR = PROJECT_DIR / "dataset" / "CMAPSSData"
+MODEL_DIR = PROJECT_DIR / "models"
+MODEL_DIR.mkdir(parents=True, exist_ok=True)
 
 columns = ["unit_id", "cycle"] + [f"setting_{i}" for i in range(1, 4)] + [f"sensor_{i}" for i in range(1, 22)]
 setting_columns = columns[2:5]
@@ -14,18 +20,24 @@ sensor_columns = columns[5:]
 feature_columns = ["cycle"] + setting_columns + sensor_columns
 subsets = ["FD001", "FD002", "FD003", "FD004"]
 
-dataset_dir = Path("dataset/CMAPSSData")
-model_dir = Path("models")
-model_dir.mkdir(exist_ok=True)
+
+def create_models():
+    return {
+        "Linear Regression": LinearRegression(),
+        "Random Forest": RandomForestRegressor(n_estimators=100, random_state=42, n_jobs=-1)
+    }
 
 
 def load_dataset(fd):
-    train_path = dataset_dir / f"train_{fd}.txt"
-    test_path = dataset_dir / f"test_{fd}.txt"
-    rul_path = dataset_dir / f"RUL_{fd}.txt"
+    if fd not in subsets:
+        raise ValueError(f"Unsupported C-MAPSS subset: {fd}")
+
+    train_path = DATASET_DIR / f"train_{fd}.txt"
+    test_path = DATASET_DIR / f"test_{fd}.txt"
+    rul_path = DATASET_DIR / f"RUL_{fd}.txt"
 
     for path in [train_path, test_path, rul_path]:
-        if not path.exists():
+        if not path.is_file():
             raise FileNotFoundError(f"Dataset file not found: {path}")
 
     train_df = pd.read_csv(train_path, sep=r"\s+", header=None, names=columns)
@@ -35,32 +47,43 @@ def load_dataset(fd):
     if train_df.empty or test_df.empty or rul_df.empty:
         raise ValueError(f"Empty dataset file detected in {fd}")
 
-    if train_df.isna().any().any() or test_df.isna().any().any() or rul_df.isna().any().any():
-        raise ValueError(f"Missing values detected in {fd}")
+    if rul_df.shape[1] != 1:
+        raise ValueError(f"Unexpected RUL file format in {fd}")
 
-    if not np.isfinite(train_df.select_dtypes(include=np.number)).all().all():
-        raise ValueError(f"Non-finite training values detected in {fd}")
+    for name, df in [("training", train_df), ("test", test_df), ("RUL", rul_df)]:
+        if df.isna().any().any():
+            raise ValueError(f"Missing values in {name} data for {fd}")
+        if not np.isfinite(df.select_dtypes(include=np.number)).all().all():
+            raise ValueError(f"Non-finite values in {name} data for {fd}")
 
-    if not np.isfinite(test_df.select_dtypes(include=np.number)).all().all():
-        raise ValueError(f"Non-finite test values detected in {fd}")
+    for name, df in [("training", train_df), ("test", test_df)]:
+        if (df["unit_id"] <= 0).any() or (df["cycle"] <= 0).any():
+            raise ValueError(f"Invalid engine ID or cycle in {name} data for {fd}")
+        if df.duplicated(["unit_id", "cycle"]).any():
+            raise ValueError(f"Duplicate engine-cycle records in {name} data for {fd}")
 
-    if (train_df["cycle"] <= 0).any() or (test_df["cycle"] <= 0).any():
-        raise ValueError(f"Invalid cycle values detected in {fd}")
+    if (rul_df.iloc[:, 0] < 0).any():
+        raise ValueError(f"Negative test RUL detected in {fd}")
 
-    train_df["RUL"] = (train_df.groupby("unit_id")["cycle"].transform("max") - train_df["cycle"]).clip(upper=125)
+    train_df["RUL"] = (
+        train_df.groupby("unit_id")["cycle"].transform("max") - train_df["cycle"]
+    ).clip(upper=125)
 
-    test_unit_ids = sorted(test_df["unit_id"].unique())
+    test_unit_ids = sorted(test_df["unit_id"].unique().tolist())
+    expected_ids = list(range(1, len(test_unit_ids) + 1))
+
+    if test_unit_ids != expected_ids:
+        raise ValueError(f"Unexpected test engine IDs/order in {fd}")
 
     if len(test_unit_ids) != len(rul_df):
         raise ValueError(f"Test engine and RUL count mismatch in {fd}")
 
-    test_rul = dict(zip(test_unit_ids, rul_df.iloc[:, 0].astype(int)))
+    rul_values = rul_df.iloc[:, 0].to_numpy(dtype=float)
 
-    if set(test_unit_ids) != set(test_rul):
-        raise ValueError(f"Test RUL mapping mismatch in {fd}")
+    if not np.equal(rul_values, np.floor(rul_values)).all():
+        raise ValueError(f"Non-integer reference RUL values detected in {fd}")
 
-    if (rul_df.iloc[:, 0] < 0).any():
-        raise ValueError(f"Negative test RUL detected in {fd}")
+    test_rul = dict(zip(test_unit_ids, rul_values.astype(int)))
 
     return train_df, test_df, test_rul
 
@@ -68,17 +91,16 @@ def load_dataset(fd):
 def prepare_data(train_df):
     X = train_df[feature_columns]
     y = train_df["RUL"]
+    groups = train_df["unit_id"]
 
     splitter = GroupShuffleSplit(n_splits=1, test_size=0.2, random_state=42)
-    train_idx, val_idx = next(splitter.split(X, y, groups=train_df["unit_id"]))
+    train_idx, val_idx = next(splitter.split(X, y, groups=groups))
 
-    X_train = X.iloc[train_idx]
-    X_val = X.iloc[val_idx]
-    y_train = y.iloc[train_idx]
-    y_val = y.iloc[val_idx]
+    X_train, X_val = X.iloc[train_idx], X.iloc[val_idx]
+    y_train, y_val = y.iloc[train_idx], y.iloc[val_idx]
 
-    train_engine_ids = set(train_df.iloc[train_idx]["unit_id"])
-    val_engine_ids = set(train_df.iloc[val_idx]["unit_id"])
+    train_engine_ids = set(groups.iloc[train_idx])
+    val_engine_ids = set(groups.iloc[val_idx])
 
     if train_engine_ids & val_engine_ids:
         raise ValueError("Engine leakage detected between training and validation data")
@@ -86,74 +108,98 @@ def prepare_data(train_df):
     return X_train, X_val, y_train, y_val
 
 
-def train_model(X_train, y_train):
-    model = RandomForestRegressor(n_estimators=100, random_state=42, n_jobs=-1)
-    predictor = RULPredictor(model)
+def evaluate_model(predictor, X, y):
+    predictions = np.asarray(predictor.predict(X)).reshape(-1)
+    actual = np.asarray(y).reshape(-1)
+
+    if len(predictions) != len(actual):
+        raise ValueError("Prediction and target lengths do not match")
+
+    if not np.isfinite(predictions).all() or not np.isfinite(actual).all():
+        raise ValueError("Non-finite predictions or target values detected")
+
+    mae = mean_absolute_error(actual, predictions)
+    rmse = root_mean_squared_error(actual, predictions)
+    return mae, rmse
+
+
+def compare_models(X_train, X_val, y_train, y_val):
+    results = {}
+
+    for name, model in create_models().items():
+        predictor = RULPredictor(model)
+        predictor.train(X_train, y_train)
+        mae, rmse = evaluate_model(predictor, X_val, y_val)
+        results[name] = {"mae": mae, "rmse": rmse}
+
+    best_model = min(results, key=lambda name: (results[name]["mae"], results[name]["rmse"]))
+    return results, best_model
+
+
+def train_final_model(model_name, X_train, y_train):
+    models = create_models()
+
+    if model_name not in models:
+        raise ValueError(f"Unknown model: {model_name}")
+
+    predictor = RULPredictor(models[model_name])
     predictor.train(X_train, y_train)
     return predictor
 
 
-def evaluate_model(predictor, X, y):
-    predictions = predictor.predict(X)
-    mae = mean_absolute_error(y, predictions)
-    rmse = root_mean_squared_error(y, predictions)
-    return mae, rmse
+def evaluate_test_set(predictor, test_df, test_rul):
+    test_last = (
+        test_df.sort_values(["unit_id", "cycle"])
+        .groupby("unit_id")
+        .tail(1)
+        .sort_values("unit_id")
+    )
+
+    X_test = test_last[feature_columns]
+    y_test = test_last["unit_id"].map(test_rul)
+
+    if y_test.isna().any():
+        raise ValueError("Missing reference RUL for one or more test engines")
+
+    original_mae, original_rmse = evaluate_model(predictor, X_test, y_test)
+    capped_targets = y_test.clip(upper=125)
+    capped_mae, capped_rmse = evaluate_model(predictor, X_test, capped_targets)
+
+    return original_mae, original_rmse, capped_mae, capped_rmse, X_test
 
 
 if __name__ == "__main__":
     for fd in subsets:
-        print(f"\nTraining {fd}...")
+        print(f"\n{'=' * 45}\nProcessing {fd}\n{'=' * 45}")
 
         train_df, test_df, test_rul = load_dataset(fd)
         X_train, X_val, y_train, y_val = prepare_data(train_df)
 
-        # Train and evaluate on held-out training engines
-        predictor = train_model(X_train, y_train)
-        val_mae, val_rmse = evaluate_model(predictor, X_val, y_val)
+        results, best_model_name = compare_models(X_train, X_val, y_train, y_val)
 
-        print(f"{fd} validation MAE: {val_mae:.2f}")
-        print(f"{fd} validation RMSE: {val_rmse:.2f}")
+        print("\nValidation comparison:")
+        for name, scores in results.items():
+            print(f"{name}: MAE={scores['mae']:.2f}, RMSE={scores['rmse']:.2f}")
 
-        # Retrain using all available training engines
+        print(f"\nSelected model: {best_model_name}")
+
         X_full = train_df[feature_columns]
         y_full = train_df["RUL"]
-        final_predictor = train_model(X_full, y_full)
+        final_predictor = train_final_model(best_model_name, X_full, y_full)
 
-        # Save and reload the final model
-        model_path = model_dir / f"{fd}_capped125_random_forest.joblib"
+        model_slug = best_model_name.lower().replace(" ", "_")
+        model_path = MODEL_DIR / f"{fd}_capped125_{model_slug}.joblib"
         joblib.dump(final_predictor, model_path)
+
         loaded_predictor = joblib.load(model_path)
 
-        # Verify saved model predictions
-        original_predictions = final_predictor.predict(X_val)
-        loaded_predictions = loaded_predictor.predict(X_val)
+        original_mae, original_rmse, capped_mae, capped_rmse, X_test = evaluate_test_set(
+            loaded_predictor, test_df, test_rul
+        )
 
-        if not np.allclose(original_predictions, loaded_predictions):
-            raise ValueError(f"Saved model prediction mismatch in {fd}")
-
-        print(f"{fd} model saved and verified: {model_path}")
-
-        # Evaluate on the final observed cycle of each test engine
-        test_last = test_df.sort_values(["unit_id", "cycle"]).groupby("unit_id").tail(1)
-        test_last = test_last.sort_values("unit_id")
-
-        X_test = test_last[feature_columns]
-        y_test = test_last["unit_id"].map(test_rul)
-
-        if y_test.isna().any():
-            raise ValueError(f"Missing test RUL labels in {fd}")
-
-        # Original NASA test RUL evaluation
-        test_predictions = loaded_predictor.predict(X_test)
-        test_mae = mean_absolute_error(y_test, test_predictions)
-        test_rmse = root_mean_squared_error(y_test, test_predictions)
-
-        # Evaluation against capped test RUL targets
-        y_test_capped = y_test.clip(upper=125)
-        capped_mae = mean_absolute_error(y_test_capped, test_predictions)
-        capped_rmse = root_mean_squared_error(y_test_capped, test_predictions)
-
-        print(f"{fd} official test MAE: {test_mae:.2f}")
-        print(f"{fd} official test RMSE: {test_rmse:.2f}")
-        print(f"{fd} capped test MAE: {capped_mae:.2f}")
-        print(f"{fd} capped test RMSE: {capped_rmse:.2f}")
+        print("\nOfficial NASA test-set evaluation:")
+        print(f"Original RUL MAE: {original_mae:.2f}")
+        print(f"Original RUL RMSE: {original_rmse:.2f}")
+        print(f"Capped RUL MAE: {capped_mae:.2f}")
+        print(f"Capped RUL RMSE: {capped_rmse:.2f}")
+        print(f"Saved model: {model_path}")
