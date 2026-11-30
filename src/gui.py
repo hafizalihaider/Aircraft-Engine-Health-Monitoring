@@ -1,0 +1,431 @@
+import sys
+from pathlib import Path
+from datetime import datetime
+import tkinter as tk
+from tkinter import ttk
+
+PROJECT_DIR = Path(__file__).resolve().parent.parent
+if str(PROJECT_DIR) not in sys.path:
+    sys.path.insert(0, str(PROJECT_DIR))
+
+from main import get_engine_catalog, predict_engine
+from src.turbofan_viewer import TurbofanViewer
+
+
+class AircraftHealthMonitorGUI:
+    BG = "#172229"
+    PANEL = "#202d35"
+    PANEL_DARK = "#11191f"
+    BORDER = "#3b4d57"
+    TEXT = "#e8eef1"
+    MUTED = "#9aa9b2"
+    CYAN = "#36d7d9"
+    GREEN = "#49d66b"
+    YELLOW = "#f2b84b"
+    RED = "#ef6257"
+    BLUE = "#57a6e6"
+
+    def __init__(self, root):
+        self.root = root
+        self.root.title("AERIS — Aircraft Engine Health Monitoring")
+        self.root.geometry("1500x900")
+        self.root.minsize(1200, 760)
+        self.root.configure(bg=self.BG)
+        self.viewer = None
+
+        self.setup_style()
+        self.engine_catalog = get_engine_catalog()
+        self.engine_options = {
+            f"Engine {i:03d} | {subset} / Unit {unit_id}": (subset, unit_id)
+            for i, (subset, unit_id) in enumerate(self.engine_catalog, start=1)
+        }
+
+        self.build_interface()
+        self.root.protocol("WM_DELETE_WINDOW", self.close_application)
+
+    def setup_style(self):
+        style = ttk.Style()
+        style.theme_use("clam")
+        style.configure(
+            "TCombobox",
+            fieldbackground=self.PANEL_DARK,
+            background=self.PANEL_DARK,
+            foreground=self.TEXT,
+            borderwidth=0,
+            padding=6
+        )
+        style.map(
+            "TCombobox",
+            fieldbackground=[("readonly", self.PANEL_DARK)],
+            foreground=[("readonly", self.TEXT)]
+        )
+        style.configure(
+            "Treeview",
+            background=self.PANEL_DARK,
+            foreground=self.TEXT,
+            fieldbackground=self.PANEL_DARK,
+            borderwidth=0,
+            rowheight=27
+        )
+        style.configure(
+            "Treeview.Heading",
+            background=self.PANEL,
+            foreground=self.TEXT,
+            font=("Segoe UI", 8, "bold"),
+            borderwidth=0
+        )
+
+    def panel(self, parent, title=None):
+        frame = tk.Frame(
+            parent, bg=self.PANEL,
+            highlightbackground=self.BORDER,
+            highlightthickness=1
+        )
+        if title:
+            tk.Label(
+                frame, text=title, bg=self.PANEL, fg=self.TEXT,
+                font=("Segoe UI", 9, "bold")
+            ).pack(anchor="w", padx=12, pady=(8, 5))
+        return frame
+
+    def build_interface(self):
+        self.build_header()
+        main = tk.Frame(self.root, bg=self.BG)
+        main.pack(fill="both", expand=True, padx=8, pady=(0, 8))
+        main.grid_rowconfigure(0, weight=1)
+        main.grid_rowconfigure(1, weight=0)
+        main.grid_columnconfigure(0, weight=5)
+        main.grid_columnconfigure(1, weight=4)
+        main.grid_columnconfigure(2, weight=4)
+
+        self.build_engine_panel(main)
+        self.build_health_panel(main)
+        self.build_alert_panel(main)
+
+        bottom = tk.Frame(main, bg=self.BG)
+        bottom.grid(row=1, column=0, columnspan=3, sticky="ew", pady=(8, 0))
+        bottom.grid_columnconfigure(0, weight=4)
+        bottom.grid_columnconfigure(1, weight=5)
+        bottom.grid_columnconfigure(2, weight=4)
+        self.build_maintenance_panel(bottom)
+        self.build_sensor_panel(bottom)
+        self.build_console_panel(bottom)
+
+    def build_header(self):
+        header = tk.Frame(self.root, bg=self.PANEL_DARK, height=58)
+        header.pack(fill="x")
+        header.pack_propagate(False)
+        left = tk.Frame(header, bg=self.PANEL_DARK)
+        left.pack(side="left", padx=14)
+
+        tk.Label(
+            left, text="✈", bg=self.PANEL_DARK, fg=self.CYAN,
+            font=("Segoe UI Symbol", 24)
+        ).pack(side="left")
+        tk.Label(
+            left, text="AERIS", bg=self.PANEL_DARK, fg=self.TEXT,
+            font=("Segoe UI", 18, "bold")
+        ).pack(side="left", padx=(8, 4))
+        tk.Label(
+            left, text="AERO-DIAGNOSTICS", bg=self.PANEL_DARK, fg=self.MUTED,
+            font=("Segoe UI", 10)
+        ).pack(side="left")
+
+        right = tk.Frame(header, bg=self.PANEL_DARK)
+        right.pack(side="right", padx=15)
+        self.header_target = tk.Label(
+            right, text="TARGET: ENGINE 001", bg=self.PANEL_DARK,
+            fg=self.TEXT, font=("Segoe UI", 9)
+        )
+        self.header_target.pack(side="left", padx=12)
+        tk.Label(right, text="|", bg=self.PANEL_DARK, fg=self.BORDER).pack(side="left")
+        tk.Label(
+            right, text="DATA SOURCE: LOCAL C-MAPSS", bg=self.PANEL_DARK,
+            fg=self.GREEN, font=("Segoe UI", 9, "bold")
+        ).pack(side="left", padx=12)
+        tk.Label(right, text="|", bg=self.PANEL_DARK, fg=self.BORDER).pack(side="left")
+        tk.Label(
+            right, text="SYSTEM: OPERATIONAL", bg=self.PANEL_DARK,
+            fg=self.GREEN, font=("Segoe UI", 9, "bold")
+        ).pack(side="left", padx=12)
+
+    def build_engine_panel(self, parent):
+        panel = self.panel(parent, "ENGINE ANALYSIS / C-MAPSS DATA")
+        panel.grid(row=0, column=0, sticky="nsew", padx=(0, 4))
+
+        top = tk.Frame(panel, bg=self.PANEL)
+        top.pack(fill="x", padx=10, pady=(2, 6))
+        tk.Label(
+            top, text="ENGINE SELECTION", bg=self.PANEL, fg=self.MUTED,
+            font=("Segoe UI", 8, "bold")
+        ).pack(side="left")
+
+        engine_names = list(self.engine_options)
+        self.engine_var = tk.StringVar(value=engine_names[0] if engine_names else "")
+        self.engine_selector = ttk.Combobox(
+            top, textvariable=self.engine_var, values=engine_names,
+            state="readonly", width=27
+        )
+        self.engine_selector.pack(side="left", padx=7)
+
+        self.analyze_button = tk.Button(
+            top, text="ANALYZE", bg=self.CYAN, fg="#0c1519",
+            activebackground="#69e5e7", relief="flat",
+            font=("Segoe UI", 8, "bold"), cursor="hand2",
+            command=self.analyze_engine
+        )
+        self.analyze_button.pack(side="left")
+
+        model_path = PROJECT_DIR / "assets" / "engine" / "turbofan.glb"
+        self.viewer = TurbofanViewer(panel, model_path)
+        self.viewer.pack(fill="both", expand=True, padx=5, pady=(0, 5))
+
+    def build_health_panel(self, parent):
+        panel = self.panel(parent, "RUL ASSESSMENT / ENGINE HEALTH")
+        panel.grid(row=0, column=1, sticky="nsew", padx=4)
+        rul_frame = tk.Frame(panel, bg=self.PANEL)
+        rul_frame.pack(fill="both", expand=True, padx=8, pady=8)
+        tk.Label(
+            rul_frame, text="PREDICTED REMAINING USEFUL LIFE",
+            bg=self.PANEL, fg=self.MUTED, font=("Segoe UI", 8, "bold")
+        ).pack(pady=(10, 2))
+        self.rul_canvas = tk.Canvas(
+            rul_frame, width=240, height=240, bg=self.PANEL,
+            highlightthickness=0
+        )
+        self.rul_canvas.pack(pady=5)
+        self.draw_rul_ring(None)
+        self.health_status_label = tk.Label(
+            rul_frame, text="SENSOR HISTORY: —",
+            bg=self.PANEL, fg=self.CYAN, font=("Segoe UI", 11, "bold")
+        )
+        self.health_status_label.pack(pady=(4, 2))
+        self.rul_detail_label = tk.Label(
+            rul_frame, text="Awaiting engine analysis",
+            bg=self.PANEL, fg=self.MUTED, font=("Segoe UI", 8)
+        )
+        self.rul_detail_label.pack()
+
+    def draw_rul_ring(self, rul):
+        canvas = self.rul_canvas
+        canvas.delete("all")
+        center, radius = 120, 82
+        box = (center - radius, center - radius, center + radius, center + radius)
+        canvas.create_oval(box, outline="#33434c", width=14)
+
+        if rul is not None:
+            percentage = max(0, min(float(rul), 125)) / 125
+            color = self.GREEN if percentage > 0.5 else self.YELLOW if percentage > 0.2 else self.RED
+            canvas.create_arc(
+                box, start=90, extent=-360 * percentage, style="arc",
+                outline=color, width=14
+            )
+            value_text = f"{rul:.1f}"
+        else:
+            value_text = "—"
+
+        canvas.create_text(
+            center, center - 8, text=value_text, fill=self.TEXT,
+            font=("Segoe UI", 25, "bold")
+        )
+        canvas.create_text(
+            center, center + 23, text="CYCLES RUL", fill=self.MUTED,
+            font=("Segoe UI", 8, "bold")
+        )
+
+    def build_alert_panel(self, parent):
+        panel = self.panel(parent, "ACTIVE SYSTEM STATUS")
+        panel.grid(row=0, column=2, sticky="nsew", padx=(4, 0))
+        status_frame = tk.Frame(panel, bg=self.PANEL_DARK)
+        status_frame.pack(fill="x", padx=10, pady=10)
+
+        self.alert_status = tk.Label(
+            status_frame, text="AWAITING ANALYSIS",
+            bg=self.PANEL_DARK, fg=self.MUTED,
+            font=("Segoe UI", 14, "bold")
+        )
+        self.alert_status.pack(anchor="w", padx=10, pady=(10, 4))
+        self.alert_detail = tk.Label(
+            status_frame,
+            text="Maintenance status will appear after analysis.",
+            bg=self.PANEL_DARK, fg=self.TEXT, font=("Segoe UI", 9),
+            wraplength=280, justify="left"
+        )
+        self.alert_detail.pack(anchor="w", padx=10, pady=(0, 10))
+
+        tk.Label(
+            panel, text="SENSOR TREND SUMMARY", bg=self.PANEL, fg=self.TEXT,
+            font=("Segoe UI", 8, "bold")
+        ).pack(anchor="w", padx=10, pady=(5, 4))
+        trend_frame = tk.Frame(panel, bg=self.PANEL_DARK)
+        trend_frame.pack(fill="x", padx=10, pady=(0, 10))
+
+        self.increasing_label = tk.Label(
+            trend_frame, text="Increasing sensors: —",
+            bg=self.PANEL_DARK, fg=self.GREEN, font=("Segoe UI", 10)
+        )
+        self.increasing_label.pack(anchor="w", padx=10, pady=5)
+        self.decreasing_label = tk.Label(
+            trend_frame, text="Decreasing sensors: —",
+            bg=self.PANEL_DARK, fg=self.RED, font=("Segoe UI", 10)
+        )
+        self.decreasing_label.pack(anchor="w", padx=10, pady=5)
+        self.stable_label = tk.Label(
+            trend_frame, text="Stable sensors: —",
+            bg=self.PANEL_DARK, fg=self.MUTED, font=("Segoe UI", 10)
+        )
+        self.stable_label.pack(anchor="w", padx=10, pady=5)
+
+        tk.Label(
+            panel, text="ENGINE SENSOR MEASUREMENTS", bg=self.PANEL, fg=self.TEXT,
+            font=("Segoe UI", 8, "bold")
+        ).pack(anchor="w", padx=10, pady=(5, 4))
+        self.telemetry_text = tk.Text(
+            panel, bg=self.PANEL_DARK, fg=self.TEXT,
+            insertbackground=self.TEXT, relief="flat",
+            font=("Consolas", 9), height=12, state="disabled"
+        )
+        self.telemetry_text.pack(fill="both", expand=True, padx=10, pady=(0, 10))
+
+    def build_maintenance_panel(self, parent):
+        panel = self.panel(parent, "MAINTENANCE RECOMMENDATION")
+        panel.grid(row=0, column=0, sticky="nsew", padx=(0, 4))
+        self.maintenance_text = tk.Label(
+            panel, text="Awaiting engine analysis.",
+            bg=self.PANEL_DARK, fg=self.MUTED, font=("Segoe UI", 10),
+            wraplength=360, justify="left"
+        )
+        self.maintenance_text.pack(fill="both", expand=True, padx=15, pady=20)
+
+    def build_sensor_panel(self, parent):
+        panel = self.panel(parent, "SENSOR TREND / ENGINE PARAMETERS")
+        panel.grid(row=0, column=1, sticky="nsew", padx=4)
+        self.sensor_graph = tk.Canvas(
+            panel, height=165, bg=self.PANEL_DARK, highlightthickness=0
+        )
+        self.sensor_graph.pack(fill="both", expand=True, padx=8, pady=8)
+        self.draw_empty_sensor_graph()
+
+    def draw_empty_sensor_graph(self):
+        canvas = self.sensor_graph
+        canvas.delete("all")
+        width, height = canvas.winfo_width(), canvas.winfo_height()
+        if width < 100 or height < 100:
+            width, height = 400, 165
+        for y in range(20, height, 30):
+            canvas.create_line(0, y, width, y, fill="#27363e")
+        for x in range(0, width, 45):
+            canvas.create_line(x, 0, x, height, fill="#27363e")
+        canvas.create_text(
+            width / 2, height / 2,
+            text="SELECT ENGINE AND RUN ANALYSIS",
+            fill=self.MUTED, font=("Segoe UI", 9, "bold")
+        )
+
+    def build_console_panel(self, parent):
+        panel = self.panel(parent, "DIAGNOSTIC ENGINE LOG / PYTHON CONSOLE")
+        panel.grid(row=0, column=2, sticky="nsew", padx=(4, 0))
+        self.console = tk.Text(
+            panel, bg="#0b1115", fg="#c9d6dc",
+            insertbackground=self.TEXT, relief="flat",
+            font=("Consolas", 8), height=10
+        )
+        self.console.pack(fill="both", expand=True, padx=8, pady=8)
+        self.log("Initializing engine monitoring pipeline... OK", self.GREEN)
+        self.log("C-MAPSS interface ready.", self.GREEN)
+        self.log("Health monitoring subsystem ready.", self.GREEN)
+        self.log("3D turbofan inspection module loaded.", self.CYAN)
+        self.log("Awaiting engine analysis request...", self.CYAN)
+
+    def log(self, message, color):
+        timestamp = datetime.now().strftime("%H:%M:%S")
+        self.console.insert("end", f"[{timestamp}] {message}\n")
+        self.console.tag_add("last", "end-2l", "end-1l")
+        self.console.tag_config("last", foreground=color)
+        self.console.see("end")
+
+    def analyze_engine(self):
+        selected_engine = self.engine_var.get()
+        if not selected_engine:
+            return
+
+        subset, unit_id = self.engine_options[selected_engine]
+        self.header_target.config(text=f"TARGET: {selected_engine}")
+        self.log(f"Analyzing {subset}, Unit {unit_id}...", self.CYAN)
+        self.analyze_button.config(state="disabled")
+
+        try:
+            result = predict_engine(subset, unit_id)
+            health = result["health_status"]
+
+            if isinstance(health, dict):
+                health_summary = (
+                    f"{health['increasing_sensors']} increasing | "
+                    f"{health['decreasing_sensors']} decreasing | "
+                    f"{health['stable_sensors']} stable"
+                )
+                self.increasing_label.config(
+                    text=f"Increasing sensors: {health['increasing_sensors']}"
+                )
+                self.decreasing_label.config(
+                    text=f"Decreasing sensors: {health['decreasing_sensors']}"
+                )
+                self.stable_label.config(
+                    text=f"Stable sensors: {health['stable_sensors']}"
+                )
+            else:
+                health_summary = str(health)
+                self.increasing_label.config(text="Increasing sensors: —")
+                self.decreasing_label.config(text="Decreasing sensors: —")
+                self.stable_label.config(text=f"Stable sensors: {health_summary}")
+
+            predicted_rul = float(result["predicted_rul"])
+            self.draw_rul_ring(predicted_rul)
+            self.health_status_label.config(
+                text=f"SENSOR HISTORY: {len(result.get('sensor_history', []))} CYCLES"
+            )
+            self.rul_detail_label.config(
+                text="Model prediction | Training target capped at 125 cycles"
+            )
+
+            status_colors = {
+                "Critical": self.RED,
+                "Warning": self.YELLOW,
+                "Normal monitoring": self.GREEN
+            }
+            self.alert_status.config(
+                text=result["maintenance_status"],
+                fg=status_colors.get(result["maintenance_status"], self.MUTED)
+            )
+            self.alert_detail.config(
+                text=f"Predicted RUL: {predicted_rul:.2f} cycles\n\n{result['recommendation']}"
+            )
+            self.maintenance_text.config(
+                text=result["recommendation"], fg=self.TEXT
+            )
+
+            self.telemetry_text.config(state="normal")
+            self.telemetry_text.delete("1.0", "end")
+            for sensor, value in result["sensor_values"].items():
+                self.telemetry_text.insert("end", f"{sensor:<12} {value:>12.4f}\n")
+            self.telemetry_text.config(state="disabled")
+
+            self.log(f"Prediction completed: {predicted_rul:.2f} cycles RUL.", self.GREEN)
+            self.log(f"SQLite record saved: {result['record_id']}.", self.GREEN)
+        except Exception as error:
+            self.alert_status.config(text="ANALYSIS FAILED", fg=self.RED)
+            self.alert_detail.config(text=str(error))
+            self.log(f"Analysis failed: {error}", self.RED)
+        finally:
+            self.analyze_button.config(state="normal")
+
+    def close_application(self):
+        if self.viewer is not None:
+            self.viewer.close()
+        self.root.destroy()
+
+
+if __name__ == "__main__":
+    root = tk.Tk()
+    app = AircraftHealthMonitorGUI(root)
+    root.mainloop()

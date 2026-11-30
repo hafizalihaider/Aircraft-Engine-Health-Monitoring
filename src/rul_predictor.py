@@ -1,5 +1,6 @@
 from sklearn.base import RegressorMixin
 
+
 class RULPredictor:
     def __init__(self, model):
         if not isinstance(model, RegressorMixin):
@@ -8,9 +9,7 @@ class RULPredictor:
 
     @property
     def model(self):
-        if "_model" in self.__dict__:
-            return self._model
-        return self.__dict__["model"]
+        return self._model
 
     def train(self, X_train, y_train):
         self.model.fit(X_train, y_train)
