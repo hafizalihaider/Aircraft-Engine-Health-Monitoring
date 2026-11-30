@@ -15,8 +15,9 @@ setting_columns = columns[2:5]
 sensor_columns = columns[5:]
 subsets = ["FD001", "FD002", "FD003", "FD004"]
 
-dataset_dir = Path("dataset/CMAPSSData")
-model_dir = Path("models")
+project_dir = Path(__file__).resolve().parent
+dataset_dir = project_dir / "dataset" / "CMAPSSData"
+model_dir = project_dir / "models"
 
 maintenance_manager = MaintenanceManager()
 database = Database()
@@ -51,6 +52,18 @@ def load_dataset(subset):
     return pd.read_csv(path, sep=r"\s+", header=None, names=columns)
 
 
+def get_engine_catalog():
+    catalog = []
+
+    for subset in subsets:
+        df = load_dataset(subset)
+
+        for unit_id in sorted(df["unit_id"].unique()):
+            catalog.append((subset, int(unit_id)))
+
+    return catalog
+
+
 def load_predictor(subset):
     if subset not in subsets:
         raise ValueError("Invalid dataset subset")
@@ -76,6 +89,7 @@ def predict_engine(subset, unit_id):
     engine = load_engine(df, unit_id)
 
     final_cycle = engine.cycles[-1]
+
     features = pd.DataFrame(
         [[final_cycle.cycle_number] + list(final_cycle.operating_settings) + list(final_cycle.get_sensor_data())],
         columns=feature_columns
@@ -88,6 +102,14 @@ def predict_engine(subset, unit_id):
     health_status = health_monitor.get_health_status()
 
     maintenance = maintenance_manager.get_recommendation(predicted_rul)
+
+    sensor_values = dict(zip(sensor_columns, final_cycle.get_sensor_data()))
+
+    sensor_history = (
+        df.loc[df["unit_id"] == unit_id, ["cycle"] + sensor_columns]
+        .sort_values("cycle")
+        .to_dict("records")
+    )
 
     record_id = database.save_prediction(
         subset=subset,
@@ -106,6 +128,8 @@ def predict_engine(subset, unit_id):
         "health_status": health_status,
         "maintenance_status": maintenance["status"],
         "recommendation": maintenance["recommendation"],
+        "sensor_values": sensor_values,
+        "sensor_history": sensor_history,
         "record_id": record_id
     }
 
@@ -114,4 +138,7 @@ if __name__ == "__main__":
     result = predict_engine("FD001", 1)
 
     for key, value in result.items():
-        print(f"{key}: {value}")
+        if key != "sensor_history":
+            print(f"{key}: {value}")
+
+    print(f"sensor_history_records: {len(result['sensor_history'])}")

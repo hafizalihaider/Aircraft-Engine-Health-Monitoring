@@ -67,16 +67,33 @@ Separate models are trained for FD001, FD002, FD003, and FD004.
 
 ## Model Evaluation
 
-The following results were obtained using the current model configuration:
+Random Forest achieved lower validation error than Linear Regression on all four
+C-MAPSS subsets.
 
-| Subset | Validation MAE | Validation RMSE | Official Test MAE | Official Test RMSE |
-|---|---:|---:|---:|---:|
-| FD001 | 10.90 | 16.02 | 13.55 | 18.08 |
-| FD002 | 11.64 | 16.71 | 19.63 | 27.91 |
-| FD003 | 8.21 | 13.07 | 14.50 | 19.10 |
-| FD004 | 13.01 | 19.68 | 21.51 | 29.07 |
+| Subset | Linear Regression MAE | Random Forest MAE | Random Forest RMSE |
+|---|---:|---:|---:|
+| FD001 | 14.48 | 10.90 | 16.02 |
+| FD002 | 16.17 | 11.64 | 16.71 |
+| FD003 | 15.00 | 8.21 | 13.07 |
+| FD004 | 18.40 | 13.01 | 19.68 |
 
-Note: Validation metrics use capped RUL targets, while official test metrics use the original test RUL values. These metrics are therefore not directly comparable.
+### Official Test Performance
+
+| Subset | Official Test MAE | Official Test RMSE |
+|---|---:|---:|
+| FD001 | 13.55 | 18.08 |
+| FD002 | 19.63 | 27.91 |
+| FD003 | 14.50 | 19.10 |
+| FD004 | 21.51 | 29.07 |
+
+### Capped Test Performance
+
+| Subset | Capped Test MAE | Capped Test RMSE |
+|---|---:|---:|
+| FD001 | 12.48 | 16.86 |
+| FD002 | 12.14 | 16.26 |
+| FD003 | 12.94 | 17.59 |
+| FD004 | 12.81 | 17.76 |
 
 ## Object-Oriented Design
 
@@ -192,30 +209,62 @@ The current backend prediction workflow uses FD001, Engine 1 as its demonstratio
 ```text
 Aircraft-Engine-Health-Monitoring-System/
 │
+├── .venv/
+├── .git/
+│
 ├── dataset/
 │   └── CMAPSSData/
-│
-├── data_inspection/
-│
-├── database/
-│
-├── models/
+│       ├── train_FD001.txt
+│       ├── train_FD002.txt
+│       ├── train_FD003.txt
+│       ├── train_FD004.txt
+│       ├── test_FD001.txt
+│       ├── test_FD002.txt
+│       ├── test_FD003.txt
+│       ├── test_FD004.txt
+│       ├── RUL_FD001.txt
+│       ├── RUL_FD002.txt
+│       ├── RUL_FD003.txt
+│       └── RUL_FD004.txt
 │
 ├── src/
+│   ├── __init__.py
 │   ├── engine.py
 │   ├── engine_cycle.py
 │   ├── engine_sensor.py
 │   ├── health_monitor.py
 │   ├── maintenance_manager.py
 │   ├── rul_predictor.py
-│   └── database.py
+│   ├── database.py
+│   └── gui.py              # Future GUI
+│
+├── tests/
+│   ├── test_oop.py
+│   ├── test_database.py
+│   ├── test_database_validation.py
+│   ├── test_health_monitor.py
+│   ├── test_maintenance_manager.py
+│   ├── test_prediction_workflow.py
+│   ├── test_backend_errors.py
+│   ├── test_backend_integration.py
+│   └── test_file_errors.py
+│
+├── data_inspection/
+│   └── inspect_dataset.py
+│
+├── models/
+│
+├── database/
 │
 ├── main.py
 ├── train_model.py
 ├── compare_models.py
 ├── verify_models.py
+│
 ├── requirements.txt
-└── README.md
+├── README.md
+├── .gitignore
+└── LICENSE
 ```
 
 ## Limitations
