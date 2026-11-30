@@ -1,216 +1,50 @@
-
 # Aircraft Engine Health Monitoring System
 
-A Python-based engineering application for aircraft engine health monitoring and Remaining Useful Life (RUL) prediction using Object-Oriented Programming, machine learning, and engineering data analysis.
+An intelligent engineering application for monitoring aircraft engine degradation and predicting Remaining Useful Life (RUL) using NASA's C-MAPSS turbofan engine dataset. The application integrates Python object-oriented programming, machine learning, data processing, a graphical user interface, prediction history, and a 3D turbofan visualization.
 
-## Project Objectives
+## 1. Project Overview
 
-- Analyze aircraft engine operational and sensor data.
-- Estimate Remaining Useful Life (RUL).
-- Train and compare machine learning models.
-- Integrate trained models into an OOP-based application.
-- Generate engine health assessments and maintenance recommendations.
-- Store prediction history using SQLite.
-- Develop a graphical user interface for interactive monitoring and visualization.
+The Aircraft Engine Health Monitoring System analyzes engine sensor measurements and estimates the remaining useful life of an engine.
 
-## Dataset
-
-This project uses the NASA C-MAPSS turbofan engine degradation simulation dataset.
-
-The dataset contains four subsets:
+The system supports all four NASA C-MAPSS subsets:
 
 - FD001
 - FD002
 - FD003
 - FD004
 
-Each subset includes:
-- Training data (`train_FD00X.txt`)
-- Testing data (`test_FD00X.txt`)
-- Actual RUL values (`RUL_FD00X.txt`)
+Two machine learning algorithms are trained and evaluated:
 
-Each training and testing data row contains 26 columns:
+- Linear Regression
+- Random Forest Regression
 
-- 1 engine identifier (`unit_id`)
-- 1 operational cycle (`cycle`)
-- 3 operational settings
-- 21 sensor measurements
+The application uses the selected trained model to predict RUL, determine a condition category, and provide a maintenance recommendation.
 
-RUL targets are capped at 125 cycles during model training.
+## 2. Main Features
 
-## Technologies
+- NASA C-MAPSS dataset processing for all four subsets.
+- Engine and engine-cycle management using object-oriented programming.
+- Sensor measurement analysis and trend visualization.
+- Linear Regression and Random Forest model comparison.
+- Trained model storage and loading using Joblib.
+- Remaining Useful Life prediction.
+- Engine condition classification and maintenance recommendations.
+- Tkinter-based graphical user interface.
+- Interactive 3D turbofan visualization.
+- Prediction history stored using SQLite.
+- Model verification and performance evaluation.
 
-- Python 3.14
-- Pandas
-- NumPy
-- Scikit-learn
-- Joblib
-- Matplotlib
-- Tkinter (GUI development)
-- SQLite (prediction history)
-
-## Machine Learning
-
-Two regression algorithms are compared:
-
-1. Linear Regression
-2. Random Forest Regression
-
-The selected Random Forest models use:
-
-- 100 estimators
-- Random state: 42
-- Group-based 80/20 training-validation split
-- Engine-level separation to prevent engine overlap between training and validation data
-
-Separate models are trained for FD001, FD002, FD003, and FD004.
-
-## Model Evaluation
-
-Random Forest achieved lower validation error than Linear Regression on all four
-C-MAPSS subsets.
-
-| Subset | Linear Regression MAE | Random Forest MAE | Random Forest RMSE |
-|---|---:|---:|---:|
-| FD001 | 14.48 | 10.90 | 16.02 |
-| FD002 | 16.17 | 11.64 | 16.71 |
-| FD003 | 15.00 | 8.21 | 13.07 |
-| FD004 | 18.40 | 13.01 | 19.68 |
-
-### Official Test Performance
-
-| Subset | Official Test MAE | Official Test RMSE |
-|---|---:|---:|
-| FD001 | 13.55 | 18.08 |
-| FD002 | 19.63 | 27.91 |
-| FD003 | 14.50 | 19.10 |
-| FD004 | 21.51 | 29.07 |
-
-### Capped Test Performance
-
-| Subset | Capped Test MAE | Capped Test RMSE |
-|---|---:|---:|
-| FD001 | 12.48 | 16.86 |
-| FD002 | 12.14 | 16.26 |
-| FD003 | 12.94 | 17.59 |
-| FD004 | 12.81 | 17.76 |
-
-## Object-Oriented Design
-
-The application uses the following classes:
-
-- `Engine`: Stores engine information, sensors, and operating cycles.
-- `EngineSensor`: Abstract parent class for sensor types.
-- `TemperatureSensor`: Handles temperature measurements.
-- `PressureSensor`: Handles pressure measurements.
-- `SpeedSensor`: Handles rotational speed measurements.
-- `EngineCycle`: Stores operating settings and sensor measurements for a cycle.
-- `HealthMonitor`: Analyzes sensor trends.
-- `RULPredictor`: Handles model training, loading, and prediction.
-- `MaintenanceManager`: Generates provisional maintenance recommendations.
-- `Database`: Stores and retrieves prediction records using SQLite.
-
-The design demonstrates inheritance, abstraction, polymorphism, encapsulation, and composition.
-
-## Prediction and Maintenance Workflow
-
-1. Load the selected NASA test subset.
-2. Select an engine by its identifier.
-3. Construct engine and cycle objects.
-4. Extract the latest cycle's operating settings and sensor measurements.
-5. Load the corresponding trained Random Forest model.
-6. Predict the engine's Remaining Useful Life.
-7. Analyze sensor trends.
-8. Generate a maintenance recommendation.
-9. Save the prediction and associated information in SQLite.
-
-The current provisional maintenance categories are:
-
-- Critical: Predicted RUL of 15 cycles or less.
-- Warning: Predicted RUL of 16–40 cycles.
-- Normal: Predicted RUL above 40 cycles.
-
-These thresholds are academic demonstration rules, not certified aviation maintenance criteria.
-
-## Database
-
-SQLite is used to maintain prediction history.
-
-Stored information includes:
-
-- Dataset subset
-- Engine identifier
-- Operating cycle
-- Predicted RUL
-- Maintenance status
-- Maintenance recommendation
-
-## Installation and Setup
-
-Clone the repository:
-
-```bash
-git clone https://github.com/YOUR_USERNAME/Aircraft-Engine-Health-Monitoring-System.git
-cd Aircraft-Engine-Health-Monitoring-System
-```
-
-Create a virtual environment:
-
-```bash
-python -m venv .venv
-```
-
-Activate it on Windows:
-
-```powershell
-.venv\Scripts\Activate.ps1
-```
-
-Install dependencies:
-
-```bash
-python -m pip install -r requirements.txt
-```
-
-## Model Training
-
-Generate the four trained models:
-
-```bash
-python train_model.py
-```
-
-Compare the regression algorithms:
-
-```bash
-python compare_models.py
-```
-
-Verify the saved models:
-
-```bash
-python verify_models.py
-```
-
-Note: Trained `.joblib` model files are not included in the Git repository. Run the training script before using the prediction application.
-
-## Running the Application
-
-Run the main application:
-
-```bash
-python main.py
-```
-
-The current backend prediction workflow uses FD001, Engine 1 as its demonstration example. The GUI is planned for a subsequent development stage.
-
-## Project Structure
+## 3. Project Directory Structure
 
 ```text
 Aircraft-Engine-Health-Monitoring-System/
 │
-├── .venv/
-├── .git/
+├── assets/
+│   └── engine/
+│       └── turbofan_license.txt
+│
+├── data_inspection/
+│   └── [Database and data-inspection files]
 │
 ├── dataset/
 │   └── CMAPSSData/
@@ -227,49 +61,210 @@ Aircraft-Engine-Health-Monitoring-System/
 │       ├── RUL_FD003.txt
 │       └── RUL_FD004.txt
 │
+├── models/
+│   ├── FD001_capped125_random_forest.joblib
+│   ├── FD002_capped125_random_forest.joblib
+│   ├── FD003_capped125_random_forest.joblib
+│   └── FD004_capped125_random_forest.joblib
+│
 ├── src/
 │   ├── __init__.py
-│   ├── engine.py
+│   ├── database.py
 │   ├── engine_cycle.py
 │   ├── engine_sensor.py
+│   ├── engine.py
+│   ├── gui.py
 │   ├── health_monitor.py
-│   ├── maintenance_manager.py
+│   ├── maintenance_management.py
 │   ├── rul_predictor.py
-│   ├── database.py
-│   └── gui.py              # Future GUI
+│   └── turbofan_viewer.py
 │
 ├── tests/
-│   ├── test_oop.py
-│   ├── test_database.py
-│   ├── test_database_validation.py
-│   ├── test_health_monitor.py
-│   ├── test_maintenance_manager.py
-│   ├── test_prediction_workflow.py
-│   ├── test_backend_errors.py
-│   ├── test_backend_integration.py
-│   └── test_file_errors.py
+│   └── [Project test files]
 │
-├── data_inspection/
-│   └── inspect_dataset.py
-│
-├── models/
-│
-├── database/
-│
-├── main.py
-├── train_model.py
-├── compare_models.py
-├── verify_models.py
-│
-├── requirements.txt
-├── README.md
 ├── .gitignore
-└── LICENSE
+├── compare_models.py
+├── LICENSE
+├── main.py
+├── README.md
+├── requirements.txt
+├── train_model.py
+└── verify_model.py
 ```
 
-## Limitations
+**Directory descriptions**
 
-- Predictions are estimates based on simulated NASA C-MAPSS data.
-- Maintenance recommendations use provisional academic thresholds.
-- Sensor trend analysis does not establish actual engine faults.
-- The application is an academic engineering project and is not intended for operational aircraft maintenance or flight-safety decisions.
+| Directory/File | Purpose |
+|---|---|
+| `assets/` | Stores application assets and 3D model licensing information. |
+| `assets/engine/` | Contains the turbofan model license file. |
+| `data_inspection/` | Contains database and data-inspection files. |
+| `dataset/CMAPSSData/` | Contains NASA C-MAPSS training, testing, and RUL files. |
+| `models/` | Stores the trained Random Forest models for all four subsets. |
+| `src/` | Contains the application's classes, GUI, database, prediction, and visualization modules. |
+| `tests/` | Contains project testing files. |
+| `compare_models.py` | Compares the performance of the selected machine learning algorithms. |
+| `main.py` | Provides the application's main execution and backend integration. |
+| `train_model.py` | Trains and saves the machine learning models. |
+| `verify_model.py` | Checks the saved models and their prediction functionality. |
+| `requirements.txt` | Lists the Python dependencies. |
+| `.gitignore` | Specifies files and directories excluded from Git tracking. |
+| `LICENSE` | Contains the project's software license information. |
+
+## 4. Requirements
+
+- Python 3.14 or a compatible Python environment.
+- pip package manager.
+- NASA C-MAPSS dataset files.
+- Required Python packages listed in `requirements.txt`.
+
+The application uses Python libraries including:
+
+- Tkinter and ttk
+- NumPy
+- Pandas
+- Scikit-learn
+- Joblib
+- Matplotlib
+- SQLite3
+- VTK
+
+Install the dependencies using the instructions below.
+
+## 5. Installation and Setup
+
+Open PowerShell or a terminal in the project root directory.
+
+### Step 1: Create a virtual environment
+
+```powershell
+python -m venv .venv
+```
+
+### Step 2: Activate the virtual environment
+
+```powershell
+.venv\Scripts\Activate.ps1
+```
+
+If PowerShell blocks script execution, use the following command for the current terminal session:
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+```
+
+Then activate the environment again.
+
+### Step 3: Install dependencies
+
+```powershell
+python -m pip install --upgrade pip
+pip install -r requirements.txt
+```
+
+## 6. How to Run the Application
+
+Run all commands from the project root directory.
+
+### Step 1: Train the machine learning models
+
+```powershell
+python train_model.py
+```
+
+This script processes the training datasets, trains the selected algorithms, evaluates their performance, and saves the trained Random Forest models in the `models/` directory.
+
+Run this step when the models need to be generated or retrained.
+
+### Step 2: Verify the trained models
+
+```powershell
+python verify_model.py
+```
+
+This checks the saved models and verifies that they can produce valid predictions.
+
+### Step 3: Launch the application
+
+```powershell
+python main.py
+```
+
+The graphical interface opens, allowing the user to select an engine subset and engine unit, analyze its condition, view the predicted RUL, inspect sensor information, review maintenance recommendations, and access prediction history.
+
+## 7. Machine Learning Methodology
+
+The project uses supervised regression to estimate the Remaining Useful Life of turbofan engines.
+
+### Input Features
+
+The model uses 25 input features:
+
+- 1 engine cycle feature.
+- 3 operational setting features.
+- 21 sensor measurement features.
+
+### Algorithms
+
+**Linear Regression**
+
+Used as a baseline regression algorithm.
+
+**Random Forest Regression**
+
+Used as the alternative regression algorithm. Its performance is compared against Linear Regression using validation metrics.
+
+### Target Processing
+
+The training target is capped at 125 cycles:
+
+`RUL_target = min(actual_RUL, 125)`
+
+This is a modelling decision used during training. It does not mean that an aircraft engine has a physical maximum remaining life of 125 cycles.
+
+### Evaluation Metrics
+
+The models are evaluated using:
+
+- Mean Absolute Error (MAE)
+- Root Mean Squared Error (RMSE)
+
+Validation is performed using engine-level separation to reduce data leakage between training and validation engines.
+
+## 8. Prediction and Maintenance Workflow
+
+1. The user selects a C-MAPSS subset.
+2. The user selects an engine unit.
+3. The application loads the engine's available sensor measurements.
+4. The final observed engine cycle is passed to the trained prediction model.
+5. The model estimates the engine's remaining useful life.
+6. The Health Monitor analyzes sensor trends.
+7. The Maintenance Manager generates a condition category and recommendation.
+8. The prediction and related information are stored in the SQLite database.
+9. The GUI displays the results and prediction history.
+
+## 9. Important Limitations
+
+- The system is an educational engineering application, not a certified aircraft maintenance or safety system.
+- Maintenance categories and thresholds are project-defined heuristics, not official aviation maintenance regulations.
+- The 3D turbofan animation is a visual demonstration. Its fan RPM control does not represent real-time engine telemetry or measured C-MAPSS engine RPM.
+- RUL predictions are estimates produced by trained machine learning models and should not be treated as guaranteed engine-life measurements.
+- Model performance depends on the dataset, preprocessing procedure, training configuration, and selected algorithm.
+
+## 10. 3D Model Attribution
+
+The turbofan 3D model is attributed to:
+
+**Creator:** Parth Parmar (Engine-X)  
+**License:** CC BY-NC 4.0  
+**Source:** https://engx3d.com/3d-models/turbofan-engine
+
+Refer to `assets/engine/turbofan_license.txt` for the associated licensing information.
+
+## 11. Academic and Project Information
+
+**Project:** Aircraft Engine Health Monitoring System  
+**Course:** MCT-245L – Advanced Computing Lab  
+**Institution:** University of Engineering and Technology, Lahore
+
+This project demonstrates the integration of object-oriented programming, machine learning, engineering data analysis, graphical user interface development, database management, and 3D visualization in an engineering software application.
