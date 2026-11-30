@@ -8,6 +8,9 @@ if sys.platform != "win32":
     raise RuntimeError("TurbofanViewer currently supports Windows only.")
 
 from vtkmodules.vtkInteractionStyle import vtkInteractorStyleTrackballCamera
+from vtkmodules.vtkCommonMath import vtkMatrix4x4
+from vtkmodules.vtkCommonTransforms import vtkTransform
+from vtkmodules.vtkFiltersGeneral import vtkTransformPolyDataFilter
 from vtkmodules.vtkIOImport import vtkGLTFImporter
 from vtkmodules.vtkRenderingCore import vtkRenderer, vtkRenderWindowInteractor
 from vtkmodules.vtkRenderingOpenGL2 import vtkWin32OpenGLRenderWindow
@@ -231,14 +234,43 @@ class TurbofanViewer(tk.Frame):
                 (bounds[2] + bounds[3]) / 2,
                 (bounds[4] + bounds[5]) / 2
             )
+            # GLTF-imported actors may carry their node transform in a user
+            # matrix. SetPosition() alone can then fail to produce the expected
+            # visible displacement. Bake the complete original actor matrix
+            # into a polydata transform filter and animate that filter instead.
+            mapper = actor.GetMapper()
+            polydata = mapper.GetInput() if mapper is not None else None
+            if polydata is None:
+                raise RuntimeError(f"No polygonal mapper input for GLB component: {name}")
+
+            base_matrix = vtkMatrix4x4()
+            base_matrix.DeepCopy(actor.GetMatrix())
+
+            geometry_transform = vtkTransform()
+            geometry_filter = vtkTransformPolyDataFilter()
+            geometry_filter.SetInputData(polydata)
+            geometry_filter.SetTransform(geometry_transform)
+            geometry_filter.Update()
+            mapper.SetInputConnection(geometry_filter.GetOutputPort())
+
+            # Geometry is now in model/world coordinates. Reset the actor
+            # transform so the filter owns component translation while actor
+            # rotation remains available for the fan animation.
+            actor.SetUserMatrix(None)
+            actor.SetPosition(0.0, 0.0, 0.0)
+            actor.SetOrigin(0.0, 0.0, 0.0)
+            actor.SetOrientation(0.0, 0.0, 0.0)
+            actor.SetScale(1.0, 1.0, 1.0)
+
             record = {
                 "actor": actor,
                 "name": name,
                 "center": center,
                 "bounds": tuple(bounds),
-                "base_position": tuple(actor.GetPosition()),
-                "base_origin": tuple(actor.GetOrigin()),
-                "base_orientation": tuple(actor.GetOrientation()),
+                "base_matrix": base_matrix,
+                "geometry_transform": geometry_transform,
+                "geometry_filter": geometry_filter,
+                "base_orientation": (0.0, 0.0, 0.0),
                 "explode_vector": (0.0, 0.0, 0.0),
                 "index": actor_index
             }
@@ -341,19 +373,34 @@ class TurbofanViewer(tk.Frame):
         for record in self.actor_records:
             center = record["center"]
             vector = tuple(center[i] - self.model_center[i] for i in range(3))
-            magnitude = math.sqrt(sum(v * v for v in vector))
+            magnitude = math.sqrt(sum(component * component for component in vector))
 
             if magnitude > 1e-8:
-                direction = tuple(v / magnitude for v in vector)
+                direction = tuple(component / magnitude for component in vector)
             else:
-                # Centerline components still need a visible displacement.
+                # Give centerline parts a deterministic axial separation.
                 sign = -1.0 if record["index"] % 2 else 1.0
-                direction = tuple(sign * v for v in self.rotation_axis)
+                direction = tuple(sign * component for component in self.rotation_axis)
 
-            offset = tuple(v * self.explode_distance * fraction for v in direction)
+            offset = tuple(component * self.explode_distance * fraction for component in direction)
             record["explode_vector"] = offset
-            position = tuple(record["base_position"][i] + offset[i] for i in range(3))
-            record["actor"].SetPosition(*position)
+
+            # Apply a world-space translation AFTER the original GLB node
+            # transform. This avoids relying on vtkActor.SetPosition(), which
+            # may not move actors imported with a GLTF user matrix.
+            translation = vtkMatrix4x4()
+            translation.Identity()
+            translation.SetElement(0, 3, offset[0])
+            translation.SetElement(1, 3, offset[1])
+            translation.SetElement(2, 3, offset[2])
+
+            final_matrix = vtkMatrix4x4()
+            vtkMatrix4x4.Multiply4x4(
+                translation, record["base_matrix"], final_matrix
+            )
+            record["geometry_transform"].SetMatrix(final_matrix)
+            record["geometry_filter"].Update()
+            record["actor"].Modified()
 
         self._apply_fan_rotation(render=False)
         self._render()
