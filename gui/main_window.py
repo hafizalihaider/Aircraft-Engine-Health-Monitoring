@@ -1,3 +1,4 @@
+
 from PySide6.QtWidgets import (
     QMainWindow,
     QVBoxLayout,
@@ -10,7 +11,7 @@ from PySide6.QtWidgets import (
 from gui.background import BackgroundWidget
 from gui.header_panel import HeaderPanel
 from gui.engine_cycle_panel import EngineCyclePanel
-from gui.engine_status_panel import EngineStatusPanel
+from gui.rotary_cycle_panel import RotaryCyclePanel
 
 from gui.workspace_panels import (
     EngineSelectionPanel,
@@ -41,6 +42,9 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(1180, 760)
 
         self.engine_ids = set()
+        self.current_subset = "FD001"
+        self.current_unit_id = None
+        self.current_result = None
 
         self.background = BackgroundWidget()
         self.setCentralWidget(self.background)
@@ -61,11 +65,10 @@ class MainWindow(QMainWindow):
         content_grid.setColumnStretch(1, 5)
         content_grid.setColumnStretch(2, 4)
 
-        # Allocate more vertical space to the lower dashboard row.
         content_grid.setRowStretch(0, 7)
         content_grid.setRowStretch(1, 3)
 
-        # LEFT COLUMN: Engine Selection + Engine Health Intelligence
+        # LEFT COLUMN: Engine Selection + Engine Lifecycle
         self.left_column = QWidget()
         self.left_column.setStyleSheet("background: transparent;")
         self.left_column.setSizePolicy(
@@ -84,20 +87,19 @@ class MainWindow(QMainWindow):
             QSizePolicy.Policy.Fixed
         )
 
-        self.engine_status_panel = EngineStatusPanel()
-        self.engine_status_panel.setMinimumWidth(250)
-        self.engine_status_panel.setMinimumHeight(300)
-        self.engine_status_panel.setSizePolicy(
+        self.engine_cycle_panel = EngineCyclePanel()
+        self.engine_cycle_panel.setMinimumWidth(250)
+        self.engine_cycle_panel.setSizePolicy(
             QSizePolicy.Policy.Expanding,
             QSizePolicy.Policy.Expanding
         )
 
         left_layout.addWidget(self.selection_panel, 0)
-        left_layout.addWidget(self.engine_status_panel, 1)
+        left_layout.addWidget(self.engine_cycle_panel, 1)
 
         content_grid.addWidget(self.left_column, 0, 0)
 
-        # CENTER COLUMN: Dashboard and Prediction History
+        # CENTER COLUMN: 3D Engine Model + Prediction History
         self.workspace = QStackedWidget()
         self.workspace.setMinimumWidth(360)
         self.workspace.setSizePolicy(
@@ -111,25 +113,32 @@ class MainWindow(QMainWindow):
         self.workspace.addWidget(self.dashboard)
         self.workspace.addWidget(self.history_panel)
 
+        # The 3D engine model is the default workspace.
+        self.workspace.setCurrentWidget(self.dashboard)
+
         content_grid.addWidget(self.workspace, 0, 1)
 
-        # RIGHT COLUMN: Lifecycle and Latest Sensor Measurements
+        # RIGHT COLUMN: Rotary Cycle Selector + Sensor Measurements
         self.right_column = QWidget()
         self.right_column.setStyleSheet("background: transparent;")
+        self.right_column.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Expanding
+        )
 
         right_layout = QVBoxLayout(self.right_column)
         right_layout.setContentsMargins(0, 0, 0, 0)
         right_layout.setSpacing(8)
 
-        self.engine_cycle_panel = EngineCyclePanel()
+        self.rotary_cycle_panel = RotaryCyclePanel()
         self.sensor_values_panel = SensorValuesPanel()
 
-        right_layout.addWidget(self.engine_cycle_panel, 5)
+        right_layout.addWidget(self.rotary_cycle_panel, 5)
         right_layout.addWidget(self.sensor_values_panel, 6)
 
         content_grid.addWidget(self.right_column, 0, 2)
 
-        # BOTTOM ROW: Sensor Trends and Application Event Log
+        # BOTTOM ROW: Sensor Trends + Python Console
         self.trend_panel = SensorTrendPanel()
         self.trend_panel.setMinimumHeight(255)
         self.trend_panel.chart.setMinimumHeight(175)
@@ -170,6 +179,10 @@ class MainWindow(QMainWindow):
             self.open_dashboard
         )
 
+        self.rotary_cycle_panel.cycle_changed.connect(
+            self.change_engine_cycle
+        )
+
         self.dashboard.message_logged.connect(
             self.console_panel.append_output
         )
@@ -180,8 +193,52 @@ class MainWindow(QMainWindow):
 
         self.load_engine_catalog("FD001")
 
+    def _clear_analysis(self):
+        self.current_unit_id = None
+        self.current_result = None
+
+        self.dashboard.clear()
+
+        self.sensor_values_panel.set_values({}, [])
+        self.trend_panel.set_history([])
+
+        self.engine_cycle_panel.set_cycles(None, None)
+        self.rotary_cycle_panel.reset()
+
+        self.workspace.setCurrentWidget(self.dashboard)
+
+    def _apply_result(self, result):
+        self.current_result = result
+
+        history = result.get("sensor_history", [])
+
+        self.dashboard.set_result(result)
+
+        self.sensor_values_panel.set_values(
+            result.get("sensor_values", {}),
+            history
+        )
+
+        self.trend_panel.set_history(history)
+
+        self.engine_cycle_panel.set_prediction(result)
+
+        maximum_cycle = result.get("max_cycle")
+
+        if maximum_cycle is None:
+            maximum_cycle = result["cycle"]
+
+        self.rotary_cycle_panel.set_range(
+            1,
+            int(maximum_cycle),
+            int(result["cycle"])
+        )
+
     def load_engine_catalog(self, subset):
+        self.current_subset = subset
         self.header.set_selected_engine("")
+
+        self._clear_analysis()
 
         try:
             dataframe = load_dataset(subset)
@@ -275,26 +332,10 @@ class MainWindow(QMainWindow):
 
             result = predict_engine(subset, unit_id)
 
-            self.dashboard.set_result(result)
+            self.current_subset = subset
+            self.current_unit_id = unit_id
 
-            history = result.get("sensor_history", [])
-
-            self.sensor_values_panel.set_values(
-                result.get("sensor_values", {}),
-                history
-            )
-
-            self.trend_panel.set_history(history)
-
-            self.engine_cycle_panel.set_prediction(
-                result["cycle"],
-                result["predicted_rul"]
-            )
-
-            self.engine_status_panel.set_status(
-                result.get("maintenance_status"),
-                result
-            )
+            self._apply_result(result)
 
             self.workspace.setCurrentWidget(self.dashboard)
             self.header.set_system_status(True)
@@ -318,18 +359,53 @@ class MainWindow(QMainWindow):
                 "error"
             )
 
+    def change_engine_cycle(self, cycle):
+        if self.current_unit_id is None:
+            return
+
+        if self.current_result is None:
+            return
+
+        try:
+            result = predict_engine(
+                self.current_subset,
+                self.current_unit_id,
+                selected_cycle=cycle,
+                save=False
+            )
+
+            self._apply_result(result)
+
+            self.dashboard.log_message(
+                f"Updated engine {self.current_unit_id} "
+                f"to cycle {cycle}."
+            )
+
+        except Exception as error:
+            self.dashboard.log_message(
+                f"Cycle update failed: {error}",
+                "ERROR"
+            )
+
+            show_glass_notification(
+                self,
+                "Cycle Update Failed",
+                str(error),
+                "error"
+            )
+
+            # Restore the dial to the last successfully analyzed cycle.
+            if self.current_result is not None:
+                self.rotary_cycle_panel.set_cycle(
+                    int(self.current_result["cycle"]),
+                    emit=False
+                )
+
     def reset_selection(self):
         self.selection_panel.reset_panel()
-
         self.header.set_selected_engine("")
-        self.dashboard.clear()
 
-        self.sensor_values_panel.set_values({}, [])
-        self.trend_panel.set_history([])
-        self.engine_cycle_panel.set_cycles(None, None)
-        self.engine_status_panel.reset_status()
-
-        self.workspace.setCurrentWidget(self.dashboard)
+        self._clear_analysis()
 
         self.dashboard.log_message(
             "Engine selection and displayed measurements reset."
@@ -348,7 +424,7 @@ class MainWindow(QMainWindow):
         self.workspace.setCurrentWidget(self.dashboard)
 
         self.dashboard.log_message(
-            "Returned to engine overview."
+            "Returned to 3D engine model."
         )
 
     def refresh_history(self):
