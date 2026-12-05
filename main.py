@@ -2,6 +2,7 @@
 import pandas as pd
 import joblib
 from pathlib import Path
+
 from src.engine import Engine
 from src.engine_cycle import EngineCycle
 from src.rul_predictor import RULPredictor
@@ -9,7 +10,13 @@ from src.health_monitor import HealthMonitor
 from src.maintenance_manager import MaintenanceManager
 from src.database import Database
 
-columns = ["unit_id", "cycle"] + [f"setting_{i}" for i in range(1, 4)] + [f"sensor_{i}" for i in range(1, 22)]
+
+columns = (
+    ["unit_id", "cycle"]
+    + [f"setting_{i}" for i in range(1, 4)]
+    + [f"sensor_{i}" for i in range(1, 22)]
+)
+
 feature_columns = columns[1:]
 setting_columns = columns[2:5]
 sensor_columns = columns[5:]
@@ -34,7 +41,13 @@ def load_engine(df, unit_id):
     for _, row in engine_data.iterrows():
         operating_settings = row[setting_columns].tolist()
         sensor_data = row[sensor_columns].tolist()
-        cycle = EngineCycle(int(row["cycle"]), operating_settings, sensor_data)
+
+        cycle = EngineCycle(
+            int(row["cycle"]),
+            operating_settings,
+            sensor_data
+        )
+
         engine.add_cycle(cycle)
 
     return engine
@@ -49,7 +62,12 @@ def load_dataset(subset):
     if not path.exists():
         raise FileNotFoundError(f"Dataset not found: {path}")
 
-    return pd.read_csv(path, sep=r"\s+", header=None, names=columns)
+    return pd.read_csv(
+        path,
+        sep=r"\s+",
+        header=None,
+        names=columns
+    )
 
 
 def get_engine_catalog():
@@ -83,7 +101,7 @@ def load_predictor(subset):
 
 def predict_engine(subset, unit_id):
     if not isinstance(unit_id, int) or isinstance(unit_id, bool) or unit_id <= 0:
-        raise ValueError("Engine ID must be a positive integer")
+        raise ValueError("Engine ID must be a positive integer.")
 
     df = load_dataset(subset)
     engine = load_engine(df, unit_id)
@@ -91,7 +109,9 @@ def predict_engine(subset, unit_id):
     final_cycle = engine.cycles[-1]
 
     features = pd.DataFrame(
-        [[final_cycle.cycle_number] + list(final_cycle.operating_settings) + list(final_cycle.get_sensor_data())],
+        [[
+            final_cycle.cycle_number
+        ] + list(final_cycle.operating_settings) + list(final_cycle.get_sensor_data())],
         columns=feature_columns
     )
 
@@ -103,10 +123,19 @@ def predict_engine(subset, unit_id):
 
     maintenance = maintenance_manager.get_recommendation(predicted_rul)
 
-    sensor_values = dict(zip(sensor_columns, final_cycle.get_sensor_data()))
+    sensor_values = dict(
+        zip(sensor_columns, final_cycle.get_sensor_data())
+    )
+
+    operating_settings = dict(
+        zip(setting_columns, final_cycle.operating_settings)
+    )
 
     sensor_history = (
-        df.loc[df["unit_id"] == unit_id, ["cycle"] + sensor_columns]
+        df.loc[
+            df["unit_id"] == unit_id,
+            ["cycle"] + sensor_columns
+        ]
         .sort_values("cycle")
         .to_dict("records")
     )
@@ -129,21 +158,27 @@ def predict_engine(subset, unit_id):
         "maintenance_status": maintenance["status"],
         "recommendation": maintenance["recommendation"],
         "sensor_values": sensor_values,
+        "operating_settings": operating_settings,
         "sensor_history": sensor_history,
         "record_id": record_id
     }
+
 
 def get_prediction_history(limit=100):
     return database.get_prediction_history(limit)
 
 
 def launch_application():
-    import tkinter as tk
-    from src.gui import AircraftHealthMonitorGUI
+    import sys
+    from PySide6.QtWidgets import QApplication
+    from gui.main_window import MainWindow
 
-    root = tk.Tk()
-    app = AircraftHealthMonitorGUI(root)
-    root.mainloop()
+    app = QApplication(sys.argv)
+
+    window = MainWindow()
+    window.show()
+
+    sys.exit(app.exec())
 
 
 if __name__ == "__main__":

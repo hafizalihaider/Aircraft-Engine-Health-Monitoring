@@ -1,0 +1,363 @@
+from gui.dropdown_menu import apply_dropdown_popup_style
+from gui.custom_icons import svg_icon
+from PySide6.QtCore import Qt, QSize, Signal, QRectF, QEvent, QPropertyAnimation, QEasingCurve, QParallelAnimationGroup
+from PySide6.QtGui import QColor, QPainter, QPen, QLinearGradient, QIntValidator
+from PySide6.QtWidgets import (
+    QWidget, QDialog, QVBoxLayout, QHBoxLayout, QLabel, QComboBox,
+    QPushButton, QTableWidget, QTableWidgetItem, QHeaderView,
+    QSizePolicy, QGraphicsDropShadowEffect
+)
+
+
+def apply_glass_combo_style(combo):
+    combo.setStyleSheet("""
+        QComboBox { color:white; background:rgba(12,38,65,105); border:1px solid rgba(170,225,255,125); border-radius:8px; padding:7px 10px; min-height:24px; font-size:12px; }
+        QComboBox:hover { background:rgba(35,95,135,125); border:1px solid rgba(105,217,255,190); }
+        QComboBox:focus { border:1px solid #69d9ff; }
+        QComboBox::drop-down { border:none; width:27px; }
+    """)
+
+
+def make_heading_icon():
+    icon = QLabel()
+    icon.setFixedSize(27, 27)
+    icon.setPixmap(svg_icon("intelligence", "#69D9FF", 25).pixmap(25, 25))
+    icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    icon.setStyleSheet("background:transparent;")
+    return icon
+
+
+class AnimatedActionButton(QPushButton):
+    """Labeled action control with a solid SVG icon and restrained glow."""
+    def __init__(self, icon_name, tooltip, accent, parent=None):
+        super().__init__(parent)
+        self.accent = QColor(accent)
+        self.setText({"analyze": "ANALYZE", "reset": "RESET", "history": "HISTORY"}.get(icon_name, tooltip.upper()))
+        self.setIcon(svg_icon(icon_name, accent, 25))
+        self.setIconSize(QSize(25, 25))
+        self.setFixedSize(104, 42)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setToolTip(tooltip)
+        self.setAccessibleName(tooltip)
+        self.setStyleSheet("""
+            QPushButton { color:rgba(235,247,255,245); background:rgba(14,42,67,125); border:1px solid rgba(115,190,225,105); border-radius:10px; padding:5px 10px; spacing:7px; font-size:9px; font-weight:800; letter-spacing:.5px; text-align:left; }
+            QPushButton:hover { background:rgba(30,82,112,155); border:1px solid rgba(125,220,255,210); }
+            QPushButton:pressed { background:rgba(22,65,94,190); }
+            QPushButton:disabled { color:rgba(170,190,205,120); background:rgba(40,60,75,65); border:1px solid rgba(130,160,180,45); }
+        """)
+        self.shadow = QGraphicsDropShadowEffect(self)
+        self.shadow.setBlurRadius(3)
+        self.shadow.setOffset(0, 0)
+        self.shadow.setColor(QColor(self.accent.red(), self.accent.green(), self.accent.blue(), 45))
+        self.setGraphicsEffect(self.shadow)
+        self.blur_animation = QPropertyAnimation(self.shadow, b"blurRadius", self)
+        self.blur_animation.setDuration(220)
+        self.blur_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.color_animation = QPropertyAnimation(self.shadow, b"color", self)
+        self.color_animation.setDuration(220)
+        self.color_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.animation_group = QParallelAnimationGroup(self)
+        self.animation_group.addAnimation(self.blur_animation)
+        self.animation_group.addAnimation(self.color_animation)
+
+    def animate_glow(self, hovered):
+        self.animation_group.stop()
+        target = QColor(self.accent.red(), self.accent.green(), self.accent.blue(), 135 if hovered else 45)
+        self.blur_animation.setStartValue(self.shadow.blurRadius())
+        self.blur_animation.setEndValue(15 if hovered else 3)
+        self.color_animation.setStartValue(self.shadow.color())
+        self.color_animation.setEndValue(target)
+        self.animation_group.start()
+
+    def enterEvent(self, event):
+        self.animate_glow(True)
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self.animate_glow(False)
+        super().leaveEvent(event)
+
+
+class GlassPanel(QWidget):
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        gradient = QLinearGradient(0, 0, self.width(), self.height())
+        gradient.setColorAt(0, QColor(210, 240, 255, 38))
+        gradient.setColorAt(.3, QColor(100, 160, 210, 22))
+        gradient.setColorAt(.7, QColor(25, 65, 105, 62))
+        gradient.setColorAt(1, QColor(5, 20, 45, 100))
+        painter.setBrush(gradient)
+        painter.setPen(QPen(QColor(210, 240, 255, 100), 1.2))
+        painter.drawRoundedRect(rect, 18, 18)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(QPen(QColor(255, 255, 255, 28), 1))
+        painter.drawRoundedRect(rect.adjusted(2, 2, -2, -2), 16, 16)
+        reflection = QLinearGradient(0, 2, 0, 55)
+        reflection.setColorAt(0, QColor(255, 255, 255, 32))
+        reflection.setColorAt(1, QColor(255, 255, 255, 0))
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(reflection)
+        painter.drawRoundedRect(QRectF(3, 2, self.width()-6, 52), 16, 16)
+        painter.end()
+
+
+class GlassNotification(QDialog):
+    def __init__(self, parent, title, message, level="info"):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.setModal(True)
+        self.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setMinimumWidth(370)
+        self.setMaximumWidth(480)
+        accent = {"info":"#69D9FF", "warning":"#FFC66D", "error":"#FF7777"}.get(level, "#69D9FF")
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(5,5,5,5)
+        panel = GlassPanel(self)
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(22,19,22,18)
+        layout.setSpacing(13)
+        head = QHBoxLayout()
+        dot = QLabel("●")
+        dot.setStyleSheet(f"color:{accent};font-size:15px;background:transparent;")
+        title_label = QLabel(title.upper())
+        title_label.setWordWrap(True)
+        title_label.setStyleSheet("color:white;font-size:13px;font-weight:700;letter-spacing:.7px;background:transparent;")
+        head.addWidget(dot)
+        head.addWidget(title_label,1)
+        layout.addLayout(head)
+        message_label = QLabel(message)
+        message_label.setWordWrap(True)
+        message_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        message_label.setStyleSheet("color:rgba(235,245,255,235);font-size:11px;background:transparent;padding-left:4px;")
+        layout.addWidget(message_label)
+        row = QHBoxLayout()
+        row.addStretch()
+        self.ok_button = QPushButton("OK")
+        self.ok_button.setFixedSize(90,32)
+        self.ok_button.setStyleSheet(f"QPushButton{{color:white;background:rgba(35,125,170,145);border:1px solid {accent};border-radius:7px;font-size:10px;font-weight:700;}} QPushButton:hover{{background:rgba(45,155,200,205);}} QPushButton:pressed{{background:rgba(20,90,130,220);}}")
+        row.addWidget(self.ok_button)
+        layout.addLayout(row)
+        outer.addWidget(panel)
+        self.ok_button.clicked.connect(self.accept)
+        self.ok_button.setDefault(True)
+        self.adjustSize()
+        self._center_on_parent()
+
+    def _center_on_parent(self):
+        if self.parentWidget() is not None:
+            self.move(self.parentWidget().frameGeometry().center() - self.rect().center())
+
+
+def show_glass_notification(parent, title, message, level="info"):
+    return GlassNotification(parent, title, message, level).exec()
+
+
+class EngineSelectionPanel(GlassPanel):
+    analyze_requested = Signal(str, str)
+    reset_requested = Signal()
+    history_requested = Signal()
+    subset_changed = Signal(str)
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.setMinimumWidth(250)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.engine_ids = set()
+        self.dataset_loaded = False
+        self.current_subset = "FD001"
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(14,12,14,12)
+        layout.setSpacing(6)
+        header = QHBoxLayout()
+        header.setSpacing(8)
+        heading_layout = QVBoxLayout()
+        heading_layout.setSpacing(2)
+        heading = QLabel("ENGINE CONTROL")
+        heading.setStyleSheet("color:white;font-size:14px;font-weight:800;letter-spacing:.8px;background:transparent;")
+        subtitle = QLabel("SELECTION & CONFIGURATION")
+        subtitle.setStyleSheet("color:rgba(155,205,235,190);font-size:8px;font-weight:700;letter-spacing:1px;background:transparent;")
+        heading_layout.addWidget(heading)
+        heading_layout.addWidget(subtitle)
+        header.addWidget(make_heading_icon())
+        header.addLayout(heading_layout,1)
+        layout.addLayout(header)
+        layout.addWidget(self.create_label("DATASET SUBSET"))
+        self.subset_combo = QComboBox()
+        self.subset_combo.addItems(["FD001","FD002","FD003","FD004"])
+        layout.addWidget(self.subset_combo)
+        layout.addWidget(self.create_label("ENGINE IDENTIFICATION"))
+        self.engine_combo = QComboBox()
+        self.engine_combo.setEditable(True)
+        self.engine_combo.setMaxVisibleItems(8)
+        self.engine_combo.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.engine_combo.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.engine_combo.setInsertPolicy(QComboBox.InsertPolicy.NoInsert)
+        self.engine_combo.setPlaceholderText("Select or type engine ID")
+        self.engine_combo.lineEdit().setValidator(QIntValidator(1,9999,self))
+        self.engine_combo.lineEdit().setClearButtonEnabled(True)
+        self.engine_combo.lineEdit().installEventFilter(self)
+        self.engine_combo.lineEdit().setStyleSheet("QLineEdit{color:white;background:transparent;border:none;padding:0;font-size:12px;}")
+        layout.addWidget(self.engine_combo)
+        button_row = QHBoxLayout()
+        button_row.setContentsMargins(0,2,0,0)
+        button_row.setSpacing(9)
+        self.analyze_button = AnimatedActionButton("analyze","Analyze engine health","#48D9FF")
+        self.reset_button = AnimatedActionButton("reset","Reset engine selection","#A9C7E8")
+        self.history_button = AnimatedActionButton("history","Open prediction history","#B99AFF")
+        self.analyze_button.setObjectName("analyze")
+        self.reset_button.setObjectName("reset")
+        self.history_button.setObjectName("history")
+        button_row.addStretch(1)
+        button_row.addWidget(self.analyze_button)
+        button_row.addWidget(self.reset_button)
+        button_row.addWidget(self.history_button)
+        button_row.addStretch(1)
+        layout.addLayout(button_row)
+        self.subset_combo.currentTextChanged.connect(self._on_subset_changed)
+        self.engine_combo.lineEdit().textChanged.connect(self._on_engine_changed)
+        self.analyze_button.clicked.connect(self.request_analysis)
+        self.reset_button.clicked.connect(self.reset_requested.emit)
+        self.history_button.clicked.connect(self.history_requested.emit)
+        apply_glass_combo_style(self.subset_combo)
+        apply_dropdown_popup_style(self.subset_combo)
+        apply_glass_combo_style(self.engine_combo)
+        apply_dropdown_popup_style(self.engine_combo)
+        self._update_readiness()
+
+    def eventFilter(self, watched, event):
+        if watched is self.engine_combo.lineEdit() and event.type() == QEvent.Type.MouseButtonPress:
+            self.engine_combo.showPopup()
+        return super().eventFilter(watched,event)
+
+    @staticmethod
+    def create_label(text):
+        label = QLabel(text)
+        label.setStyleSheet("color:rgba(215,235,250,220);font-size:9px;font-weight:800;letter-spacing:.8px;background:transparent;")
+        return label
+
+    def _on_subset_changed(self, subset):
+        self.current_subset = subset
+        self.dataset_loaded = False
+        self.engine_ids.clear()
+        self.engine_combo.blockSignals(True)
+        self.engine_combo.clear()
+        self.engine_combo.setCurrentIndex(-1)
+        self.engine_combo.clearEditText()
+        self.engine_combo.blockSignals(False)
+        self._update_readiness()
+        self.subset_changed.emit(subset)
+
+    def _on_engine_changed(self, engine_text):
+        self._update_readiness()
+
+    def _update_readiness(self):
+        text = self.engine_combo.currentText().strip()
+        valid = self.dataset_loaded and text.isdigit() and int(text) in self.engine_ids
+        self.analyze_button.setEnabled(bool(valid))
+
+    def set_engine_ids(self, engine_ids):
+        ids = sorted(set(int(value) for value in engine_ids))
+        self.engine_ids = set(ids)
+        self.dataset_loaded = bool(ids)
+        self.engine_combo.blockSignals(True)
+        self.engine_combo.clear()
+        self.engine_combo.addItems([str(value) for value in ids])
+        self.engine_combo.setCurrentIndex(-1)
+        self.engine_combo.clearEditText()
+        self.engine_combo.lineEdit().setPlaceholderText("Select or type engine ID")
+        self.engine_combo.blockSignals(False)
+        self._update_readiness()
+
+    def set_dataset_error(self, message="Dataset could not be loaded"):
+        self.dataset_loaded = False
+        self.engine_ids.clear()
+        self.engine_combo.blockSignals(True)
+        self.engine_combo.clear()
+        self.engine_combo.setCurrentIndex(-1)
+        self.engine_combo.clearEditText()
+        self.engine_combo.blockSignals(False)
+        self._update_readiness()
+
+    def get_selection(self):
+        return self.subset_combo.currentText(), self.engine_combo.currentText().strip()
+
+    def request_analysis(self):
+        subset, engine_id = self.get_selection()
+        if not self.dataset_loaded or not engine_id.isdigit() or int(engine_id) not in self.engine_ids:
+            self._update_readiness()
+            return
+        self.analyze_requested.emit(subset,engine_id)
+
+    def reset_panel(self):
+        self.engine_combo.setCurrentIndex(-1)
+        self.engine_combo.clearEditText()
+        self._update_readiness()
+
+
+class PredictionHistoryPanel(GlassPanel):
+    refresh_requested = Signal()
+    back_requested = Signal()
+
+    def __init__(self,parent=None):
+        super().__init__(parent)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(20,18,20,18)
+        layout.setSpacing(12)
+        top = QHBoxLayout()
+        heading = QLabel("PREDICTION HISTORY")
+        heading.setStyleSheet("color:white;font-size:17px;font-weight:700;letter-spacing:1px;background:transparent;")
+        top.addWidget(make_heading_icon())
+        top.addWidget(heading)
+        top.addStretch()
+        self.refresh_button = QPushButton("REFRESH")
+        self.back_button = QPushButton("BACK")
+        top.addWidget(self.refresh_button)
+        top.addWidget(self.back_button)
+        layout.addLayout(top)
+        self.record_count = QLabel("Saved prediction records")
+        self.record_count.setStyleSheet("color:rgba(215,235,250,190);font-size:10px;background:transparent;")
+        layout.addWidget(self.record_count)
+        self.table = QTableWidget(0,8)
+        self.table.setHorizontalHeaderLabels(["Record ID","Dataset","Engine ID","Cycle","Predicted RUL","Status","Recommendation","Created At"])
+        self.table.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.table.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QTableWidget.SelectionMode.SingleSelection)
+        self.table.verticalHeader().setVisible(False)
+        self.table.setWordWrap(True)
+        header = self.table.horizontalHeader()
+        header.setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        header.setSectionResizeMode(6,QHeaderView.ResizeMode.Stretch)
+        self.table.setStyleSheet("QTableWidget{color:rgba(240,248,255,235);background:rgba(5,25,48,85);border:1px solid rgba(205,235,255,65);border-radius:8px;gridline-color:rgba(205,235,255,35);font-size:10px;} QHeaderView::section{color:white;background:rgba(55,105,145,150);border:none;padding:8px 4px;font-size:10px;font-weight:700;} QTableWidget::item{padding:6px 4px;} QTableWidget::item:selected{background:rgba(35,145,195,145);}")
+        layout.addWidget(self.table)
+        self.empty_label = QLabel("No saved predictions yet.")
+        self.empty_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty_label.setStyleSheet("color:rgba(215,235,250,170);font-size:12px;background:transparent;")
+        layout.addWidget(self.empty_label)
+        self.setStyleSheet("QPushButton{color:white;background:rgba(100,145,180,65);border:1px solid rgba(205,235,255,90);border-radius:7px;padding:8px 12px;font-size:10px;font-weight:700;} QPushButton:hover{background:rgba(110,175,215,110);}")
+        self.refresh_button.clicked.connect(self.refresh_requested.emit)
+        self.back_button.clicked.connect(self.back_requested.emit)
+        self.table.cellDoubleClicked.connect(self.show_record_details)
+        self.records = []
+
+    def set_records(self,records):
+        self.records = records
+        self.table.setRowCount(len(records))
+        for row,record in enumerate(records):
+            values = [str(record[0]),str(record[1]),str(record[2]),str(record[3]),f"{float(record[4]):.2f}",str(record[5]),str(record[6]),str(record[7])]
+            for column,value in enumerate(values):
+                item = QTableWidgetItem(value)
+                item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                self.table.setItem(row,column,item)
+        self.record_count.setText(f"{len(records)} saved prediction record(s)")
+        self.empty_label.setVisible(not records)
+        self.table.setVisible(bool(records))
+
+    def show_record_details(self,row,column):
+        if row < 0 or row >= len(self.records):
+            return
+        record = self.records[row]
+        details = (f"Record ID: {record[0]}\nDataset: {record[1]}\nEngine ID: {record[2]}\nFinal cycle: {record[3]}\nPredicted RUL: {float(record[4]):.2f} cycles\nMaintenance status: {record[5]}\nRecommendation: {record[6]}\nCreated at: {record[7]}")
+        show_glass_notification(self,"Prediction Record Details",details,"info")
