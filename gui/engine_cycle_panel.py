@@ -1,38 +1,371 @@
 
 import math
 
+from gui.custom_icons import svg_icon
+
 from PySide6.QtCore import (
     Qt,
     QTimer,
     QPointF,
+    QRectF,
+    Property,
     QPropertyAnimation,
     QVariantAnimation,
     QEasingCurve,
 )
-from PySide6.QtGui import QColor, QFont, QPainter, QPen
+from PySide6.QtGui import (
+    QColor,
+    QFont,
+    QPainter,
+    QPen,
+    QPainterPath,
+)
 from PySide6.QtWidgets import (
     QWidget,
     QFrame,
     QVBoxLayout,
     QHBoxLayout,
     QLabel,
-    QProgressBar,
     QSizePolicy,
     QGraphicsOpacityEffect,
 )
 
 
-class CircularLifecycleRing(QWidget):
-    """Animated segmented gauge displaying predicted remaining useful life."""
+# =============================================================
+# MAIN PANEL HEADING
+# =============================================================
 
+def make_heading_icon():
+    icon = QLabel()
+    icon.setFixedSize(27, 27)
+    icon.setPixmap(
+        svg_icon("intelligence", "#69D9FF", 25).pixmap(25, 25)
+    )
+    icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    icon.setStyleSheet("background:transparent;border:none;")
+    return icon
+
+
+def make_main_heading(text):
+    """Create the main Engine Lifecycle heading."""
+
+    container = QWidget()
+    container.setAttribute(
+        Qt.WidgetAttribute.WA_TranslucentBackground,
+        True,
+    )
+    container.setStyleSheet("background:transparent;")
+
+    layout = QHBoxLayout(container)
+    layout.setContentsMargins(0, 0, 0, 0)
+    layout.setSpacing(8)
+
+    heading = QLabel(text)
+    heading.setStyleSheet(
+        """
+        color:white;
+        font-size:14px;
+        font-weight:800;
+        letter-spacing:0.8px;
+        background:transparent;
+        border:none;
+        """
+    )
+
+    layout.addWidget(make_heading_icon())
+    layout.addWidget(heading, 1)
+
+    return container
+
+
+def make_plain_heading(text, centered=False, font_size=12):
+    """Create a text-only subsection heading."""
+
+    heading = QLabel(text)
+    heading.setWordWrap(True)
+
+    if centered:
+        heading.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    else:
+        heading.setAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        )
+
+    heading.setStyleSheet(
+        f"""
+        color:white;
+        font-size:{font_size}px;
+        font-weight:800;
+        letter-spacing:0.8px;
+        background:transparent;
+        border:none;
+        """
+    )
+
+    return heading
+
+
+# =============================================================
+# ROUNDED PROGRESS BAR
+# =============================================================
+
+class RoundedProgressBar(QWidget):
+    """Custom progress bar with rounded track and rounded fill."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+
+        self._value = 0
+        self._minimum = 0
+        self._maximum = 100
+
+        self._bar_color = QColor("#16BDE0")
+        self._track_color = QColor(220, 238, 250, 35)
+        self._border_color = QColor(220, 240, 255, 35)
+
+        self.setFixedHeight(10)
+        self.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Fixed,
+        )
+
+    def setRange(self, minimum, maximum):
+        self._minimum = minimum
+        self._maximum = max(minimum + 1, maximum)
+        self._value = max(
+            self._minimum,
+            min(self._value, self._maximum),
+        )
+        self.update()
+
+    def get_value(self):
+        return self._value
+
+    def setValue(self, value):
+        value = max(
+            self._minimum,
+            min(int(value), self._maximum),
+        )
+
+        if self._value != value:
+            self._value = value
+            self.update()
+
+    value = Property(int, get_value, setValue)
+
+    def setBarColor(self, color):
+        self._bar_color = QColor(color)
+        self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        rect = QRectF(self.rect()).adjusted(
+            0.5, 0.5, -0.5, -0.5
+        )
+
+        if rect.width() <= 0 or rect.height() <= 0:
+            return
+
+        radius = rect.height() / 2
+
+        painter.setPen(QPen(self._border_color, 1))
+        painter.setBrush(self._track_color)
+        painter.drawRoundedRect(rect, radius, radius)
+
+        progress = (
+            (self._value - self._minimum)
+            / (self._maximum - self._minimum)
+        )
+
+        fill_width = rect.width() * progress
+
+        if fill_width <= 0:
+            return
+
+        fill_rect = QRectF(
+            rect.left(),
+            rect.top(),
+            fill_width,
+            rect.height(),
+        )
+
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(self._bar_color)
+
+        fill_radius = min(radius, fill_width / 2)
+
+        painter.drawRoundedRect(
+            fill_rect,
+            fill_radius,
+            fill_radius,
+        )
+
+
+# =============================================================
+# SENSOR DISTRIBUTION BAR
+# =============================================================
+
+class SensorDistributionBar(QWidget):
+    """Animated sensor distribution with rounded outer edges only."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+
+        self.setFixedHeight(9)
+        self.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Fixed,
+        )
+
+        self.colors = [
+            QColor("#F59E0B"),
+            QColor("#16BDE0"),
+            QColor("#22C995"),
+        ]
+
+        self.track_color = QColor(220, 238, 250, 35)
+        self.border_color = QColor(220, 240, 255, 35)
+
+        self.counts = None
+        self.display_counts = None
+
+        self.animation_start = [0.0, 0.0, 0.0]
+        self.animation_target = [0.0, 0.0, 0.0]
+
+        self.animation = QVariantAnimation(self)
+        self.animation.setDuration(650)
+        self.animation.setStartValue(0.0)
+        self.animation.setEndValue(1.0)
+        self.animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.animation.valueChanged.connect(
+            self._animate_distribution
+        )
+
+    def set_counts(self, counts):
+        self.animation.stop()
+
+        if counts is None:
+            self.counts = None
+            self.display_counts = None
+            self.update()
+            return
+
+        new_counts = [
+            max(0, int(count))
+            for count in counts
+        ]
+
+        if self.display_counts is None:
+            self.display_counts = [0.0, 0.0, 0.0]
+
+        self.animation_start = self.display_counts.copy()
+        self.animation_target = [
+            float(value) for value in new_counts
+        ]
+
+        self.counts = new_counts
+
+        if self.animation_start == self.animation_target:
+            self.display_counts = self.animation_target.copy()
+            self.update()
+            return
+
+        self.animation.start()
+
+    def _animate_distribution(self, progress):
+        progress = float(progress)
+
+        self.display_counts = [
+            start + (target - start) * progress
+            for start, target in zip(
+                self.animation_start,
+                self.animation_target,
+            )
+        ]
+
+        self.update()
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        rect = QRectF(self.rect()).adjusted(
+            0.5, 0.5, -0.5, -0.5
+        )
+
+        if rect.width() <= 0 or rect.height() <= 0:
+            return
+
+        radius = rect.height() / 2
+
+        painter.setPen(QPen(self.border_color, 1))
+        painter.setBrush(self.track_color)
+        painter.drawRoundedRect(rect, radius, radius)
+
+        if self.display_counts is None:
+            return
+
+        total = sum(self.display_counts)
+
+        if total <= 0:
+            return
+
+        active_segments = [
+            (count, color)
+            for count, color in zip(
+                self.display_counts,
+                self.colors,
+            )
+            if count > 0
+        ]
+
+        if not active_segments:
+            return
+
+        clip_path = QPainterPath()
+        clip_path.addRoundedRect(rect, radius, radius)
+        painter.setClipPath(clip_path)
+
+        x = rect.left()
+
+        for index, (count, color) in enumerate(active_segments):
+            if index == len(active_segments) - 1:
+                segment_width = rect.right() - x
+            else:
+                segment_width = rect.width() * count / total
+
+            if segment_width <= 0:
+                continue
+
+            segment_rect = QRectF(
+                x,
+                rect.top(),
+                segment_width,
+                rect.height(),
+            )
+
+            painter.setPen(Qt.PenStyle.NoPen)
+            painter.setBrush(color)
+            painter.drawRect(segment_rect)
+
+            x += segment_width
+
+
+# =============================================================
+# CIRCULAR LIFECYCLE RING
+# =============================================================
+
+class CircularLifecycleRing(QWidget):
     MAX_RUL = 125.0
     SEGMENTS = 64
 
     def __init__(self, parent=None):
         super().__init__(parent)
 
-        self.setMinimumSize(205, 205)
-        self.setMaximumSize(235, 235)
+        self.setMinimumSize(190, 190)
+        self.setMaximumSize(220, 220)
         self.setSizePolicy(
             QSizePolicy.Policy.Expanding,
             QSizePolicy.Policy.Expanding,
@@ -106,25 +439,26 @@ class CircularLifecycleRing(QWidget):
             painter.drawLine(start, end)
 
         painter.setPen(QColor("#FFFFFF"))
-        painter.setFont(QFont("Segoe UI", 29, QFont.Weight.Bold))
+
+        font = QFont("Segoe UI")
+        font.setWeight(QFont.Weight.Bold)
+        font.setPixelSize(
+            int(min(self.width(), self.height()) * 0.145)
+        )
+        painter.setFont(font)
+
         painter.drawText(
-            self.rect().adjusted(0, -7, 0, -7),
+            self.rect(),
             Qt.AlignmentFlag.AlignCenter,
-            f"{self.value:.1f}",
+            f"{self.value:.2f}",
         )
 
-        painter.setFont(QFont("Segoe UI", 10, QFont.Weight.DemiBold))
-        painter.setPen(QColor("#A9C0D2"))
-        painter.drawText(
-            self.rect().adjusted(0, 34, 0, 34),
-            Qt.AlignmentFlag.AlignCenter,
-            "CYCLES",
-        )
 
+# =============================================================
+# ENGINE CYCLE PANEL
+# =============================================================
 
 class EngineCyclePanel(QWidget):
-    """Engine lifecycle, RUL prediction, sensor trends and condition."""
-
     MAX_SENSORS = 21
 
     STATUS_STYLES = {
@@ -162,17 +496,17 @@ class EngineCyclePanel(QWidget):
 
     TREND_STYLES = {
         "increasing": {
-            "label": "Increasing",
+            "label": "INCREASING",
             "color": "#F59E0B",
             "key": "increasing_sensors",
         },
         "decreasing": {
-            "label": "Decreasing",
+            "label": "DECREASING",
             "color": "#16BDE0",
             "key": "decreasing_sensors",
         },
         "stable": {
-            "label": "Stable",
+            "label": "STABLE",
             "color": "#22C995",
             "key": "stable_sensors",
         },
@@ -184,12 +518,18 @@ class EngineCyclePanel(QWidget):
         self.current_cycle = None
         self.predicted_rul = None
         self.maintenance_status = None
+        self.maintenance_recommendation = None
 
         self._count_animations = {}
         self._bar_animations = {}
         self._condition_animations = {}
 
-        self.setMinimumHeight(430)
+        self._condition_colors = {
+            index: QColor(self.INACTIVE_CONDITION_COLOR)
+            for index in range(5)
+        }
+
+        self.setMinimumHeight(320)
         self.setSizePolicy(
             QSizePolicy.Policy.Expanding,
             QSizePolicy.Policy.Expanding,
@@ -197,202 +537,275 @@ class EngineCyclePanel(QWidget):
 
         self._build_ui()
 
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setAttribute(
+            Qt.WidgetAttribute.WA_TranslucentBackground
+        )
         self.setStyleSheet("background: transparent;")
 
     # ---------------------------------------------------------
-    # UI CONSTRUCTION
+    # OUTER GLASS PANEL
     # ---------------------------------------------------------
 
     def _build_ui(self):
-        self.main_layout = QVBoxLayout(self)
-        self.main_layout.setContentsMargins(17, 13, 17, 14)
-        self.main_layout.setSpacing(11)
+        root_layout = QVBoxLayout(self)
+        root_layout.setContentsMargins(0, 0, 0, 0)
+        root_layout.setSpacing(0)
 
-        heading = QLabel("ENGINE LIFECYCLE")
-        heading.setStyleSheet(
-            "color: #FFFFFF;"
-            "font-size: 15px;"
-            "font-weight: 900;"
-            "letter-spacing: 1.4px;"
-            "background: transparent;"
+        self.lifecycle_panel = QFrame()
+        self.lifecycle_panel.setObjectName("lifecycleGlass")
+        self.lifecycle_panel.setAttribute(
+            Qt.WidgetAttribute.WA_StyledBackground,
+            True,
         )
-        self.main_layout.addWidget(heading)
-
-        # Upper section: equal-height RUL and sensor-trend columns.
-        content_layout = QHBoxLayout()
-        content_layout.setContentsMargins(0, 0, 0, 0)
-        content_layout.setSpacing(15)
-
-        self._build_rul_section(content_layout)
-        self._build_trend_section(content_layout)
-
-        self.main_layout.addLayout(content_layout, 1)
-
-        # Full-width engine condition section below both columns.
-        self._build_condition_section()
-
-    def _create_panel(self, background="#172B3D"):
-        panel = QFrame()
-        panel.setObjectName("lifecycleCard")
-        panel.setStyleSheet(
-            f"""
-            QFrame#lifecycleCard {{
-                background-color: {background};
-                border: 1px solid rgba(150, 190, 220, 35);
-                border-radius: 12px;
-            }}
+        self.lifecycle_panel.setStyleSheet(
+            """
+            QFrame#lifecycleGlass {
+                background: qlineargradient(
+                    x1:0, y1:0, x2:1, y2:1,
+                    stop:0 rgba(75, 112, 140, 105),
+                    stop:0.48 rgba(34, 62, 84, 92),
+                    stop:1 rgba(17, 36, 55, 115)
+                );
+                border: 1px solid rgba(205, 231, 249, 95);
+                border-top: 1px solid rgba(245, 252, 255, 145);
+                border-left: 1px solid rgba(220, 240, 252, 110);
+                border-radius: 17px;
+            }
             """
         )
-        return panel
+
+        self.main_layout = QVBoxLayout(self.lifecycle_panel)
+        self.main_layout.setContentsMargins(15, 10, 15, 10)
+        self.main_layout.setSpacing(8)
+
+        # Only the main heading uses the intelligence icon.
+        self.main_layout.addWidget(
+            make_main_heading("ENGINE LIFECYCLE")
+        )
+
+        upper_layout = QHBoxLayout()
+        upper_layout.setContentsMargins(0, 0, 0, 0)
+        upper_layout.setSpacing(16)
+
+        self._build_rul_section(upper_layout)
+        self._build_trend_section(upper_layout)
+
+        self.main_layout.addLayout(upper_layout, 1)
+
+        self._add_divider()
+        self._build_condition_section()
+
+        root_layout.addWidget(self.lifecycle_panel)
+
+    # ---------------------------------------------------------
+    # RUL SECTION
+    # ---------------------------------------------------------
 
     def _build_rul_section(self, parent_layout):
-        self.rul_panel = self._create_panel("#172B3D")
-
-        layout = QVBoxLayout(self.rul_panel)
-        layout.setContentsMargins(12, 12, 12, 10)
-        layout.setSpacing(5)
-
-        heading = QLabel("REMAINING USEFUL LIFE")
-        heading.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        heading.setStyleSheet(
-            "color: #FFFFFF;"
-            "font-size: 12px;"
-            "font-weight: 900;"
-            "letter-spacing: 0.8px;"
-            "background: transparent;"
+        self.rul_container = QWidget()
+        self.rul_container.setAttribute(
+            Qt.WidgetAttribute.WA_TranslucentBackground,
+            True,
         )
+        self.rul_container.setStyleSheet("background: transparent;")
+
+        layout = QVBoxLayout(self.rul_container)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(6)
 
         self.rul_ring = CircularLifecycleRing()
 
-        self.rul_description = QLabel("Predicted RUL")
-        self.rul_description.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.rul_description.setStyleSheet(
-            "color: #16BDE0;"
-            "font-size: 12px;"
-            "font-weight: 800;"
-            "background: transparent;"
-        )
-
-        layout.addWidget(heading)
         layout.addStretch(1)
         layout.addWidget(
             self.rul_ring,
             0,
             Qt.AlignmentFlag.AlignCenter,
         )
-        layout.addWidget(self.rul_description)
+        layout.addWidget(
+            make_plain_heading(
+                "PREDICTED RUL",
+                centered=True,
+                font_size=11,
+            )
+        )
         layout.addStretch(1)
 
-        parent_layout.addWidget(self.rul_panel, 1)
+        parent_layout.addWidget(self.rul_container, 9)
+
+    # ---------------------------------------------------------
+    # SENSOR TREND SECTION
+    # ---------------------------------------------------------
 
     def _build_trend_section(self, parent_layout):
-        container = QWidget()
-        container.setStyleSheet("background: transparent;")
-
-        layout = QVBoxLayout(container)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(8)
-
-        heading = QLabel("SENSOR TREND DISTRIBUTION")
-        heading.setStyleSheet(
-            "color: #FFFFFF;"
-            "font-size: 12px;"
-            "font-weight: 900;"
-            "letter-spacing: 0.8px;"
-            "background: transparent;"
+        self.trend_container = QWidget()
+        self.trend_container.setAttribute(
+            Qt.WidgetAttribute.WA_TranslucentBackground,
+            True,
         )
-        layout.addWidget(heading)
+        self.trend_container.setStyleSheet("background: transparent;")
+
+        layout = QVBoxLayout(self.trend_container)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(9)
+
+        layout.addWidget(
+            make_plain_heading(
+                "SENSOR TREND DISTRIBUTION",
+                font_size=12,
+            )
+        )
 
         self.trend_labels = {}
         self.trend_bars = {}
-        self.trend_cards = {}
-
-        card_backgrounds = {
-            "increasing": "#263329",
-            "decreasing": "#263544",
-            "stable": "#263B3A",
-        }
 
         for key, config in self.TREND_STYLES.items():
-            card = self._create_panel(card_backgrounds[key])
-            card_layout = QVBoxLayout(card)
-            card_layout.setContentsMargins(12, 9, 12, 9)
-            card_layout.setSpacing(7)
+            row = self._create_trend_row(key, config)
+            layout.addLayout(row)
 
-            label_row = QHBoxLayout()
-            label_row.setContentsMargins(0, 0, 0, 0)
+        layout.addSpacing(2)
+        self._build_sensor_summary(layout)
 
-            name_label = QLabel(config["label"].upper())
-            name_label.setStyleSheet(
-                f"color: {config['color']};"
-                "font-size: 12px;"
-                "font-weight: 900;"
-                "letter-spacing: 0.7px;"
-                "background: transparent;"
-            )
+        parent_layout.addWidget(self.trend_container, 15)
 
-            count_label = QLabel("-- / 21")
-            count_label.setAlignment(Qt.AlignmentFlag.AlignRight)
-            count_label.setStyleSheet(
-                "color: #FFFFFF;"
-                "font-size: 13px;"
-                "font-weight: 800;"
-                "background: transparent;"
-            )
+    def _create_trend_row(self, key, config):
+        row_layout = QVBoxLayout()
+        row_layout.setContentsMargins(0, 0, 0, 0)
+        row_layout.setSpacing(5)
 
-            label_row.addWidget(name_label)
-            label_row.addStretch()
-            label_row.addWidget(count_label)
+        label_row = QHBoxLayout()
+        label_row.setContentsMargins(0, 0, 0, 0)
 
-            progress = QProgressBar()
-            progress.setRange(0, self.MAX_SENSORS)
-            progress.setValue(0)
-            progress.setTextVisible(False)
-            progress.setFixedHeight(11)
-            progress.setStyleSheet(
-                "QProgressBar {"
-                "background-color: rgba(255, 255, 255, 25);"
-                "border: none;"
-                "border-radius: 5px;"
-                "}"
-                f"QProgressBar::chunk {{"
-                f"background-color: {config['color']};"
-                "border: none;"
-                "border-radius: 5px;"
-                "}"
-            )
+        name_label = QLabel(config["label"])
+        name_label.setStyleSheet(
+            f"""
+            color: {config['color']};
+            font-size: 11px;
+            font-weight: 900;
+            letter-spacing: 0.7px;
+            background: transparent;
+            border: none;
+            """
+        )
 
-            card_layout.addLayout(label_row)
-            card_layout.addWidget(progress)
+        count_label = QLabel("-- / 21")
+        count_label.setAlignment(Qt.AlignmentFlag.AlignRight)
+        count_label.setStyleSheet(
+            """
+            color: #FFFFFF;
+            font-size: 12px;
+            font-weight: 800;
+            background: transparent;
+            border: none;
+            """
+        )
 
-            # Equal stretch makes all three cards share the same height.
-            layout.addWidget(card, 1)
+        label_row.addWidget(name_label)
+        label_row.addStretch()
+        label_row.addWidget(count_label)
 
-            self.trend_labels[key] = count_label
-            self.trend_bars[key] = progress
-            self.trend_cards[key] = card
+        progress = RoundedProgressBar()
+        progress.setRange(0, self.MAX_SENSORS)
+        progress.setValue(0)
+        progress.setBarColor(config["color"])
 
-        parent_layout.addWidget(container, 1)
+        row_layout.addLayout(label_row)
+        row_layout.addWidget(progress)
 
-    def _build_condition_section(self):
-        self.condition_panel = self._create_panel("#202D3A")
+        self.trend_labels[key] = count_label
+        self.trend_bars[key] = progress
 
-        layout = QVBoxLayout(self.condition_panel)
-        layout.setContentsMargins(14, 11, 14, 11)
-        layout.setSpacing(9)
+        return row_layout
 
-        # Heading and status stay on the same horizontal line.
+    # ---------------------------------------------------------
+    # SENSOR CLASSIFICATION DISTRIBUTION
+    # ---------------------------------------------------------
+
+    def _build_sensor_summary(self, parent_layout):
         heading_row = QHBoxLayout()
         heading_row.setContentsMargins(0, 0, 0, 0)
 
-        heading = QLabel("ENGINE CONDITION")
-        heading.setStyleSheet(
-            "color: #FFFFFF;"
-            "font-size: 13px;"
-            "font-weight: 900;"
-            "letter-spacing: 1px;"
-            "background: transparent;"
+        heading_row.addWidget(
+            make_plain_heading(
+                "SENSOR CLASSIFICATION",
+                font_size=12,
+            ),
+            1,
+        )
+
+        self.sensor_summary_count = QLabel("AWAITING DATA")
+        self.sensor_summary_count.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
+        self.sensor_summary_count.setStyleSheet(
+            """
+            color: #FFFFFF;
+            font-size: 10px;
+            font-weight: 800;
+            background: transparent;
+            border: none;
+            """
+        )
+
+        heading_row.addWidget(self.sensor_summary_count)
+        parent_layout.addLayout(heading_row)
+
+        self.sensor_distribution_bar = SensorDistributionBar()
+        self.sensor_distribution_bar.set_counts(None)
+
+        parent_layout.addWidget(self.sensor_distribution_bar)
+
+    def _update_sensor_summary(self, counts):
+        if any(value is None for value in counts.values()):
+            self.sensor_summary_count.setText("AWAITING DATA")
+            self.sensor_distribution_bar.set_counts(None)
+            return
+
+        keys = ("increasing", "decreasing", "stable")
+        values = [counts[key] for key in keys]
+        total = sum(values)
+
+        self.sensor_summary_count.setText(
+            f"{total} / {self.MAX_SENSORS} SENSORS CLASSIFIED"
+        )
+
+        self.sensor_distribution_bar.set_counts(values)
+
+    # ---------------------------------------------------------
+    # ENGINE CONDITION SECTION
+    # ---------------------------------------------------------
+
+    def _add_divider(self):
+        divider = QFrame()
+        divider.setFixedHeight(1)
+        divider.setStyleSheet(
+            """
+            background-color: rgba(220, 238, 250, 65);
+            border: none;
+            """
+        )
+        self.main_layout.addWidget(divider)
+
+    def _build_condition_section(self):
+        self.condition_section = QWidget()
+        self.condition_section.setAttribute(
+            Qt.WidgetAttribute.WA_TranslucentBackground,
+            True,
+        )
+        self.condition_section.setStyleSheet("background: transparent;")
+
+        layout = QVBoxLayout(self.condition_section)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(7)
+
+        heading_row = QHBoxLayout()
+        heading_row.setContentsMargins(0, 0, 0, 0)
+
+        heading_row.addWidget(
+            make_plain_heading(
+                "ENGINE CONDITION",
+                font_size=12,
+            ),
+            1,
         )
 
         self.condition_label = QLabel("--")
@@ -400,44 +813,42 @@ class EngineCyclePanel(QWidget):
             Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
         )
         self.condition_label.setStyleSheet(
-            "color: #A9C0D2;"
-            "font-size: 18px;"
-            "font-weight: 900;"
-            "letter-spacing: 0.7px;"
-            "background: transparent;"
+            """
+            color: #A9C0D2;
+            font-size: 14px;
+            font-weight: 900;
+            background: transparent;
+            border: none;
+            """
         )
 
         self.condition_opacity = QGraphicsOpacityEffect(
             self.condition_label
         )
         self.condition_label.setGraphicsEffect(self.condition_opacity)
-        self.condition_opacity.setOpacity(1.0)
 
-        heading_row.addWidget(heading)
-        heading_row.addStretch()
         heading_row.addWidget(self.condition_label)
-
         layout.addLayout(heading_row)
 
-        # Five severity bars are arranged horizontally.
         bars_layout = QHBoxLayout()
         bars_layout.setContentsMargins(0, 0, 0, 0)
-        bars_layout.setSpacing(7)
+        bars_layout.setSpacing(6)
 
         self.condition_bars = []
 
         for index in range(5):
             bar = QWidget()
-            bar.setMinimumHeight(13)
-            bar.setMaximumHeight(13)
+            bar.setFixedHeight(9)
             bar.setSizePolicy(
                 QSizePolicy.Policy.Expanding,
                 QSizePolicy.Policy.Fixed,
             )
             bar.setStyleSheet(
-                f"background-color: {self.INACTIVE_CONDITION_COLOR};"
-                "border: none;"
-                "border-radius: 4px;"
+                f"""
+                background-color: {self.INACTIVE_CONDITION_COLOR};
+                border: 1px solid rgba(220, 240, 255, 45);
+                border-radius: 4px;
+                """
             )
 
             self.condition_bars.append(bar)
@@ -445,34 +856,20 @@ class EngineCyclePanel(QWidget):
 
         layout.addLayout(bars_layout)
 
-        # Maintenance recommendation at the end of the condition panel.
-        recommendation_row = QHBoxLayout()
-        recommendation_row.setContentsMargins(0, 3, 0, 0)
-        recommendation_row.setSpacing(8)
-
-        recommendation_heading = QLabel(
-            "MAINTENANCE RECOMMENDATION"
-        )
-        recommendation_heading.setStyleSheet(
-            "color: #A9C0D2;"
-            "font-size: 10px;"
-            "font-weight: 900;"
-            "letter-spacing: 0.7px;"
-            "background: transparent;"
-        )
+        self.main_layout.addWidget(self.condition_section)
 
         self.recommendation_label = QLabel(
-            "Awaiting maintenance assessment"
+            "Maintenance recommendation: Awaiting maintenance assessment"
         )
         self.recommendation_label.setWordWrap(True)
-        self.recommendation_label.setAlignment(
-            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
-        )
         self.recommendation_label.setStyleSheet(
-            "color: #DCE8F1;"
-            "font-size: 11px;"
-            "font-weight: 600;"
-            "background: transparent;"
+            """
+            color: #DCE8F1;
+            font-size: 11px;
+            font-weight: 600;
+            background: transparent;
+            border: none;
+            """
         )
 
         self.recommendation_opacity = QGraphicsOpacityEffect(
@@ -481,18 +878,11 @@ class EngineCyclePanel(QWidget):
         self.recommendation_label.setGraphicsEffect(
             self.recommendation_opacity
         )
-        self.recommendation_opacity.setOpacity(1.0)
 
-        recommendation_row.addWidget(recommendation_heading)
-        recommendation_row.addStretch()
-        recommendation_row.addWidget(self.recommendation_label, 2)
-
-        layout.addLayout(recommendation_row)
-
-        self.main_layout.addWidget(self.condition_panel)
+        self.main_layout.addWidget(self.recommendation_label)
 
     # ---------------------------------------------------------
-    # ANIMATION HELPERS
+    # ANIMATIONS
     # ---------------------------------------------------------
 
     def _animate_count(self, key, target):
@@ -502,11 +892,9 @@ class EngineCyclePanel(QWidget):
         if old_animation is not None:
             old_animation.stop()
 
-        current_text = label.text().split("/")[0].strip()
-
         try:
-            start = int(current_text)
-        except ValueError:
+            start = int(label.text().split("/")[0].strip())
+        except (ValueError, IndexError):
             start = 0
 
         animation = QVariantAnimation(self)
@@ -539,20 +927,12 @@ class EngineCyclePanel(QWidget):
 
         animation = QPropertyAnimation(bar, b"value", self)
         animation.setDuration(650)
-        animation.setStartValue(bar.value())
+        animation.setStartValue(bar.value)
         animation.setEndValue(target)
         animation.setEasingCurve(QEasingCurve.Type.OutCubic)
 
         self._bar_animations[key] = animation
         animation.start()
-
-    @staticmethod
-    def _interpolate_color(start, end, progress):
-        return QColor(
-            round(start.red() + (end.red() - start.red()) * progress),
-            round(start.green() + (end.green() - start.green()) * progress),
-            round(start.blue() + (end.blue() - start.blue()) * progress),
-        )
 
     def _animate_condition_bar(self, index, target_color):
         bar = self.condition_bars[index]
@@ -560,39 +940,33 @@ class EngineCyclePanel(QWidget):
         old_animation = self._condition_animations.get(index)
         if old_animation is not None:
             old_animation.stop()
-            start_color = old_animation.currentValue()
-            if not isinstance(start_color, QColor):
-                start_color = QColor(self.INACTIVE_CONDITION_COLOR)
-        else:
-            start_color = QColor(self.INACTIVE_CONDITION_COLOR)
+
+        start_color = self._condition_colors[index]
+        end_color = QColor(target_color)
 
         animation = QVariantAnimation(self)
         animation.setDuration(500)
         animation.setStartValue(start_color)
-        animation.setEndValue(QColor(target_color))
+        animation.setEndValue(end_color)
         animation.setEasingCurve(QEasingCurve.Type.OutCubic)
 
-        def update_color(value, target=bar):
-            color = value
-            target.setStyleSheet(
-                f"background-color: {color.name()};"
-                "border: none;"
-                "border-radius: 4px;"
+        def update_color(value):
+            color = QColor(value)
+            self._condition_colors[index] = color
+            bar.setStyleSheet(
+                f"""
+                background-color: {color.name()};
+                border: 1px solid rgba(220, 240, 255, 55);
+                border-radius: 4px;
+                """
             )
 
         animation.valueChanged.connect(update_color)
-        animation.finished.connect(
-            lambda target=bar, color=QColor(target_color): target.setStyleSheet(
-                f"background-color: {color.name()};"
-                "border: none;"
-                "border-radius: 4px;"
-            )
-        )
 
         self._condition_animations[index] = animation
         animation.start()
 
-    def _fade_label(self, label, effect, animation_name):
+    def _fade_label(self, effect, animation_name):
         old_animation = getattr(self, animation_name, None)
         if old_animation is not None:
             old_animation.stop()
@@ -609,7 +983,7 @@ class EngineCyclePanel(QWidget):
         animation.start()
 
     # ---------------------------------------------------------
-    # SENSOR TRENDS
+    # SENSOR TREND DATA
     # ---------------------------------------------------------
 
     @staticmethod
@@ -623,10 +997,16 @@ class EngineCyclePanel(QWidget):
             return None
 
         if isinstance(value, (int, float)):
-            return max(0, min(int(value), EngineCyclePanel.MAX_SENSORS))
+            if not math.isfinite(value):
+                return None
 
-        if isinstance(value, (list, tuple, set, dict)):
-            return min(len(value), EngineCyclePanel.MAX_SENSORS)
+            if int(value) != value:
+                return None
+
+            if not 0 <= value <= EngineCyclePanel.MAX_SENSORS:
+                return None
+
+            return int(value)
 
         return None
 
@@ -639,7 +1019,8 @@ class EngineCyclePanel(QWidget):
                 config["key"],
             )
 
-        # Do not show misleading values if backend data is incomplete.
+        self._update_sensor_summary(counts)
+
         if any(value is None for value in counts.values()):
             for key in self.trend_labels:
                 self.trend_labels[key].setText("-- / 21")
@@ -650,11 +1031,8 @@ class EngineCyclePanel(QWidget):
             self._animate_count(key, count)
             self._animate_trend_bar(key, count)
 
-        # Counts are displayed as returned by the backend.
-        # They are not artificially adjusted to total 21.
-
     # ---------------------------------------------------------
-    # ENGINE CONDITION
+    # CONDITION DATA
     # ---------------------------------------------------------
 
     def _update_condition(self, maintenance_status):
@@ -665,36 +1043,36 @@ class EngineCyclePanel(QWidget):
             maintenance_status = maintenance_status.get("status")
 
         status = str(maintenance_status or "Unknown").strip()
+
         self.maintenance_status = status
+        self.maintenance_recommendation = recommendation
 
         style = self.STATUS_STYLES.get(status)
 
         if style is None:
             active_segments = 0
             status_color = "#A9C0D2"
-            display_status = status.upper()
         else:
             active_segments = style["active_segments"]
             status_color = style["color"]
-            display_status = status.upper()
 
-        self.condition_label.setText(display_status)
+        self.condition_label.setText(status.upper())
         self.condition_label.setStyleSheet(
-            f"color: {status_color};"
-            "font-size: 18px;"
-            "font-weight: 900;"
-            "letter-spacing: 0.7px;"
-            "background: transparent;"
+            f"""
+            color: {status_color};
+            font-size: 14px;
+            font-weight: 900;
+            background: transparent;
+            border: none;
+            """
         )
 
         self._fade_label(
-            self.condition_label,
             self.condition_opacity,
             "_condition_fade_animation",
         )
 
-        # Animate all five segments into their new severity states.
-        for index, bar in enumerate(self.condition_bars):
+        for index in range(5):
             if index < active_segments:
                 color = self.CONDITION_COLORS[index]
             else:
@@ -703,18 +1081,19 @@ class EngineCyclePanel(QWidget):
             self._animate_condition_bar(index, color)
 
         if recommendation:
-            self.recommendation_label.setText(str(recommendation))
+            self.recommendation_label.setText(
+                f"Maintenance recommendation: {recommendation}"
+            )
         elif status == "Unknown":
             self.recommendation_label.setText(
-                "Maintenance assessment unavailable"
+                "Maintenance recommendation: Assessment unavailable"
             )
         else:
             self.recommendation_label.setText(
-                "No recommendation supplied by the maintenance manager"
+                "Maintenance recommendation: No recommendation supplied"
             )
 
         self._fade_label(
-            self.recommendation_label,
             self.recommendation_opacity,
             "_recommendation_fade_animation",
         )
@@ -722,7 +1101,7 @@ class EngineCyclePanel(QWidget):
         return status_color
 
     # ---------------------------------------------------------
-    # PUBLIC UPDATE METHODS
+    # PUBLIC INTERFACE
     # ---------------------------------------------------------
 
     def set_prediction(
@@ -732,10 +1111,9 @@ class EngineCyclePanel(QWidget):
         health_status=None,
         maintenance_status=None,
     ):
-        """Update the panel using individual values or a result dictionary."""
-
         if isinstance(current_cycle, dict):
             result = current_cycle
+
             current_cycle = result.get(
                 "cycle",
                 result.get("current_cycle"),
@@ -752,10 +1130,8 @@ class EngineCyclePanel(QWidget):
                 min(float(predicted_rul), self.rul_ring.MAX_RUL),
             )
             self.predicted_rul = predicted_rul
-            self.rul_description.setText("PREDICTED REMAINING LIFE")
         else:
             self.predicted_rul = None
-            self.rul_description.setText("AWAITING PREDICTION")
 
         self.rul_ring.set_values(
             self.predicted_rul if self.predicted_rul is not None else 0,
@@ -766,8 +1142,6 @@ class EngineCyclePanel(QWidget):
         self._update_trends(health_status)
 
     def set_cycles(self, current_cycle, total_cycles):
-        """Preserve compatibility with the existing reset/update interface."""
-
         if current_cycle is None and total_cycles is None:
             self.reset()
             return
@@ -790,29 +1164,30 @@ class EngineCyclePanel(QWidget):
                 "#16BDE0",
             )
 
-            self.rul_description.setText("PREDICTED REMAINING LIFE")
-
     def reset(self):
         self.current_cycle = None
         self.predicted_rul = None
         self.maintenance_status = None
+        self.maintenance_recommendation = None
 
-        self.rul_description.setText("AWAITING PREDICTION")
         self.rul_ring.set_values(0, "#16BDE0")
 
         self.condition_label.setText("--")
         self.condition_label.setStyleSheet(
-            "color: #A9C0D2;"
-            "font-size: 18px;"
-            "font-weight: 900;"
-            "background: transparent;"
+            """
+            color: #A9C0D2;
+            font-size: 14px;
+            font-weight: 900;
+            background: transparent;
+            border: none;
+            """
         )
 
         self.recommendation_label.setText(
-            "Awaiting maintenance assessment"
+            "Maintenance recommendation: Awaiting maintenance assessment"
         )
 
-        for index in range(len(self.condition_bars)):
+        for index in range(5):
             self._animate_condition_bar(
                 index,
                 self.INACTIVE_CONDITION_COLOR,
@@ -821,3 +1196,9 @@ class EngineCyclePanel(QWidget):
         for key in self.trend_labels:
             self.trend_labels[key].setText("-- / 21")
             self._animate_trend_bar(key, 0)
+
+        self._update_sensor_summary({
+            "increasing": None,
+            "decreasing": None,
+            "stable": None,
+        })
