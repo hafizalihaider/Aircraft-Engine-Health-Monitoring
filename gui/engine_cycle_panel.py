@@ -2,6 +2,7 @@
 import math
 
 from gui.custom_icons import svg_icon
+from gui.workspace_panels import GlassPanel
 
 from PySide6.QtCore import (
     Qt,
@@ -19,6 +20,7 @@ from PySide6.QtGui import (
     QPainter,
     QPen,
     QPainterPath,
+    QLinearGradient,
 )
 from PySide6.QtWidgets import (
     QWidget,
@@ -32,7 +34,7 @@ from PySide6.QtWidgets import (
 
 
 # =============================================================
-# MAIN PANEL HEADING
+# STANDARDIZED MAIN PANEL HEADING
 # =============================================================
 
 def make_heading_icon():
@@ -46,8 +48,8 @@ def make_heading_icon():
     return icon
 
 
-def make_main_heading(text):
-    """Create the main Engine Lifecycle heading."""
+def make_main_heading(text, subtitle="LIFECYCLE MONITORING"):
+    """Create the standardized two-line dashboard panel heading."""
 
     container = QWidget()
     container.setAttribute(
@@ -60,10 +62,15 @@ def make_main_heading(text):
     layout.setContentsMargins(0, 0, 0, 0)
     layout.setSpacing(8)
 
+    heading_layout = QVBoxLayout()
+    heading_layout.setContentsMargins(0, 0, 0, 0)
+    heading_layout.setSpacing(2)
+
     heading = QLabel(text)
     heading.setStyleSheet(
         """
         color:white;
+        font-family:Arial;
         font-size:14px;
         font-weight:800;
         letter-spacing:0.8px;
@@ -72,8 +79,24 @@ def make_main_heading(text):
         """
     )
 
+    subtitle_label = QLabel(subtitle)
+    subtitle_label.setStyleSheet(
+        """
+        color:rgba(155,205,235,190);
+        font-family:Arial;
+        font-size:8px;
+        font-weight:700;
+        letter-spacing:1px;
+        background:transparent;
+        border:none;
+        """
+    )
+
+    heading_layout.addWidget(heading)
+    heading_layout.addWidget(subtitle_label)
+
     layout.addWidget(make_heading_icon())
-    layout.addWidget(heading, 1)
+    layout.addLayout(heading_layout, 1)
 
     return container
 
@@ -373,7 +396,6 @@ class CircularLifecycleRing(QWidget):
 
         self.value = 0.0
         self.target_value = 0.0
-        self.display_value = 0.0
         self.accent_color = QColor("#16BDE0")
 
         self.timer = QTimer(self)
@@ -393,14 +415,11 @@ class CircularLifecycleRing(QWidget):
     def _animate(self):
         difference = self.target_value - self.value
 
-        if abs(difference) < 0.01:
+        if abs(difference) < 0.12:
             self.value = self.target_value
-            self.display_value = self.target_value
             self.timer.stop()
         else:
-            # Animate the strip progress and the numeric readout together.
             self.value += difference * 0.10
-            self.display_value = self.value
 
         self.update()
 
@@ -454,7 +473,7 @@ class CircularLifecycleRing(QWidget):
         painter.drawText(
             self.rect(),
             Qt.AlignmentFlag.AlignCenter,
-            f"{self.display_value:.2f}",
+            f"{self.value:.2f}",
         )
 
 
@@ -462,7 +481,7 @@ class CircularLifecycleRing(QWidget):
 # ENGINE CYCLE PANEL
 # =============================================================
 
-class EngineCyclePanel(QWidget):
+class EngineCyclePanel(GlassPanel):
     MAX_SENSORS = 21
 
     STATUS_STYLES = {
@@ -541,50 +560,149 @@ class EngineCyclePanel(QWidget):
 
         self._build_ui()
 
-        self.setAttribute(
-            Qt.WidgetAttribute.WA_TranslucentBackground
+    # ---------------------------------------------------------
+    # ENHANCED GLASS BACKGROUND
+    # ---------------------------------------------------------
+
+    def paintEvent(self, event):
+        """Draw a stronger glass surface for this panel only."""
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        rect = QRectF(self.rect()).adjusted(
+            1, 1, -1, -1
         )
-        self.setStyleSheet("background: transparent;")
+
+        if rect.width() <= 0 or rect.height() <= 0:
+            painter.end()
+            return
+
+        # Main translucent blue glass gradient.
+        gradient = QLinearGradient(
+            0, 0,
+            self.width(), self.height(),
+        )
+
+        gradient.setColorAt(
+            0.0, QColor(175, 225, 255, 65)
+        )
+        gradient.setColorAt(
+            0.22, QColor(90, 165, 215, 48)
+        )
+        gradient.setColorAt(
+            0.50, QColor(35, 95, 145, 65)
+        )
+        gradient.setColorAt(
+            0.78, QColor(15, 52, 88, 105)
+        )
+        gradient.setColorAt(
+            1.0, QColor(5, 24, 48, 145)
+        )
+
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(gradient)
+        painter.drawRoundedRect(rect, 18, 18)
+
+        # Strong outer cyan glass border.
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.setPen(
+            QPen(
+                QColor(135, 220, 255, 175),
+                1.4,
+            )
+        )
+        painter.drawRoundedRect(rect, 18, 18)
+
+        # Inner reflective border.
+        inner_rect = rect.adjusted(
+            2, 2, -2, -2
+        )
+
+        painter.setPen(
+            QPen(
+                QColor(235, 250, 255, 65),
+                1,
+            )
+        )
+        painter.drawRoundedRect(
+            inner_rect,
+            16,
+            16,
+        )
+
+        # Broad upper glass reflection.
+        reflection = QLinearGradient(
+            0, 2,
+            0, 115,
+        )
+
+        reflection.setColorAt(
+            0.0, QColor(255, 255, 255, 65)
+        )
+        reflection.setColorAt(
+            0.35, QColor(180, 225, 255, 28)
+        )
+        reflection.setColorAt(
+            1.0, QColor(255, 255, 255, 0)
+        )
+
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(reflection)
+        painter.drawRoundedRect(
+            QRectF(
+                3,
+                2,
+                self.width() - 6,
+                115,
+            ),
+            16,
+            16,
+        )
+
+        # Subtle cyan reflection along the lower edge.
+        bottom_reflection = QLinearGradient(
+            0,
+            self.height() - 35,
+            0,
+            self.height(),
+        )
+
+        bottom_reflection.setColorAt(
+            0.0, QColor(65, 190, 255, 0)
+        )
+        bottom_reflection.setColorAt(
+            1.0, QColor(65, 190, 255, 32)
+        )
+
+        painter.setBrush(bottom_reflection)
+        painter.drawRoundedRect(
+            QRectF(
+                3,
+                self.height() - 35,
+                self.width() - 6,
+                32,
+            ),
+            14,
+            14,
+        )
+
+        painter.end()
 
     # ---------------------------------------------------------
-    # OUTER GLASS PANEL
+    # GLASS PANEL CONTENT
     # ---------------------------------------------------------
 
     def _build_ui(self):
-        root_layout = QVBoxLayout(self)
-        root_layout.setContentsMargins(0, 0, 0, 0)
-        root_layout.setSpacing(0)
-
-        self.lifecycle_panel = QFrame()
-        self.lifecycle_panel.setObjectName("lifecycleGlass")
-        self.lifecycle_panel.setAttribute(
-            Qt.WidgetAttribute.WA_StyledBackground,
-            True,
-        )
-        self.lifecycle_panel.setStyleSheet(
-            """
-            QFrame#lifecycleGlass {
-                background: qlineargradient(
-                    x1:0, y1:0, x2:1, y2:1,
-                    stop:0 rgba(75, 112, 140, 105),
-                    stop:0.48 rgba(34, 62, 84, 92),
-                    stop:1 rgba(17, 36, 55, 115)
-                );
-                border: 1px solid rgba(205, 231, 249, 95);
-                border-top: 1px solid rgba(245, 252, 255, 145);
-                border-left: 1px solid rgba(220, 240, 252, 110);
-                border-radius: 17px;
-            }
-            """
-        )
-
-        self.main_layout = QVBoxLayout(self.lifecycle_panel)
+        self.main_layout = QVBoxLayout(self)
         self.main_layout.setContentsMargins(15, 10, 15, 10)
         self.main_layout.setSpacing(8)
 
-        # Only the main heading uses the intelligence icon.
         self.main_layout.addWidget(
-            make_main_heading("ENGINE LIFECYCLE")
+            make_main_heading(
+                "ENGINE LIFECYCLE",
+                "RUL PREDICTION & SENSOR HEALTH",
+            )
         )
 
         upper_layout = QHBoxLayout()
@@ -599,8 +717,6 @@ class EngineCyclePanel(QWidget):
         self._add_divider()
         self._build_condition_section()
 
-        root_layout.addWidget(self.lifecycle_panel)
-
     # ---------------------------------------------------------
     # RUL SECTION
     # ---------------------------------------------------------
@@ -611,7 +727,7 @@ class EngineCyclePanel(QWidget):
             Qt.WidgetAttribute.WA_TranslucentBackground,
             True,
         )
-        self.rul_container.setStyleSheet("background: transparent;")
+        self.rul_container.setStyleSheet("background:transparent;")
 
         layout = QVBoxLayout(self.rul_container)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -646,7 +762,7 @@ class EngineCyclePanel(QWidget):
             Qt.WidgetAttribute.WA_TranslucentBackground,
             True,
         )
-        self.trend_container.setStyleSheet("background: transparent;")
+        self.trend_container.setStyleSheet("background:transparent;")
 
         layout = QVBoxLayout(self.trend_container)
         layout.setContentsMargins(0, 0, 0, 0)
@@ -795,7 +911,7 @@ class EngineCyclePanel(QWidget):
             Qt.WidgetAttribute.WA_TranslucentBackground,
             True,
         )
-        self.condition_section.setStyleSheet("background: transparent;")
+        self.condition_section.setStyleSheet("background:transparent;")
 
         layout = QVBoxLayout(self.condition_section)
         layout.setContentsMargins(0, 0, 0, 0)
