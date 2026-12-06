@@ -221,7 +221,7 @@ class SensorDistributionBar(QWidget):
 
         self.colors = [
             QColor("#F59E0B"),
-            QColor("#16BDE0"),
+            QColor("#EF4444"),
             QColor("#22C995"),
         ]
 
@@ -502,7 +502,7 @@ class EngineCyclePanel(QWidget):
         },
         "decreasing": {
             "label": "DECREASING",
-            "color": "#16BDE0",
+            "color": "#EF4444",
             "key": "decreasing_sensors",
         },
         "stable": {
