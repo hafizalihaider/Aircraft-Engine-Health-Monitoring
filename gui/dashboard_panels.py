@@ -23,11 +23,12 @@ TREND_COLORS = {
     "unavailable": QColor("#AAB9C8"),
 }
 
+# UI aliases for the 21 dataset channels. Dataset keys remain unchanged
+# internally; only the labels shown to the user are translated.
 SENSOR_LABELS = {
-    "sensor_1": "T1", "sensor_2": "T2", "sensor_3": "T3", "sensor_4": "T4",
-    "sensor_5": "P1", "sensor_6": "P2", "sensor_7": "P3", "sensor_11": "P4",
-    "sensor_8": "S1", "sensor_9": "S2", "sensor_13": "S3", "sensor_14": "S4",
-    "sensor_18": "S5", "sensor_19": "S6",
+    **{f"sensor_{i}": f"T{i}" for i in range(1, 8)},
+    **{f"sensor_{i + 7}": f"P{i}" for i in range(1, 8)},
+    **{f"sensor_{i + 14}": f"S{i}" for i in range(1, 8)},
 }
 
 SENSOR_COLORS = [
@@ -42,7 +43,8 @@ SENSOR_COLOR_MAP = {
 
 
 def sensor_display_name(sensor_key):
-    return SENSOR_LABELS.get(sensor_key, sensor_key)
+    """Return the user-facing alias; never expose an internal sensor_N key."""
+    return SENSOR_LABELS.get(sensor_key, "")
 
 
 def _is_finite(value):
@@ -224,7 +226,7 @@ class SensorSelectionPanel(QFrame):
         heading_row.setSpacing(4)
         heading = QLabel("SENSOR SELECTION")
         heading.setStyleSheet(
-            "color:#C6DCEB;font-size:8px;font-weight:900;letter-spacing:.5px;"
+            "color:#C6DCEB;font-size:10px;font-weight:900;letter-spacing:.5px;"
             "background:transparent;border:0;"
         )
         self.count_label = QLabel("0 selected")
@@ -239,7 +241,7 @@ class SensorSelectionPanel(QFrame):
         self.select_all_button.setStyleSheet(
             "QPushButton{color:#7DDDF3;background:rgba(25,94,119,55);"
             "border:1px solid rgba(90,190,220,75);border-radius:4px;"
-            "padding:0px 6px;font-size:7px;font-weight:900;}"
+            "padding:0px 6px;font-size:8px;font-weight:900;}"
             "QPushButton:hover{background:rgba(36,123,150,100);}"
         )
         self.select_all_button.clicked.connect(self._toggle_select_all)
@@ -251,7 +253,7 @@ class SensorSelectionPanel(QFrame):
         self.button_host.setStyleSheet("background:transparent;")
         self.button_grid = QGridLayout(self.button_host)
         self.button_grid.setContentsMargins(1, 0, 1, 0)
-        self.button_grid.setHorizontalSpacing(4)
+        self.button_grid.setHorizontalSpacing(5)
         self.button_grid.setVerticalSpacing(3)
         layout.addWidget(self.button_host)
 
@@ -265,7 +267,7 @@ class SensorSelectionPanel(QFrame):
             button.setStyleSheet(
                 "QPushButton{color:#7DDDF3;background:rgba(25,94,119,65);"
                 "border:1px solid rgba(90,190,220,90);border-radius:5px;"
-                "padding:1px 7px;font-size:7px;font-weight:900;}"
+                "padding:1px 7px;font-size:9px;font-weight:900;}"
                 "QPushButton:hover{background:rgba(36,123,150,100);}"
                 "QPushButton:disabled{color:#71899A;border-color:rgba(120,150,170,35);}"
             )
@@ -286,12 +288,12 @@ class SensorSelectionPanel(QFrame):
             button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.cancel_button.setStyleSheet(
             "QPushButton{color:#B7CCDB;background:rgba(30,55,74,105);"
-            "border:1px solid rgba(145,180,205,65);border-radius:5px;font-size:8px;font-weight:800;}"
+            "border:1px solid rgba(145,180,205,65);border-radius:5px;font-size:9px;font-weight:900;}"
             "QPushButton:hover{background:rgba(50,83,105,140);}"
         )
         self.apply_button.setStyleSheet(
             "QPushButton{color:#F2FBFF;background:rgba(25,118,151,190);"
-            "border:1px solid rgba(91,211,239,175);border-radius:5px;font-size:8px;font-weight:900;}"
+            "border:1px solid rgba(91,211,239,175);border-radius:5px;font-size:9px;font-weight:900;}"
             "QPushButton:hover{background:rgba(34,145,178,220);}"
             "QPushButton:disabled{color:#728B9C;background:rgba(35,60,78,80);border-color:rgba(120,150,170,35);}"
         )
@@ -400,15 +402,17 @@ class SensorSelectionPanel(QFrame):
         self.next_button.setVisible(self.page_index < self._page_count() - 1)
 
     def _toggle_select_all(self):
-        if len(self.pending_selection) == len(self.available_sensors):
+        if self.available_sensors and len(self.pending_selection) == len(self.available_sensors):
             self.pending_selection.clear()
         else:
             self.pending_selection = set(self.available_sensors)
+
         for key, button in self.sensor_buttons.items():
             button.blockSignals(True)
             button.setChecked(key in self.pending_selection)
             button.blockSignals(False)
             self._style_sensor_button(key)
+
         self._refresh_state()
 
     def _toggle_sensor(self, key, checked):
@@ -431,7 +435,7 @@ class SensorSelectionPanel(QFrame):
         text = color.name() if selected else "#B6C9D8"
         button.setStyleSheet(
             f"QPushButton{{color:{text};background:{background};border:1px solid {border};"
-            "border-radius:5px;padding:0px 3px;font-size:8px;font-weight:900;}"
+            "border-radius:5px;padding:0px 3px;font-size:9px;font-weight:900;}"
             f"QPushButton:hover{{border-color:{color.name()};}}"
         )
 
@@ -1089,8 +1093,6 @@ class SensorTrendPanel(GlassPanel):
         self.range_low = int(low)
         self.range_high = int(high)
         self._update_range_readout()
-        # Restart the slow reveal from its beginning whenever the user changes
-        # the visible cycle interval with the range slider.
         self._refresh_chart(animate=True)
 
     def _zoom_range_changed(self, low, high):
@@ -1126,7 +1128,7 @@ class SensorTrendPanel(GlassPanel):
             )
             name = QLabel(sensor_display_name(key))
             name.setStyleSheet(
-                f"color:{color.name()};font-size:8px;font-weight:800;"
+                f"color:{color.name()};font-size:9px;font-weight:900;"
                 "background:transparent;border:0;"
             )
             row_layout.addWidget(swatch)
@@ -1165,9 +1167,9 @@ class SensorTrendIcon(QWidget):
 
 class SensorValuesPanel(GlassPanel):
     SENSOR_GROUPS={
-        "TEMPERATURE":{"icon":"temperature","sensors":{"T1":"sensor_1","T2":"sensor_2","T3":"sensor_3","T4":"sensor_4"},"columns":2},
-        "PRESSURE":{"icon":"pressure","sensors":{"P1":"sensor_5","P2":"sensor_6","P3":"sensor_7","P4":"sensor_11"},"columns":2},
-        "SPEED":{"icon":"speed","sensors":{"S1":"sensor_8","S2":"sensor_9","S3":"sensor_13","S4":"sensor_14","S5":"sensor_18","S6":"sensor_19"},"columns":3},
+        "TEMPERATURE":{"icon":"temperature","sensors":{f"T{i}":f"sensor_{i}" for i in range(1,8)},"columns":2},
+        "PRESSURE":{"icon":"pressure","sensors":{f"P{i}":f"sensor_{i+7}" for i in range(1,8)},"columns":2},
+        "SPEED":{"icon":"speed","sensors":{f"S{i}":f"sensor_{i+14}" for i in range(1,8)},"columns":2},
     }
     def __init__(self,parent=None):
         super().__init__(parent); self.value_labels={}; self.sensor_labels={}; self.trend_icons={}
@@ -1191,7 +1193,7 @@ class SensorValuesPanel(GlassPanel):
             cell=QWidget(); cell.setStyleSheet("background:transparent; border:0;")
             row=QHBoxLayout(cell); row.setContentsMargins(1,1,1,1); row.setSpacing(4)
             trend=SensorTrendIcon(); name=QLabel(short); value=QLabel("--")
-            name.setStyleSheet("color:#D9E8F2; font-size:10px; font-weight:700; background:transparent;")
+            name.setStyleSheet("color:#D9E8F2; font-size:10px; font-weight:900; background:transparent;")
             value.setStyleSheet("color:white; font-size:12px; font-weight:900; background:transparent;")
             row.addWidget(trend); row.addWidget(name); row.addStretch(); row.addWidget(value)
             grid.addWidget(cell,index//config["columns"],index%config["columns"])

@@ -20,22 +20,12 @@ class EngineStatusPanel(GlassPanel):
         "critical": (4, "#FF526B", "CRITICAL"),
     }
 
-    # Short UI aliases are positional labels, not claims about physical sensor
-    # names. Backend keys remain unchanged and continue to identify the data.
+    # UI aliases for the 21 dataset channels. These are positional project
+    # labels; the original sensor_N keys remain the backend identifiers.
     SENSOR_GROUPS = {
-        "TEMPERATURE": [
-            ("sensor_1", "T1"), ("sensor_2", "T2"),
-            ("sensor_3", "T3"), ("sensor_4", "T4"),
-        ],
-        "PRESSURE": [
-            ("sensor_5", "P1"), ("sensor_6", "P2"),
-            ("sensor_7", "P3"), ("sensor_11", "P4"),
-        ],
-        "SPEED": [
-            ("sensor_8", "S1"), ("sensor_9", "S2"),
-            ("sensor_13", "S3"), ("sensor_14", "S4"),
-            ("sensor_18", "S5"), ("sensor_19", "S6"),
-        ],
+        "TEMPERATURE": [(f"sensor_{i}", f"T{i}") for i in range(1, 8)],
+        "PRESSURE": [(f"sensor_{i + 7}", f"P{i}") for i in range(1, 8)],
+        "SPEED": [(f"sensor_{i + 14}", f"S{i}") for i in range(1, 8)],
         "OPERATING SETTINGS": [
             ("setting_1", "Setting 1"),
             ("setting_2", "Setting 2"),

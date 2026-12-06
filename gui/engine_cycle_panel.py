@@ -359,7 +359,7 @@ class SensorDistributionBar(QWidget):
 
 class CircularLifecycleRing(QWidget):
     MAX_RUL = 125.0
-    SEGMENTS = 64
+    SEGMENTS = 48
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -373,6 +373,7 @@ class CircularLifecycleRing(QWidget):
 
         self.value = 0.0
         self.target_value = 0.0
+        self.display_value = 0.0
         self.accent_color = QColor("#16BDE0")
 
         self.timer = QTimer(self)
@@ -392,11 +393,14 @@ class CircularLifecycleRing(QWidget):
     def _animate(self):
         difference = self.target_value - self.value
 
-        if abs(difference) < 0.12:
+        if abs(difference) < 0.01:
             self.value = self.target_value
+            self.display_value = self.target_value
             self.timer.stop()
         else:
+            # Animate the strip progress and the numeric readout together.
             self.value += difference * 0.10
+            self.display_value = self.value
 
         self.update()
 
@@ -450,7 +454,7 @@ class CircularLifecycleRing(QWidget):
         painter.drawText(
             self.rect(),
             Qt.AlignmentFlag.AlignCenter,
-            f"{self.value:.2f}",
+            f"{self.display_value:.2f}",
         )
 
 
