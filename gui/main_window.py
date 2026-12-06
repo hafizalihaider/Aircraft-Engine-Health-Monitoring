@@ -5,7 +5,7 @@ from PySide6.QtWidgets import (
     QGridLayout,
     QWidget,
     QStackedWidget,
-    QSizePolicy
+    QSizePolicy,
 )
 
 from gui.background import BackgroundWidget
@@ -16,20 +16,20 @@ from gui.rotary_cycle_panel import RotaryCyclePanel
 from gui.workspace_panels import (
     EngineSelectionPanel,
     PredictionHistoryPanel,
-    show_glass_notification
+    show_glass_notification,
 )
 
 from gui.dashboard_panels import (
     DashboardPanel,
     SensorValuesPanel,
     SensorTrendPanel,
-    PythonConsolePanel
+    PythonConsolePanel,
 )
 
 from main import (
     load_dataset,
     predict_engine,
-    get_prediction_history
+    get_prediction_history,
 )
 
 
@@ -39,7 +39,7 @@ class MainWindow(QMainWindow):
 
         self.setWindowTitle("Aircraft Health Monitoring System")
         self.resize(1440, 900)
-        self.setMinimumSize(1180, 760)
+        self.setMinimumSize(1180, 700)
 
         self.engine_ids = set()
         self.current_subset = "FD001"
@@ -65,15 +65,16 @@ class MainWindow(QMainWindow):
         content_grid.setColumnStretch(1, 5)
         content_grid.setColumnStretch(2, 4)
 
-        content_grid.setRowStretch(0, 7)
-        content_grid.setRowStretch(1, 3)
+        # Allocate more vertical space to Sensor Trend Analysis.
+        content_grid.setRowStretch(0, 6)
+        content_grid.setRowStretch(1, 4)
 
         # LEFT COLUMN: Engine Selection + Engine Lifecycle
         self.left_column = QWidget()
         self.left_column.setStyleSheet("background: transparent;")
         self.left_column.setSizePolicy(
             QSizePolicy.Policy.Expanding,
-            QSizePolicy.Policy.Expanding
+            QSizePolicy.Policy.Expanding,
         )
 
         left_layout = QVBoxLayout(self.left_column)
@@ -84,14 +85,15 @@ class MainWindow(QMainWindow):
         self.selection_panel.setMinimumWidth(250)
         self.selection_panel.setSizePolicy(
             QSizePolicy.Policy.Expanding,
-            QSizePolicy.Policy.Fixed
+            QSizePolicy.Policy.Fixed,
         )
 
         self.engine_cycle_panel = EngineCyclePanel()
         self.engine_cycle_panel.setMinimumWidth(250)
+        self.engine_cycle_panel.setMaximumHeight(390)
         self.engine_cycle_panel.setSizePolicy(
             QSizePolicy.Policy.Expanding,
-            QSizePolicy.Policy.Expanding
+            QSizePolicy.Policy.Expanding,
         )
 
         left_layout.addWidget(self.selection_panel, 0)
@@ -104,7 +106,7 @@ class MainWindow(QMainWindow):
         self.workspace.setMinimumWidth(360)
         self.workspace.setSizePolicy(
             QSizePolicy.Policy.Expanding,
-            QSizePolicy.Policy.Expanding
+            QSizePolicy.Policy.Expanding,
         )
 
         self.dashboard = DashboardPanel()
@@ -112,8 +114,6 @@ class MainWindow(QMainWindow):
 
         self.workspace.addWidget(self.dashboard)
         self.workspace.addWidget(self.history_panel)
-
-        # The 3D engine model is the default workspace.
         self.workspace.setCurrentWidget(self.dashboard)
 
         content_grid.addWidget(self.workspace, 0, 1)
@@ -123,7 +123,7 @@ class MainWindow(QMainWindow):
         self.right_column.setStyleSheet("background: transparent;")
         self.right_column.setSizePolicy(
             QSizePolicy.Policy.Expanding,
-            QSizePolicy.Policy.Expanding
+            QSizePolicy.Policy.Expanding,
         )
 
         right_layout = QVBoxLayout(self.right_column)
@@ -140,8 +140,8 @@ class MainWindow(QMainWindow):
 
         # BOTTOM ROW: Sensor Trends + Python Console
         self.trend_panel = SensorTrendPanel()
-        self.trend_panel.setMinimumHeight(255)
-        self.trend_panel.chart.setMinimumHeight(175)
+        self.trend_panel.setMinimumHeight(230)
+        self.trend_panel.chart.setMinimumHeight(110)
 
         self.console_panel = PythonConsolePanel()
 
@@ -216,7 +216,7 @@ class MainWindow(QMainWindow):
 
         self.sensor_values_panel.set_values(
             result.get("sensor_values", {}),
-            history
+            history,
         )
 
         self.trend_panel.set_history(history)
@@ -231,7 +231,7 @@ class MainWindow(QMainWindow):
         self.rotary_cycle_panel.set_range(
             1,
             int(maximum_cycle),
-            int(result["cycle"])
+            int(result["cycle"]),
         )
 
     def load_engine_catalog(self, subset):
@@ -264,7 +264,7 @@ class MainWindow(QMainWindow):
 
             self.dashboard.log_message(
                 f"Dataset {subset} could not be loaded: {error}",
-                "ERROR"
+                "ERROR",
             )
 
             self.header.set_system_status(False)
@@ -273,7 +273,7 @@ class MainWindow(QMainWindow):
                 self,
                 "Dataset Loading Error",
                 f"Could not load {subset}:\n{error}",
-                "error"
+                "error",
             )
 
     def analyze_engine(self, subset, engine_id_text):
@@ -283,7 +283,7 @@ class MainWindow(QMainWindow):
                 "Engine Not Selected",
                 "Select an engine ID from the dropdown "
                 "or enter an engine ID.",
-                "warning"
+                "warning",
             )
             return
 
@@ -295,7 +295,7 @@ class MainWindow(QMainWindow):
                 self,
                 "Invalid Engine ID",
                 "Engine ID must be a whole number.",
-                "warning"
+                "warning",
             )
             return
 
@@ -304,7 +304,7 @@ class MainWindow(QMainWindow):
                 self,
                 "Invalid Engine ID",
                 "Engine ID must be a positive integer.",
-                "warning"
+                "warning",
             )
             return
 
@@ -321,7 +321,7 @@ class MainWindow(QMainWindow):
                 "Engine ID Not Available",
                 f"Engine {unit_id} is not available in {subset}.\n"
                 f"Available engine ID range: {valid_range}.",
-                "warning"
+                "warning",
             )
             return
 
@@ -347,7 +347,7 @@ class MainWindow(QMainWindow):
         except Exception as error:
             self.dashboard.log_message(
                 f"Analysis failed: {error}",
-                "ERROR"
+                "ERROR",
             )
 
             self.header.set_system_status(False)
@@ -356,7 +356,7 @@ class MainWindow(QMainWindow):
                 self,
                 "Analysis Failed",
                 str(error),
-                "error"
+                "error",
             )
 
     def change_engine_cycle(self, cycle):
@@ -371,7 +371,7 @@ class MainWindow(QMainWindow):
                 self.current_subset,
                 self.current_unit_id,
                 selected_cycle=cycle,
-                save=False
+                save=False,
             )
 
             self._apply_result(result)
@@ -384,21 +384,21 @@ class MainWindow(QMainWindow):
         except Exception as error:
             self.dashboard.log_message(
                 f"Cycle update failed: {error}",
-                "ERROR"
+                "ERROR",
             )
 
             show_glass_notification(
                 self,
                 "Cycle Update Failed",
                 str(error),
-                "error"
+                "error",
             )
 
             # Restore the dial to the last successfully analyzed cycle.
             if self.current_result is not None:
                 self.rotary_cycle_panel.set_cycle(
                     int(self.current_result["cycle"]),
-                    emit=False
+                    emit=False,
                 )
 
     def reset_selection(self):
@@ -440,12 +440,12 @@ class MainWindow(QMainWindow):
         except Exception as error:
             self.dashboard.log_message(
                 f"History loading failed: {error}",
-                "ERROR"
+                "ERROR",
             )
 
             show_glass_notification(
                 self,
                 "History Loading Error",
                 str(error),
-                "error"
+                "error",
             )
