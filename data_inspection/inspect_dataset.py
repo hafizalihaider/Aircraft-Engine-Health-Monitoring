@@ -108,4 +108,8 @@ for dataset_id in range(1, 5):
     print("\nTESTING RUL SAMPLE")
     print(test[["unit_id", "cycle", "failure_cycle", "rul"]].head())
 
+<<<<<<< HEAD
     print("\nRUL CALCULATION COMPLETED")
+=======
+    print("\nRUL CALCULATION COMPLETED")
+>>>>>>> fdf1a30a5d4c4f9699afef2f8bea3fb83d8a0b6a

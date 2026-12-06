@@ -4,5 +4,11 @@ __pycache__/
 venv/
 .env
 .vscode/
+<<<<<<< HEAD
 *.pkl
+=======
+*.joblib
+*.pkl
+*.db
+>>>>>>> fdf1a30a5d4c4f9699afef2f8bea3fb83d8a0b6a
 *.sqlite3
