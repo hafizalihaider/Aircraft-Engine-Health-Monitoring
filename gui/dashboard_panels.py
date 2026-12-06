@@ -1,83 +1,44 @@
-
 import math
 
 from PySide6.QtCore import (
-    Qt, QDateTime, QTimer, Signal, QPointF, QRectF
+    Qt, QDateTime, QEvent, QTimer, Signal, QPointF, QRectF, QPropertyAnimation, QEasingCurve
 )
 from PySide6.QtGui import (
-    QColor, QPainter, QPen, QPainterPath, QFont,
-    QLinearGradient
+    QColor, QPainter, QPen, QPainterPath, QFont, QLinearGradient
 )
 from PySide6.QtWidgets import (
-    QWidget, QVBoxLayout, QHBoxLayout, QLabel, QComboBox,
-    QGridLayout, QPlainTextEdit, QSizePolicy, QPushButton,
-    QToolTip
+    QWidget, QFrame, QVBoxLayout, QHBoxLayout, QLabel, QGridLayout,
+    QPlainTextEdit, QSizePolicy, QPushButton, QScrollArea, QGraphicsOpacityEffect
 )
 
-from gui.workspace_panels import GlassPanel, apply_glass_combo_style
-from gui.dropdown_menu import apply_dropdown_popup_style
+from gui.workspace_panels import GlassPanel
 from gui.custom_icons import svg_icon
 from gui.engine_3d_panel import Engine3DPanel
 
 
 TREND_COLORS = {
-    "increasing": QColor("#F59E0B"),
-    "decreasing": QColor("#EF4444"),
-    "stable": QColor("#22C995"),
+    "increasing": QColor("#F0A34A"),
+    "decreasing": QColor("#59D6A5"),
+    "stable": QColor("#9CAFC0"),
     "unavailable": QColor("#AAB9C8"),
 }
 
 SENSOR_LABELS = {
-    "sensor_1": "T1", "sensor_2": "T2",
-    "sensor_3": "T3", "sensor_4": "T4",
-    "sensor_5": "P1", "sensor_6": "P2",
-    "sensor_7": "P3", "sensor_11": "P4",
-    "sensor_8": "S1", "sensor_9": "S2",
-    "sensor_13": "S3", "sensor_14": "S4",
+    "sensor_1": "T1", "sensor_2": "T2", "sensor_3": "T3", "sensor_4": "T4",
+    "sensor_5": "P1", "sensor_6": "P2", "sensor_7": "P3", "sensor_11": "P4",
+    "sensor_8": "S1", "sensor_9": "S2", "sensor_13": "S3", "sensor_14": "S4",
     "sensor_18": "S5", "sensor_19": "S6",
 }
 
 SENSOR_COLORS = [
-    "#55D9FF", "#FF8A72", "#8FE36B", "#C49BFF",
-    "#FFC857", "#FF6FAE", "#55C7A5", "#9AABFF",
-    "#E6A15A", "#63B5FF", "#D78BFF", "#B6D957",
-    "#FF9B9B", "#56D6D0", "#C5A3FF", "#E5C36B",
-    "#7ED6A8", "#F08FBF", "#83A9E8", "#D3A17B",
-    "#A9D6E5",
+    "#55D9FF", "#FF8A72", "#8FE36B", "#C49BFF", "#FFC857", "#FF6FAE",
+    "#55C7A5", "#9AABFF", "#E6A15A", "#63B5FF", "#D78BFF", "#B6D957",
+    "#FF9B9B", "#56D6D0", "#C5A3FF", "#E5C36B", "#7ED6A8", "#F08FBF",
+    "#83A9E8", "#D3A17B", "#A9D6E5",
 ]
-
 SENSOR_COLOR_MAP = {
-    f"sensor_{i}": QColor(SENSOR_COLORS[i - 1])
-    for i in range(1, 22)
+    f"sensor_{i}": QColor(SENSOR_COLORS[i - 1]) for i in range(1, 22)
 }
-
-
-def make_panel_heading(text):
-    layout = QHBoxLayout()
-    layout.setContentsMargins(0, 0, 0, 0)
-    layout.setSpacing(8)
-
-    icon = QLabel()
-    icon.setFixedSize(27, 27)
-    icon.setPixmap(
-        svg_icon("intelligence", "#69D9FF", 25).pixmap(25, 25)
-    )
-    icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-    icon.setStyleSheet("background:transparent;border:none;")
-
-    heading = QLabel(text)
-    heading.setStyleSheet("""
-        color:white;
-        font-size:14px;
-        font-weight:800;
-        letter-spacing:0.8px;
-        background:transparent;
-        border:none;
-    """)
-
-    layout.addWidget(icon)
-    layout.addWidget(heading, 1)
-    return layout
 
 
 def sensor_display_name(sensor_key):
@@ -92,1537 +53,1179 @@ def _is_finite(value):
 
 
 def _valid_sensor_points(history, sensor_name):
-    points = []
-
+    by_cycle = {}
     for row in history or []:
         try:
             cycle = float(row["cycle"])
             value = float(row[sensor_name])
-
             if math.isfinite(cycle) and math.isfinite(value):
-                points.append((cycle, value))
+                by_cycle[cycle] = value
         except (KeyError, TypeError, ValueError):
             continue
-
-    points.sort(key=lambda point: point[0])
-    return points
-
-
-def _linear_rate(points):
-    if len(points) < 2:
-        return None
-
-    x_mean = sum(x for x, _ in points) / len(points)
-    y_mean = sum(y for _, y in points) / len(points)
-
-    denominator = sum(
-        (x - x_mean) ** 2 for x, _ in points
-    )
-
-    if denominator <= 1e-12:
-        return None
-
-    return sum(
-        (x - x_mean) * (y - y_mean)
-        for x, y in points
-    ) / denominator
+    return sorted(by_cycle.items())
 
 
 def classify_sensor_trend(history, sensor_name):
     points = _valid_sensor_points(history, sensor_name)
-
     if len(points) < 3:
         return "unavailable"
-
-    slope = _linear_rate(points)
-
-    if slope is None:
+    x_mean = sum(x for x, _ in points) / len(points)
+    y_mean = sum(y for _, y in points) / len(points)
+    denominator = sum((x - x_mean) ** 2 for x, _ in points)
+    if denominator <= 1e-12:
         return "unavailable"
-
+    slope = sum((x - x_mean) * (y - y_mean) for x, y in points) / denominator
     total_change = slope * (points[-1][0] - points[0][0])
-    scale = max(
-        sum(abs(y) for _, y in points) / len(points),
-        1e-12,
-    )
+    scale = max(sum(abs(y) for _, y in points) / len(points), 1e-12)
     threshold = scale * 0.0001
-
     if total_change > threshold:
         return "increasing"
-
     if total_change < -threshold:
         return "decreasing"
-
     return "stable"
 
 
-class CycleRangeSlider(QWidget):
-    """Custom dual-handle cycle interval selector."""
+def make_panel_heading(title):
+    row = QHBoxLayout()
+    label = QLabel(title)
+    label.setStyleSheet(
+        "color:#F1F7FC;font-size:11px;font-weight:900;"
+        "letter-spacing:.55px;background:transparent;border:0;"
+    )
+    row.addWidget(label)
+    row.addStretch(1)
+    return row
 
+
+def _sensor_sort_key(key):
+    try:
+        return int(key.rsplit("_", 1)[1])
+    except (ValueError, IndexError):
+        return 999
+
+
+class CycleRangeSlider(QWidget):
+    """Compact dual-handle slider; emits the visible engine-cycle interval."""
     rangeChanged = Signal(int, int)
 
     def __init__(self, parent=None):
         super().__init__(parent)
-
         self.minimum = 0
         self.maximum = 0
         self.low = 0
         self.high = 0
         self.active_handle = "low"
-
-        self.setFixedHeight(25)
-        self.setMinimumWidth(100)
+        self.setFixedHeight(24)
+        self.setMinimumWidth(96)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
 
     def set_range(self, minimum, maximum):
         self.minimum = int(minimum)
         self.maximum = max(self.minimum, int(maximum))
+        self.set_values(self.minimum, self.maximum, emit=False)
 
-        self.low = self.minimum
-        self.high = self.maximum
-        self.update()
+    def _track(self):
+        return 8.0, max(9.0, self.width() - 8.0)
 
     def _x(self, value):
-        left = 10
-        right = max(left + 1, self.width() - 10)
-
-        ratio = (
-            (value - self.minimum)
-            / max(1, self.maximum - self.minimum)
-        )
-
+        left, right = self._track()
+        ratio = (value - self.minimum) / max(1, self.maximum - self.minimum)
         return left + ratio * (right - left)
 
     def _value(self, x):
-        left = 10
-        right = max(left + 1, self.width() - 10)
-
-        ratio = max(
-            0.0,
-            min(1.0, (x - left) / max(1, right - left)),
-        )
-
-        return round(
-            self.minimum
-            + ratio * (self.maximum - self.minimum)
-        )
+        left, right = self._track()
+        ratio = max(0.0, min(1.0, (x - left) / max(1.0, right - left)))
+        return round(self.minimum + ratio * (self.maximum - self.minimum))
 
     def set_values(self, low, high, emit=True):
         low = max(self.minimum, min(self.maximum, int(low)))
         high = max(self.minimum, min(self.maximum, int(high)))
-
         if low > high:
             low, high = high, low
-
+        if self.maximum > self.minimum and high == low:
+            if low < self.maximum:
+                high = low + 1
+            else:
+                low = high - 1
         changed = (low, high) != (self.low, self.high)
-
-        self.low = low
-        self.high = high
+        self.low, self.high = low, high
         self.update()
-
         if changed and emit:
             self.rangeChanged.emit(low, high)
 
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-
         cy = self.height() / 2
-        left = 10
-        right = max(left + 1, self.width() - 10)
-
-        x1 = self._x(self.low)
-        x2 = self._x(self.high)
-
+        left, right = self._track()
+        x1, x2 = self._x(self.low), self._x(self.high)
         painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(QColor(130, 175, 205, 55))
-        painter.drawRoundedRect(
-            QRectF(left, cy - 2, right - left, 4), 2, 2
-        )
-
-        gradient = QLinearGradient(x1, 0, x2 if x2 > x1 else x1 + 1, 0)
-        gradient.setColorAt(0, QColor("#287FA0"))
-        gradient.setColorAt(1, QColor("#55D9FF"))
-
-        painter.setBrush(gradient)
-        painter.drawRoundedRect(
-            QRectF(x1, cy - 2, max(1, x2 - x1), 4), 2, 2
-        )
-
+        painter.setBrush(QColor(130, 175, 205, 48))
+        painter.drawRoundedRect(QRectF(left, cy - 2, right - left, 4), 2, 2)
+        painter.setBrush(QColor("#278EAA"))
+        painter.drawRoundedRect(QRectF(x1, cy - 2, max(0, x2 - x1), 4), 2, 2)
         for x in (x1, x2):
             painter.setBrush(QColor("#D9F8FF"))
             painter.setPen(QPen(QColor("#55D9FF"), 2))
-            painter.drawEllipse(QPointF(x, cy), 5.2, 5.2)
-
+            painter.drawEllipse(QPointF(x, cy), 5.0, 5.0)
         painter.end()
 
     def mousePressEvent(self, event):
         if event.button() != Qt.MouseButton.LeftButton:
             return
-
         x = event.position().x()
-
         self.active_handle = (
-            "low"
-            if abs(x - self._x(self.low))
-            <= abs(x - self._x(self.high))
+            "low" if abs(x - self._x(self.low)) <= abs(x - self._x(self.high))
             else "high"
         )
-
         self._move_handle(x)
 
     def mouseMoveEvent(self, event):
         if event.buttons() & Qt.MouseButton.LeftButton:
             self._move_handle(event.position().x())
 
+    def mouseReleaseEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._move_handle(event.position().x())
+
     def _move_handle(self, x):
         value = self._value(x)
-
         if self.active_handle == "low":
             self.set_values(min(value, self.high), self.high)
         else:
             self.set_values(self.low, max(value, self.low))
 
 
-class SensorTrendWidget(QWidget):
-    """Recorded sensor graph with drag-to-zoom and animated drawing."""
-
-    pointHovered = Signal(str, float, float)
-    rangeSelected = Signal(int, int)
+class SensorSelectionPanel(QFrame):
+    """Compact six-sensor page selector with animated next/previous navigation."""
+    selectionApplied = Signal(list)
 
     def __init__(self, parent=None):
         super().__init__(parent)
+        self.available_sensors = []
+        self.applied_selection = []
+        self.pending_selection = set()
+        self.sensor_buttons = {}
+        self.page_index = 0
+        self.batch_size = 10
+        self._page_animation = None
+        self._pending_page = None
+        self.setObjectName("sensorSelectionCard")
+        self.setStyleSheet(
+            "QFrame#sensorSelectionCard{background:rgba(7,29,47,105);"
+            "border:1px solid rgba(135,190,220,58);border-radius:9px;}"
+        )
 
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(8, 5, 8, 5)
+        layout.setSpacing(3)
+
+        heading_row = QHBoxLayout()
+        heading_row.setSpacing(4)
+        heading = QLabel("SENSOR SELECTION")
+        heading.setStyleSheet(
+            "color:#C6DCEB;font-size:8px;font-weight:900;letter-spacing:.5px;"
+            "background:transparent;border:0;"
+        )
+        self.count_label = QLabel("0 selected")
+        self.count_label.setStyleSheet(
+            "color:#91B5C9;font-size:8px;font-weight:700;background:transparent;border:0;"
+        )
+        heading_row.addWidget(heading)
+        heading_row.addStretch(1)
+        self.select_all_button = QPushButton("SELECT ALL")
+        self.select_all_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.select_all_button.setFixedHeight(18)
+        self.select_all_button.setStyleSheet(
+            "QPushButton{color:#7DDDF3;background:rgba(25,94,119,55);"
+            "border:1px solid rgba(90,190,220,75);border-radius:4px;"
+            "padding:0px 6px;font-size:7px;font-weight:900;}"
+            "QPushButton:hover{background:rgba(36,123,150,100);}"
+        )
+        self.select_all_button.clicked.connect(self._toggle_select_all)
+        heading_row.addWidget(self.select_all_button)
+        heading_row.addWidget(self.count_label)
+        layout.addLayout(heading_row)
+
+        self.button_host = QWidget()
+        self.button_host.setStyleSheet("background:transparent;")
+        self.button_grid = QGridLayout(self.button_host)
+        self.button_grid.setContentsMargins(1, 0, 1, 0)
+        self.button_grid.setHorizontalSpacing(4)
+        self.button_grid.setVerticalSpacing(3)
+        layout.addWidget(self.button_host)
+
+        action_row = QHBoxLayout()
+        action_row.setSpacing(4)
+        self.previous_button = QPushButton("← PREVIOUS")
+        self.next_button = QPushButton("LOAD MORE →")
+        for button in (self.previous_button, self.next_button):
+            button.setFixedHeight(20)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setStyleSheet(
+                "QPushButton{color:#7DDDF3;background:rgba(25,94,119,65);"
+                "border:1px solid rgba(90,190,220,90);border-radius:5px;"
+                "padding:1px 7px;font-size:7px;font-weight:900;}"
+                "QPushButton:hover{background:rgba(36,123,150,100);}"
+                "QPushButton:disabled{color:#71899A;border-color:rgba(120,150,170,35);}"
+            )
+        self.previous_button.clicked.connect(self._show_previous_page)
+        self.next_button.clicked.connect(self._show_next_page)
+        action_row.addWidget(self.previous_button)
+        action_row.addWidget(self.next_button)
+        action_row.addStretch(1)
+
+        self.status_label = QLabel("Select sensors, then Apply")
+        self.status_label.setStyleSheet("color:#8DAABC;font-size:7px;background:transparent;border:0;")
+        action_row.addWidget(self.status_label)
+
+        self.cancel_button = QPushButton("Cancel")
+        self.apply_button = QPushButton("Apply")
+        for button in (self.cancel_button, self.apply_button):
+            button.setFixedSize(52, 20)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.cancel_button.setStyleSheet(
+            "QPushButton{color:#B7CCDB;background:rgba(30,55,74,105);"
+            "border:1px solid rgba(145,180,205,65);border-radius:5px;font-size:8px;font-weight:800;}"
+            "QPushButton:hover{background:rgba(50,83,105,140);}"
+        )
+        self.apply_button.setStyleSheet(
+            "QPushButton{color:#F2FBFF;background:rgba(25,118,151,190);"
+            "border:1px solid rgba(91,211,239,175);border-radius:5px;font-size:8px;font-weight:900;}"
+            "QPushButton:hover{background:rgba(34,145,178,220);}"
+            "QPushButton:disabled{color:#728B9C;background:rgba(35,60,78,80);border-color:rgba(120,150,170,35);}"
+        )
+        self.cancel_button.clicked.connect(self.cancel_changes)
+        self.apply_button.clicked.connect(self.apply_changes)
+        action_row.addWidget(self.cancel_button)
+        action_row.addWidget(self.apply_button)
+        layout.addLayout(action_row)
+
+        self._opacity = QGraphicsOpacityEffect(self.button_host)
+        self.button_host.setGraphicsEffect(self._opacity)
+        self._opacity.setOpacity(1.0)
+        self._refresh_navigation()
+
+    def set_sensors(self, sensor_keys, selected_keys=None):
+        self.available_sensors = sorted(set(sensor_keys or []), key=_sensor_sort_key)
+        self.applied_selection = list(selected_keys or [])
+        self.pending_selection = set(self.applied_selection)
+        self.page_index = 0
+        self._render_page(animate=False)
+        self._refresh_state()
+
+    def _page_count(self):
+        return max(1, math.ceil(len(self.available_sensors) / self.batch_size))
+
+    def _page_keys(self, page):
+        start = page * self.batch_size
+        return self.available_sensors[start:start + self.batch_size]
+
+    def _clear_buttons(self):
+        while self.button_grid.count():
+            item = self.button_grid.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        self.sensor_buttons.clear()
+
+    def _render_page(self, animate=False):
+        self._clear_buttons()
+        keys = self._page_keys(self.page_index)
+        for column, key in enumerate(keys):
+            button = QPushButton(sensor_display_name(key))
+            button.setCheckable(True)
+            button.setFixedHeight(21)
+            button.setMinimumWidth(35)
+            button.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
+            button.setChecked(key in self.pending_selection)
+            button.toggled.connect(
+                lambda checked, sensor_key=key: self._toggle_sensor(sensor_key, checked)
+            )
+            self.sensor_buttons[key] = button
+            self.button_grid.addWidget(button, 0, column)
+            self._style_sensor_button(key)
+        self.button_host.setMinimumHeight(23)
+        self._refresh_navigation()
+        if animate:
+            self._opacity.setOpacity(0.0)
+            self._page_animation = QPropertyAnimation(self._opacity, b"opacity", self)
+            self._page_animation.setDuration(260)
+            self._page_animation.setStartValue(0.0)
+            self._page_animation.setEndValue(1.0)
+            self._page_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+            self._page_animation.start()
+        else:
+            self._opacity.setOpacity(1.0)
+
+    def _animate_to_page(self, target_page):
+        if self._page_animation and self._page_animation.state() == QPropertyAnimation.State.Running:
+            return
+        target_page = max(0, min(self._page_count() - 1, target_page))
+        if target_page == self.page_index:
+            return
+        self._page_animation = QPropertyAnimation(self._opacity, b"opacity", self)
+        self._page_animation.setDuration(130)
+        self._page_animation.setStartValue(1.0)
+        self._page_animation.setEndValue(0.0)
+        self._page_animation.setEasingCurve(QEasingCurve.Type.InCubic)
+        self._pending_page = target_page
+        self._page_animation.finished.connect(self._finish_page_transition)
+        self._page_animation.start()
+
+    def _finish_page_transition(self):
+        if self._pending_page is None:
+            return
+        self.page_index = self._pending_page
+        self._pending_page = None
+        self._render_page(animate=False)
+        self._page_animation = QPropertyAnimation(self._opacity, b"opacity", self)
+        self._page_animation.setDuration(230)
+        self._page_animation.setStartValue(0.0)
+        self._page_animation.setEndValue(1.0)
+        self._page_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self._page_animation.start()
+
+    def _show_next_page(self):
+        if self.page_index < self._page_count() - 1:
+            self._animate_to_page(self.page_index + 1)
+
+    def _show_previous_page(self):
+        if self.page_index > 0:
+            self._animate_to_page(self.page_index - 1)
+
+    def _refresh_navigation(self):
+        self.previous_button.setVisible(self.page_index > 0)
+        self.next_button.setVisible(self.page_index < self._page_count() - 1)
+
+    def _toggle_select_all(self):
+        if len(self.pending_selection) == len(self.available_sensors):
+            self.pending_selection.clear()
+        else:
+            self.pending_selection = set(self.available_sensors)
+        for key, button in self.sensor_buttons.items():
+            button.blockSignals(True)
+            button.setChecked(key in self.pending_selection)
+            button.blockSignals(False)
+            self._style_sensor_button(key)
+        self._refresh_state()
+
+    def _toggle_sensor(self, key, checked):
+        if checked:
+            self.pending_selection.add(key)
+        else:
+            self.pending_selection.discard(key)
+        self._style_sensor_button(key)
+        self._refresh_state()
+
+    def _style_sensor_button(self, key):
+        button = self.sensor_buttons.get(key)
+        if button is None:
+            return
+        color = SENSOR_COLOR_MAP.get(key, QColor("#55D9FF"))
+        r, g, b, _ = color.getRgb()
+        selected = key in self.pending_selection
+        background = f"rgba({r},{g},{b},48)" if selected else "rgba(18,43,62,125)"
+        border = f"rgba({r},{g},{b},220)" if selected else "rgba(135,175,200,60)"
+        text = color.name() if selected else "#B6C9D8"
+        button.setStyleSheet(
+            f"QPushButton{{color:{text};background:{background};border:1px solid {border};"
+            "border-radius:5px;padding:0px 3px;font-size:8px;font-weight:900;}"
+            f"QPushButton:hover{{border-color:{color.name()};}}"
+        )
+
+    def _refresh_state(self):
+        self.count_label.setText(f"{len(self.pending_selection)} selected")
+        all_selected = bool(self.available_sensors) and len(self.pending_selection) == len(self.available_sensors)
+        self.select_all_button.setText("DESELECT ALL" if all_selected else "SELECT ALL")
+        self.apply_button.setEnabled(bool(self.pending_selection))
+        if not self.available_sensors:
+            self.status_label.setText("No sensor measurements available")
+        elif not self.pending_selection:
+            self.status_label.setText("Select at least one sensor")
+        else:
+            self.status_label.setText(f"Page {self.page_index + 1} of {self._page_count()}")
+        self._refresh_navigation()
+
+    def cancel_changes(self):
+        self.pending_selection = set(self.applied_selection)
+        for key, button in self.sensor_buttons.items():
+            button.blockSignals(True)
+            button.setChecked(key in self.pending_selection)
+            button.blockSignals(False)
+            self._style_sensor_button(key)
+        self._refresh_state()
+
+    def apply_changes(self):
+        if not self.pending_selection:
+            self.status_label.setText("Select at least one sensor")
+            return
+        selected = sorted(self.pending_selection, key=_sensor_sort_key)
+        self.applied_selection = selected
+        self.selectionApplied.emit(selected)
+        self._refresh_state()
+
+
+class SensorTrendWidget(QWidget):
+    """Animated multi-sensor plot with glass point values and pinch-to-zoom."""
+    pointHovered = Signal(str, float, float)
+    rangeZoomRequested = Signal(int, int)
+
+    AXIS_COLOR = QColor("#8FAFC4")
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
         self.history = []
-        self.sensor_name = None
-        self.mode = "single"
-        self.points = []
+        self.sensor_keys = []
+        self.range_low = 0
+        self.range_high = 0
+        self.full_minimum = 0
+        self.full_maximum = 0
+        self.multi_sensor = False
         self.series = {}
-
-        self.range_low = None
-        self.range_high = None
-
+        self.animation_progress = 1.0
+        self.hovered_point = None
         self._plot_rect = QRectF()
-        self._last_hover = None
-
+        self._plot_cache = []
+        self._axis_state = None
+        self._pinch_last_scale = 1.0
         self._drag_start = None
         self._drag_current = None
-
-        self._animation_progress = 1.0
-        self._animation_timer = QTimer(self)
-        self._animation_timer.setInterval(16)
-        self._animation_timer.timeout.connect(
-            self._advance_animation
-        )
-
         self.setMinimumHeight(150)
-        self.setSizePolicy(
-            QSizePolicy.Policy.Expanding,
-            QSizePolicy.Policy.Expanding,
-        )
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
         self.setMouseTracking(True)
+        self.setAttribute(Qt.WidgetAttribute.WA_AcceptTouchEvents, True)
+        self.grabGesture(Qt.GestureType.PinchGesture)
+        self.grabGesture(Qt.GestureType.TapGesture)
 
-    def set_view(
-        self,
-        history,
-        sensor_name,
-        mode,
-        range_low,
-        range_high,
-    ):
+        self.animation_timer = QTimer(self)
+        self.animation_timer.setInterval(16)
+        self.animation_timer.timeout.connect(self._advance_animation)
+
+    def set_view(self, history, sensor_keys, range_low, range_high, full_range=None, animate=False):
         self.history = list(history or [])
-        self.sensor_name = sensor_name
-        self.mode = mode
-
-        self.range_low = range_low
-        self.range_high = range_high
-
-        self.points = (
-            _valid_sensor_points(self.history, sensor_name)
-            if sensor_name else []
-        )
-
+        self.sensor_keys = list(sensor_keys or [])
+        self.range_low = int(range_low)
+        self.range_high = int(range_high)
+        if full_range:
+            self.full_minimum, self.full_maximum = map(int, full_range)
+        self.multi_sensor = len(self.sensor_keys) > 1
         self.series = {}
-
-        if mode == "all":
-            for index in range(1, 22):
-                key = f"sensor_{index}"
-
-                raw_points = [
-                    (x, y)
-                    for x, y in _valid_sensor_points(
-                        self.history, key
-                    )
-                    if (
-                        range_low is None or x >= range_low
-                    ) and (
-                        range_high is None or x <= range_high
-                    )
-                ]
-
-                if len(raw_points) < 2:
-                    continue
-
-                values = [y for _, y in raw_points]
-                low = min(values)
-                high = max(values)
+        for key in self.sensor_keys:
+            points = [
+                (cycle, value) for cycle, value in _valid_sensor_points(self.history, key)
+                if self.range_low <= cycle <= self.range_high
+            ]
+            if len(points) >= 2:
+                values = [value for _, value in points]
+                low, high = min(values), max(values)
                 span = high - low
-
-                normalized = [
-                    (
-                        x,
-                        0.5 if abs(span) < 1e-12
-                        else (y - low) / span,
-                    )
-                    for x, y in raw_points
-                ]
-
-                self.series[key] = (raw_points, normalized)
-
-        self._start_animation()
-
-    def _start_animation(self):
-        self._animation_progress = 0.0
-        self._animation_timer.start()
+                plotted = (
+                    [(cycle, 0.5 if abs(span) < 1e-12 else (value - low) / span)
+                     for cycle, value in points]
+                    if self.multi_sensor else points
+                )
+                self.series[key] = {
+                    "raw": points,
+                    "plotted": plotted,
+                    "minimum": low,
+                    "maximum": high,
+                }
+        self.hovered_point = None
+        self.animation_timer.stop()
+        self.animation_progress = 0.0 if animate and self.series else 1.0
+        if self.animation_progress < 1.0:
+            self.animation_timer.start()
         self.update()
 
     def _advance_animation(self):
-        self._animation_progress = min(
-            1.0,
-            self._animation_progress + 0.045,
-        )
-
+        # A controlled reveal takes roughly 3.5 seconds at 60 fps.
+        self.animation_progress = min(1.0, self.animation_progress + 0.0045)
         self.update()
+        if self.animation_progress >= 1.0:
+            self.animation_timer.stop()
 
-        if self._animation_progress >= 1.0:
-            self._animation_timer.stop()
+    def _plot_bounds(self):
+        return QRectF(self.rect()).adjusted(77, 28, -12, -34)
 
-    def _map_point(
-        self, x, y, xmin, xmax, ymin, ymax, rect
-    ):
-        px = rect.left() + (
-            (x - xmin) / max(1e-12, xmax - xmin)
-        ) * rect.width()
-
-        py = rect.bottom() - (
-            (y - ymin) / max(1e-12, ymax - ymin)
-        ) * rect.height()
-
+    def _map_point(self, cycle, value, x_min, x_max, y_min, y_max, rect):
+        px = rect.left() + (cycle - x_min) / max(1e-12, x_max - x_min) * rect.width()
+        py = rect.bottom() - (value - y_min) / max(1e-12, y_max - y_min) * rect.height()
         return QPointF(px, py)
 
-    def _draw_animated_path(self, painter, path):
-        if self._animation_progress >= 1.0:
-            painter.drawPath(path)
-            return
+    def _partial_points(self, points):
+        if len(points) <= 1 or self.animation_progress >= 1.0:
+            return points
+        position = max(1.0, 1.0 + (len(points) - 1) * self.animation_progress)
+        whole = min(len(points), int(position))
+        visible = points[:whole]
+        fraction = position - whole
+        if whole < len(points) and fraction > 0:
+            x1, y1 = points[whole - 1]
+            x2, y2 = points[whole]
+            visible = visible + [(x1 + (x2 - x1) * fraction, y1 + (y2 - y1) * fraction)]
+        return visible
 
-        clip_width = (
-            self._plot_rect.width()
-            * self._animation_progress
-        )
-
-        clip = QRectF(
-            self._plot_rect.left(),
-            self._plot_rect.top() - 3,
-            clip_width,
-            self._plot_rect.height() + 6,
-        )
-
-        painter.save()
-        painter.setClipRect(clip)
-        painter.drawPath(path)
-        painter.restore()
-
-    def _single_points(self):
-        return [
-            (x, y)
-            for x, y in self.points
-            if (
-                self.range_low is None or x >= self.range_low
-            ) and (
-                self.range_high is None or x <= self.range_high
+    @staticmethod
+    def _smooth_path(points, rect, x_min, x_max, y_min, y_max):
+        mapped = [
+            SensorTrendWidget._map_static(x, y, x_min, x_max, y_min, y_max, rect)
+            for x, y in points
+        ]
+        path = QPainterPath()
+        if not mapped:
+            return path
+        path.moveTo(mapped[0])
+        if len(mapped) == 2:
+            path.lineTo(mapped[1])
+            return path
+        for index in range(1, len(mapped) - 1):
+            midpoint = QPointF(
+                (mapped[index].x() + mapped[index + 1].x()) / 2,
+                (mapped[index].y() + mapped[index + 1].y()) / 2,
             )
-        ]
+            path.quadTo(mapped[index], midpoint)
+        path.lineTo(mapped[-1])
+        return path
 
-    def _all_points(self):
-        return [
-            point
-            for raw, _ in self.series.values()
-            for point in raw
-        ]
+    @staticmethod
+    def _map_static(cycle, value, x_min, x_max, y_min, y_max, rect):
+        px = rect.left() + (cycle - x_min) / max(1e-12, x_max - x_min) * rect.width()
+        py = rect.bottom() - (value - y_min) / max(1e-12, y_max - y_min) * rect.height()
+        return QPointF(px, py)
 
-    def _single_bounds(self, points):
-        x_min = points[0][0]
-        x_max = points[-1][0]
-
-        values = [y for _, y in points]
-        y_min = min(values)
-        y_max = max(values)
-
-        padding = (
-            max(abs(y_max) * 0.02, 0.01)
-            if abs(y_max - y_min) < 1e-12
-            else (y_max - y_min) * 0.08
-        )
-
-        return x_min, x_max, y_min - padding, y_max + padding
+    @staticmethod
+    def _format_axis_value(value):
+        return f"{value:.4g}"
 
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-
-        rect = QRectF(self.rect()).adjusted(43, 12, -14, -28)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+        rect = self._plot_bounds()
         self._plot_rect = rect
+        self._plot_cache = []
 
-        painter.setPen(
-            QPen(
-                QColor(120, 165, 195, 38),
-                1,
-                Qt.PenStyle.DashLine,
-            )
-        )
-
-        for index in range(5):
-            y = rect.top() + index * rect.height() / 4
-            painter.drawLine(
-                QPointF(rect.left(), y),
-                QPointF(rect.right(), y),
-            )
-
-        if not self.history:
+        if not self.series or rect.width() <= 10 or rect.height() <= 10:
             painter.setPen(QColor("#91A9BC"))
-            painter.drawText(
-                rect,
-                Qt.AlignmentFlag.AlignCenter,
-                "Select an engine to load recorded sensor measurements",
+            message = (
+                "Select an engine to load recorded sensor measurements"
+                if not self.history else "Insufficient recorded observations for selected sensors"
             )
+            painter.drawText(rect, Qt.AlignmentFlag.AlignCenter, message)
             painter.end()
             return
 
-        if self.mode == "all":
-            all_points = self._all_points()
+        all_plotted = [
+            point for item in self.series.values() for point in item["plotted"]
+        ]
+        if not all_plotted:
+            painter.end()
+            return
 
-            if not all_points:
-                painter.setPen(QColor("#91A9BC"))
-                painter.drawText(
-                    rect,
-                    Qt.AlignmentFlag.AlignCenter,
-                    "No valid sensor observations in this cycle range",
-                )
-                painter.end()
-                return
-
-            x_min = min(x for x, _ in all_points)
-            x_max = max(x for x, _ in all_points)
-
-            for key, (raw, normalized) in self.series.items():
-                if len(normalized) < 2:
-                    continue
-
-                path = QPainterPath()
-
-                for index, (x, y) in enumerate(normalized):
-                    point = self._map_point(
-                        x, y, x_min, x_max, 0.0, 1.0, rect
-                    )
-
-                    if index == 0:
-                        path.moveTo(point)
-                    else:
-                        path.lineTo(point)
-
-                pen = QPen(SENSOR_COLOR_MAP[key], 1.5)
-                pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-                pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-
-                painter.setPen(pen)
-                self._draw_animated_path(painter, path)
-
-            painter.setPen(QColor("#AFC4D5"))
-            painter.setFont(QFont("Segoe UI", 8))
-            painter.drawText(2, int(rect.top()) + 5, "1.0")
-            painter.drawText(2, int(rect.bottom()), "0.0")
-
+        x_min, x_max = self.range_low, self.range_high
+        if self.multi_sensor:
+            y_min, y_max = 0.0, 1.0
         else:
-            points = self._single_points()
+            values = [value for _, value in all_plotted]
+            y_min, y_max = min(values), max(values)
+            spread = y_max - y_min
+            padding = max(abs(y_max) * 0.025, 0.01) if spread < 1e-12 else spread * 0.08
+            y_min -= padding
+            y_max += padding
 
-            if len(points) < 2:
-                painter.setPen(QColor("#91A9BC"))
-                painter.drawText(
-                    rect,
-                    Qt.AlignmentFlag.AlignCenter,
-                    "Insufficient recorded observations for this sensor",
-                )
-                painter.end()
-                return
+        self._axis_state = (x_min, x_max, y_min, y_max)
+        self._draw_axes(painter, rect, x_min, x_max, y_min, y_max)
 
-            x_min, x_max, y_min, y_max = self._single_bounds(points)
+        for key in self.sensor_keys:
+            item = self.series.get(key)
+            if not item:
+                continue
+            visible = self._partial_points(item["plotted"])
+            if len(visible) < 2:
+                continue
+            color = SENSOR_COLOR_MAP.get(key, QColor("#55D9FF"))
+            path = self._smooth_path(visible, rect, x_min, x_max, y_min, y_max)
+            glow = QColor(color)
+            glow.setAlpha(38)
+            glow_pen = QPen(glow, 5.0)
+            glow_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            glow_pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            painter.setPen(glow_pen)
+            painter.drawPath(path)
+            line_pen = QPen(color, 2.0)
+            line_pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+            line_pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+            painter.setPen(line_pen)
+            painter.drawPath(path)
 
-            path = QPainterPath()
-
-            for index, (x, y) in enumerate(points):
+            last_visible_cycle = visible[-1][0]
+            for cycle, actual_value in item["raw"]:
+                if cycle > last_visible_cycle:
+                    break
+                plotted_value = self._normalise_value(item, actual_value) if self.multi_sensor else actual_value
                 point = self._map_point(
-                    x, y, x_min, x_max, y_min, y_max, rect
+                    cycle, plotted_value, x_min, x_max, y_min, y_max, rect
                 )
+                self._plot_cache.append((point, key, cycle, actual_value))
 
-                if index == 0:
-                    path.moveTo(point)
-                else:
-                    path.lineTo(point)
-
-            trend = classify_sensor_trend(
-                [
-                    {"cycle": x, self.sensor_name: y}
-                    for x, y in points
-                ],
-                self.sensor_name,
-            )
-
-            color = TREND_COLORS.get(
-                trend, TREND_COLORS["unavailable"]
-            )
-
-            pen = QPen(color, 2.3)
-            pen.setCapStyle(Qt.PenCapStyle.RoundCap)
-            pen.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-
-            painter.setPen(pen)
-            self._draw_animated_path(painter, path)
-
-            if self._animation_progress >= 1.0:
-                last = points[-1]
-                last_point = self._map_point(
-                    last[0], last[1],
-                    x_min, x_max, y_min, y_max, rect,
-                )
-
-                painter.setPen(Qt.PenStyle.NoPen)
-                painter.setBrush(color)
-                painter.drawEllipse(last_point, 4, 4)
-
-            painter.setPen(QColor("#AFC4D5"))
-            painter.setFont(QFont("Segoe UI", 8))
-            painter.drawText(
-                2, int(rect.top()) + 5, f"{y_max:.3g}"
-            )
-            painter.drawText(
-                2, int(rect.bottom()), f"{y_min:.3g}"
-            )
-
-        x_low = (
-            self.range_low
-            if self.range_low is not None
-            else (
-                min(x for x, _ in self._all_points())
-                if self.mode == "all" and self._all_points()
-                else (self.points[0][0] if self.points else 0)
-            )
-        )
-
-        x_high = (
-            self.range_high
-            if self.range_high is not None
-            else (
-                max(x for x, _ in self._all_points())
-                if self.mode == "all" and self._all_points()
-                else (self.points[-1][0] if self.points else 0)
-            )
-        )
-
-        painter.setPen(QColor("#AFC4D5"))
-        painter.setFont(QFont("Segoe UI", 8))
-        painter.drawText(
-            int(rect.left()),
-            self.height() - 5,
-            f"Cycle {int(x_low)}",
-        )
-        painter.drawText(
-            int(rect.right()) - 65,
-            self.height() - 5,
-            f"Cycle {int(x_high)}",
-        )
+        if self.hovered_point is not None:
+            self._draw_glass_value(painter, self.hovered_point, rect)
 
         if self._drag_start is not None and self._drag_current is not None:
-            selection = QRectF(
-                self._drag_start,
-                self._drag_current,
-            ).normalized().intersected(rect)
-
-            painter.fillRect(
-                selection,
-                QColor(85, 217, 255, 35),
-            )
-
-            painter.setPen(QPen(QColor("#55D9FF"), 1.2))
-            painter.drawRect(selection)
+            left = min(self._drag_start.x(), self._drag_current.x())
+            right = max(self._drag_start.x(), self._drag_current.x())
+            if right - left > 4:
+                selection = QRectF(left, rect.top(), right - left, rect.height())
+                painter.setPen(QPen(QColor(95, 205, 235, 170), 1.0))
+                painter.setBrush(QColor(60, 170, 205, 32))
+                painter.drawRoundedRect(selection, 3, 3)
 
         painter.end()
 
-    def _cycle_from_position(self, x):
-        if self.mode == "all":
-            points = self._all_points()
-        else:
-            points = self.points
+    @staticmethod
+    def _normalise_value(item, value):
+        low, high = item["minimum"], item["maximum"]
+        if abs(high - low) < 1e-12:
+            return 0.5
+        return (value - low) / (high - low)
 
-        if not points:
+    def _draw_axes(self, painter, rect, x_min, x_max, y_min, y_max):
+        axis_pen = QPen(self.AXIS_COLOR, 1.35)
+        painter.setPen(axis_pen)
+        painter.drawLine(QPointF(rect.left(), rect.top()), QPointF(rect.left(), rect.bottom()))
+        painter.drawLine(QPointF(rect.left(), rect.bottom()), QPointF(rect.right(), rect.bottom()))
+
+        painter.setFont(QFont("Segoe UI", 7, QFont.Weight.DemiBold))
+        painter.setPen(QColor("#B6C9D8"))
+        painter.drawText(3, 11, "Sensor")
+        painter.drawText(3, 21, "Measurements")
+
+        for index in range(5):
+            ratio = index / 4
+            y = rect.bottom() - ratio * rect.height()
+            value = y_min + ratio * (y_max - y_min)
+            painter.setPen(QPen(self.AXIS_COLOR, 1.0))
+            painter.drawLine(QPointF(rect.left() - 3, y), QPointF(rect.left(), y))
+            painter.setPen(QColor("#B6C9D8"))
+            painter.drawText(
+                QRectF(30, y - 7, 41, 14),
+                Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                self._format_axis_value(value),
+            )
+
+        for index in range(5):
+            ratio = index / 4
+            x = rect.left() + ratio * rect.width()
+            cycle = x_min + ratio * (x_max - x_min)
+            painter.setPen(QPen(self.AXIS_COLOR, 1.0))
+            painter.drawLine(QPointF(x, rect.bottom()), QPointF(x, rect.bottom() + 3))
+            painter.setPen(QColor("#B6C9D8"))
+            text = f"{cycle:.0f}"
+            text_rect = QRectF(x - 22, rect.bottom() + 5, 44, 11)
+            painter.drawText(text_rect, Qt.AlignmentFlag.AlignHCenter, text)
+
+        painter.setPen(QColor("#C6D9E7"))
+        painter.setFont(QFont("Segoe UI", 8, QFont.Weight.DemiBold))
+        painter.drawText(
+            QRectF(rect.left(), self.height() - 16, rect.width(), 12),
+            Qt.AlignmentFlag.AlignHCenter,
+            "Cycle",
+        )
+        if self.multi_sensor:
+            painter.setFont(QFont("Segoe UI", 7, QFont.Weight.DemiBold))
+            painter.setPen(QColor("#87A9BD"))
+            painter.drawText(
+                QRectF(rect.right() - 150, 3, 150, 12),
+                Qt.AlignmentFlag.AlignRight,
+                "Per-sensor normalized scale (0–1)",
+            )
+
+    def _nearest_point(self, position):
+        if not self._plot_cache:
             return None
-
-        x_min = min(point[0] for point in points)
-        x_max = max(point[0] for point in points)
-
-        ratio = max(
-            0.0,
-            min(
-                1.0,
-                (x - self._plot_rect.left())
-                / max(1, self._plot_rect.width()),
+        nearest = min(
+            self._plot_cache,
+            key=lambda item: math.hypot(
+                item[0].x() - position.x(), item[0].y() - position.y()
             ),
         )
+        distance = math.hypot(
+            nearest[0].x() - position.x(), nearest[0].y() - position.y()
+        )
+        return nearest if distance <= 15 else None
 
-        return x_min + ratio * (x_max - x_min)
-
-    def mousePressEvent(self, event):
-        if (
-            event.button() == Qt.MouseButton.LeftButton
-            and self._plot_rect.contains(event.position())
-        ):
-            self._drag_start = event.position()
-            self._drag_current = event.position()
+    def _set_hover_at(self, position):
+        if not self._plot_rect.contains(position):
+            self.hovered_point = None
             self.update()
             return
+        nearest = self._nearest_point(position)
+        if nearest is None:
+            self.hovered_point = None
+            self.update()
+            return
+        _, key, cycle, value = nearest
+        marker = (key, cycle, value)
+        if marker != self.hovered_point:
+            self.hovered_point = marker
+            self.pointHovered.emit(key, cycle, value)
+            self.update()
+
+    def _draw_glass_value(self, painter, selected, plot_rect):
+        key, cycle, value = selected
+        item = self.series.get(key)
+        if not item:
+            return
+        plotted_value = self._normalise_value(item, value) if self.multi_sensor else value
+        state = self._axis_state
+        if state is None:
+            return
+        x_min, x_max, y_min, y_max = state
+        point = self._map_point(
+            cycle, plotted_value, x_min, x_max, y_min, y_max, plot_rect
+        )
+        color = SENSOR_COLOR_MAP.get(key, QColor("#55D9FF"))
+        radius = 4.2
+        painter.setPen(QPen(QColor(245, 250, 255, 220), 1.2))
+        painter.setBrush(color)
+        painter.drawEllipse(point, radius, radius)
+
+        first_line = f"{sensor_display_name(key)}  ·  CYCLE {cycle:g}"
+        second_line = f"VALUE  {value:.7g}"
+        bubble_width, bubble_height = 126.0, 43.0
+        x = point.x() + 11
+        y = point.y() - bubble_height - 9
+        if x + bubble_width > self.width() - 4:
+            x = point.x() - bubble_width - 11
+        if y < 4:
+            y = point.y() + 10
+        x = max(4.0, min(x, self.width() - bubble_width - 4))
+        y = max(4.0, min(y, self.height() - bubble_height - 4))
+
+        painter.save()
+        painter.setPen(Qt.PenStyle.NoPen)
+        painter.setBrush(QColor(7, 21, 35, 205))
+        painter.drawRoundedRect(QRectF(x, y, bubble_width, bubble_height), 9, 9)
+        tint = QColor(color)
+        tint.setAlpha(38)
+        painter.setBrush(tint)
+        painter.drawRoundedRect(QRectF(x + 1, y + 1, bubble_width - 2, bubble_height - 2), 8, 8)
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        border = QColor(color)
+        border.setAlpha(205)
+        painter.setPen(QPen(border, 1.2))
+        painter.drawRoundedRect(QRectF(x, y, bubble_width, bubble_height), 9, 9)
+        painter.setPen(QPen(QColor(255, 255, 255, 42), 1))
+        painter.drawLine(QPointF(x + 10, y + 2), QPointF(x + bubble_width - 10, y + 2))
+        painter.setFont(QFont("Segoe UI", 7, QFont.Weight.Bold))
+        painter.setPen(color)
+        painter.drawText(
+            QRectF(x + 9, y + 6, bubble_width - 18, 13),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            first_line,
+        )
+        painter.setFont(QFont("Segoe UI", 9, QFont.Weight.Black))
+        painter.drawText(
+            QRectF(x + 9, y + 20, bubble_width - 18, 17),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            second_line,
+        )
+        painter.restore()
+
+    def _zoom_at(self, center_x, scale_factor):
+        if scale_factor <= 0 or self.range_high <= self.range_low:
+            return
+        rect = self._plot_rect if self._plot_rect.width() > 0 else self._plot_bounds()
+        ratio = max(0.0, min(1.0, (center_x - rect.left()) / max(1.0, rect.width())))
+        current_span = self.range_high - self.range_low
+        full_span = max(1, self.full_maximum - self.full_minimum)
+        new_span = int(round(current_span / scale_factor))
+        new_span = max(min(2, full_span), min(full_span, new_span))
+        anchor_cycle = self.range_low + ratio * current_span
+        new_low = int(round(anchor_cycle - ratio * new_span))
+        new_high = new_low + new_span
+        if new_low < self.full_minimum:
+            new_high += self.full_minimum - new_low
+            new_low = self.full_minimum
+        if new_high > self.full_maximum:
+            new_low -= new_high - self.full_maximum
+            new_high = self.full_maximum
+        new_low = max(self.full_minimum, new_low)
+        new_high = min(self.full_maximum, new_high)
+        if new_high > new_low:
+            self.rangeZoomRequested.emit(new_low, new_high)
+
+    def event(self, event):
+        if event.type() == QEvent.Type.Gesture:
+            pinch = event.gesture(Qt.GestureType.PinchGesture)
+            tap = event.gesture(Qt.GestureType.TapGesture)
+            handled = False
+            if pinch is not None:
+                if pinch.state() == Qt.GestureState.GestureStarted:
+                    self._pinch_last_scale = 1.0
+                total_scale = max(1e-6, float(pinch.totalScaleFactor()))
+                factor = total_scale / max(1e-6, self._pinch_last_scale)
+                self._pinch_last_scale = total_scale
+                center = pinch.centerPoint()
+                self._zoom_at(center.x(), factor)
+                if pinch.state() == Qt.GestureState.GestureFinished:
+                    self._pinch_last_scale = 1.0
+                event.accept(pinch)
+                handled = True
+            if tap is not None:
+                self._set_hover_at(tap.position())
+                event.accept(tap)
+                handled = True
+            if handled:
+                return True
+        return super().event(event)
 
     def mouseMoveEvent(self, event):
-        if self._drag_start is not None:
+        if event.buttons() & Qt.MouseButton.LeftButton and self._drag_start is not None:
             self._drag_current = event.position()
             self.update()
-            return
-
-        if not self._plot_rect.contains(event.position()):
-            return
-
-        candidates = []
-
-        if self.mode == "all":
-            all_points = self._all_points()
-
-            if not all_points:
-                return
-
-            x_min = min(x for x, _ in all_points)
-            x_max = max(x for x, _ in all_points)
-
-            for key, (raw, normalized) in self.series.items():
-                for (cycle, value), (_, scaled) in zip(
-                    raw, normalized
-                ):
-                    point = self._map_point(
-                        cycle, scaled,
-                        x_min, x_max, 0.0, 1.0,
-                        self._plot_rect,
-                    )
-
-                    distance = math.hypot(
-                        point.x() - event.position().x(),
-                        point.y() - event.position().y(),
-                    )
-
-                    candidates.append(
-                        (distance, key, cycle, value)
-                    )
-
         else:
-            points = self._single_points()
+            self._set_hover_at(event.position())
 
-            if len(points) < 2:
-                return
-
-            x_min, x_max, y_min, y_max = self._single_bounds(points)
-
-            for cycle, value in points:
-                point = self._map_point(
-                    cycle, value,
-                    x_min, x_max, y_min, y_max,
-                    self._plot_rect,
-                )
-
-                distance = math.hypot(
-                    point.x() - event.position().x(),
-                    point.y() - event.position().y(),
-                )
-
-                candidates.append(
-                    (distance, self.sensor_name, cycle, value)
-                )
-
-        if not candidates:
-            return
-
-        distance, key, cycle, value = min(
-            candidates,
-            key=lambda item: item[0],
-        )
-
-        if distance > 13:
-            return
-
-        QToolTip.showText(
-            self.mapToGlobal(event.position().toPoint()),
-            (
-                f"{sensor_display_name(key)}  ·  "
-                f"Cycle {cycle:g}  ·  Value {value:.6g}"
-            ),
-            self,
-        )
-
-        marker = (key, cycle, value)
-
-        if marker != self._last_hover:
-            self._last_hover = marker
-            self.pointHovered.emit(key, cycle, value)
+    def mousePressEvent(self, event):
+        if event.button() == Qt.MouseButton.LeftButton:
+            position = event.position()
+            if self._plot_rect.contains(position):
+                self._drag_start = position
+                self._drag_current = position
+                self.update()
 
     def mouseReleaseEvent(self, event):
-        if (
-            event.button() != Qt.MouseButton.LeftButton
-            or self._drag_start is None
-        ):
+        if event.button() != Qt.MouseButton.LeftButton or self._drag_start is None:
             return
-
-        start_x = self._drag_start.x()
-        end_x = event.position().x()
-
-        start_cycle = self._cycle_from_position(start_x)
-        end_cycle = self._cycle_from_position(end_x)
-
+        start = self._drag_start
+        end = event.position()
         self._drag_start = None
         self._drag_current = None
+        if abs(end.x() - start.x()) >= 12 and self._plot_rect.contains(start) and self._plot_rect.contains(end):
+            rect = self._plot_rect
+            span = self.range_high - self.range_low
+            x1 = max(0.0, min(1.0, (min(start.x(), end.x()) - rect.left()) / max(1.0, rect.width())))
+            x2 = max(0.0, min(1.0, (max(start.x(), end.x()) - rect.left()) / max(1.0, rect.width())))
+            low = int(round(self.range_low + x1 * span))
+            high = int(round(self.range_low + x2 * span))
+            if high > low:
+                self.rangeZoomRequested.emit(low, high)
+        else:
+            self._set_hover_at(end)
         self.update()
 
-        if start_cycle is None or end_cycle is None:
-            return
-
-        low = round(min(start_cycle, end_cycle))
-        high = round(max(start_cycle, end_cycle))
-
-        if high - low < 1:
-            return
-
-        self.rangeSelected.emit(low, high)
-
     def leaveEvent(self, event):
-        self._last_hover = None
-
-        if self._drag_start is None:
-            QToolTip.hideText()
+        if self.hovered_point is not None:
+            self.hovered_point = None
+            self.update()
+        super().leaveEvent(event)
 
 
 class SensorTrendPanel(GlassPanel):
+    """Trend plot with a compact cycle selector and inline sensor picker."""
+
     def __init__(self, parent=None):
         super().__init__(parent)
-
         self.history = []
-        self.mode = "single"
-        self.sensor_keys = list(SENSOR_LABELS.keys())
-        self.available_sensor_keys = set()
-
+        self.available_sensor_keys = []
+        self.selected_sensor_keys = []
         self.cycle_min = 0
         self.cycle_max = 0
         self.range_low = 0
         self.range_high = 0
+        self._syncing_range = False
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(13, 10, 13, 9)
-        layout.setSpacing(7)
+        layout.setContentsMargins(11, 8, 11, 8)
+        layout.setSpacing(6)
 
-        # Header
-        top = QHBoxLayout()
-        top.setSpacing(7)
-
+        heading_row = QHBoxLayout()
+        heading_row.setSpacing(6)
         icon = QLabel()
-        icon.setFixedSize(25, 25)
-        icon.setPixmap(
-            svg_icon("intelligence", "#69D9FF", 23).pixmap(23, 23)
-        )
-        icon.setStyleSheet("background:transparent;border:none;")
-
+        icon.setFixedSize(22, 22)
+        icon.setPixmap(svg_icon("intelligence", "#69D9FF", 21).pixmap(21, 21))
+        icon.setStyleSheet("background:transparent;border:0;")
         heading = QLabel("SENSOR TREND ANALYSIS")
-        heading.setStyleSheet("""
-            color:#F1F7FC;
-            font-size:12px;
-            font-weight:900;
-            letter-spacing:.8px;
-            background:transparent;
-            border:none;
-        """)
-
-        top.addWidget(icon)
-        top.addWidget(heading)
-        top.addStretch()
-
-        layout.addLayout(top)
-
-        # Glass control surface
-        controls = QWidget()
-        controls.setObjectName("trendControls")
-        controls.setStyleSheet("""
-            QWidget#trendControls {
-                background:rgba(255,255,255,9);
-                border:1px solid rgba(180,220,245,45);
-                border-radius:10px;
-            }
-        """)
-
-        controls_layout = QVBoxLayout(controls)
-        controls_layout.setContentsMargins(10, 8, 10, 7)
-        controls_layout.setSpacing(5)
-
-        control_row = QHBoxLayout()
-        control_row.setSpacing(8)
-
-        range_group = QVBoxLayout()
-        range_group.setSpacing(1)
-
-        range_caption = QLabel("CYCLE RANGE")
-        range_caption.setStyleSheet("""
-            color:#9DB9CC;
-            font-size:8px;
-            font-weight:800;
-            background:transparent;
-            border:none;
-        """)
-
-        self.range_readout = QLabel("—  –  —")
-        self.range_readout.setStyleSheet("""
-            color:#F1F7FC;
-            font-size:13px;
-            font-weight:800;
-            background:transparent;
-            border:none;
-        """)
-
-        range_group.addWidget(range_caption)
-        range_group.addWidget(self.range_readout)
-
-        control_row.addLayout(range_group)
-        control_row.addStretch()
-
-        sensor_group = QVBoxLayout()
-        sensor_group.setSpacing(2)
-
-        sensor_caption = QLabel("SELECT SENSOR")
-        sensor_caption.setAlignment(Qt.AlignmentFlag.AlignRight)
-        sensor_caption.setStyleSheet("""
-            color:#9DB9CC;
-            font-size:8px;
-            font-weight:800;
-            background:transparent;
-            border:none;
-        """)
-
-        self.mode_combo = QComboBox()
-        self.mode_combo.setFixedWidth(112)
-        self.mode_combo.setFixedHeight(29)
-
-        apply_glass_combo_style(self.mode_combo)
-        apply_dropdown_popup_style(self.mode_combo)
-
-        self.mode_combo.currentIndexChanged.connect(
-            self._selection_changed
+        heading.setStyleSheet(
+            "color:#F1F7FC;font-size:11px;font-weight:900;"
+            "letter-spacing:.65px;background:transparent;border:0;"
         )
+        heading_row.addWidget(icon)
+        heading_row.addWidget(heading)
+        heading_row.addStretch(1)
+        layout.addLayout(heading_row)
 
-        sensor_group.addWidget(sensor_caption)
-        sensor_group.addWidget(self.mode_combo)
+        controls_row = QHBoxLayout()
+        controls_row.setSpacing(7)
 
-        control_row.addLayout(sensor_group)
-        controls_layout.addLayout(control_row)
+        self.cycle_card = QFrame()
+        self.cycle_card.setObjectName("cycleRangeCard")
+        self.cycle_card.setStyleSheet(
+            "QFrame#cycleRangeCard{background:rgba(7,29,47,105);"
+            "border:1px solid rgba(135,190,220,58);border-radius:9px;}"
+        )
+        cycle_layout = QVBoxLayout(self.cycle_card)
+        cycle_layout.setContentsMargins(8, 5, 8, 5)
+        cycle_layout.setSpacing(3)
+        cycle_header = QHBoxLayout()
+        cycle_title = QLabel("CYCLE RANGE")
+        cycle_title.setStyleSheet(
+            "color:#C6DCEB;font-size:8px;font-weight:900;letter-spacing:.5px;"
+            "background:transparent;border:0;"
+        )
+        self.range_readout = QLabel("—  –  —")
+        self.range_readout.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
+        self.range_readout.setStyleSheet(
+            "color:#9ED9E8;font-size:8px;font-weight:800;background:transparent;border:0;"
+        )
+        cycle_header.addWidget(cycle_title)
+        cycle_header.addStretch(1)
+        cycle_header.addWidget(self.range_readout)
+        cycle_layout.addLayout(cycle_header)
+
+        endpoints = QHBoxLayout()
+        self.minimum_label = QLabel("Cycle —")
+        self.maximum_label = QLabel("—")
+        for label in (self.minimum_label, self.maximum_label):
+            label.setStyleSheet("color:#8FAFC4;font-size:7px;background:transparent;border:0;")
+        endpoints.addWidget(self.minimum_label)
+        endpoints.addStretch(1)
+        endpoints.addWidget(self.maximum_label)
+        cycle_layout.addLayout(endpoints)
 
         self.range_slider = CycleRangeSlider()
-        self.range_slider.rangeChanged.connect(
-            self._range_changed
-        )
+        self.range_slider.rangeChanged.connect(self._range_changed)
+        cycle_layout.addWidget(self.range_slider)
+        self.cycle_card.setMinimumWidth(150)
+        controls_row.addWidget(self.cycle_card, 1)
 
-        controls_layout.addWidget(self.range_slider)
+        self.sensor_selector = SensorSelectionPanel()
+        self.sensor_selector.selectionApplied.connect(self._apply_sensor_selection)
+        self.sensor_selector.setMinimumWidth(250)
+        controls_row.addWidget(self.sensor_selector, 2)
+        layout.addLayout(controls_row)
 
-        slider_hint = QLabel(
-            "Drag either handle or zoom directly on the graph"
-        )
-        slider_hint.setStyleSheet("""
-            color:#91A9BC;
-            font-size:8px;
-            background:transparent;
-            border:none;
-        """)
-
-        controls_layout.addWidget(slider_hint)
-        layout.addWidget(controls)
-
-        # Graph heading and reset control
-        graph_header = QHBoxLayout()
-        graph_header.setSpacing(5)
-
-        graph_title = QLabel("RECORDED SENSOR MEASUREMENTS")
-        graph_title.setStyleSheet("""
-            color:#DCEAF4;
-            font-size:9px;
-            font-weight:900;
-            letter-spacing:.5px;
-            background:transparent;
-            border:none;
-        """)
-
-        graph_header.addWidget(graph_title)
-        graph_header.addStretch()
-
-        self.reset_button = QPushButton("↻  Reset zoom")
-        self.reset_button.setCursor(
-            Qt.CursorShape.PointingHandCursor
-        )
-        self.reset_button.setFixedHeight(23)
-        self.reset_button.setStyleSheet("""
-            QPushButton {
-                color:#9CC8DC;
-                background:rgba(85,217,255,12);
-                border:1px solid rgba(85,217,255,45);
-                border-radius:6px;
-                padding:2px 8px;
-                font-size:8px;
-                font-weight:700;
-            }
-            QPushButton:hover {
-                color:white;
-                background:rgba(85,217,255,27);
-                border:1px solid rgba(85,217,255,90);
-            }
-            QPushButton:pressed {
-                background:rgba(85,217,255,40);
-            }
-        """)
-        self.reset_button.clicked.connect(self._reset_zoom)
-
-        graph_header.addWidget(self.reset_button)
-        layout.addLayout(graph_header)
-
-        # Graph
+        graph_row = QHBoxLayout()
+        graph_row.setSpacing(6)
         self.chart = SensorTrendWidget()
-        self.chart.pointHovered.connect(self._point_hovered)
-        self.chart.rangeSelected.connect(self._graph_range_selected)
+        self.chart.setMinimumHeight(150)
+        self.chart.rangeZoomRequested.connect(self._zoom_range_changed)
+        graph_row.addWidget(self.chart, 1)
 
-        layout.addWidget(self.chart, 1)
-
-        # Metrics footer
-        footer = QHBoxLayout()
-        footer.setSpacing(5)
-
-        self.metric_labels = {}
-
-        for key, title in (
-            ("current", "CURRENT"),
-            ("average", "AVERAGE"),
-            ("rate", "RATE / CYCLE"),
-        ):
-            card = QWidget()
-            card.setObjectName("trendMetricCard")
-            card.setStyleSheet("""
-                QWidget#trendMetricCard {
-                    background:rgba(255,255,255,7);
-                    border:1px solid rgba(150,195,225,38);
-                    border-radius:7px;
-                }
-            """)
-
-            card_layout = QVBoxLayout(card)
-            card_layout.setContentsMargins(7, 4, 7, 4)
-            card_layout.setSpacing(1)
-
-            caption = QLabel(title)
-            caption.setStyleSheet("""
-                color:#8FAFC4;
-                font-size:7px;
-                font-weight:800;
-                background:transparent;
-                border:none;
-            """)
-
-            value = QLabel("—")
-            value.setStyleSheet("""
-                color:#F1F7FC;
-                font-size:10px;
-                font-weight:800;
-                background:transparent;
-                border:none;
-            """)
-
-            card_layout.addWidget(caption)
-            card_layout.addWidget(value)
-
-            footer.addWidget(card, 1)
-            self.metric_labels[key] = value
-
-        self.trend_label = QLabel("TREND  —")
-        self.trend_label.setMinimumWidth(100)
-        self.trend_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.trend_label.setStyleSheet("""
-            color:#AFC4D5;
-            font-size:8px;
-            font-weight:800;
-            background:rgba(255,255,255,7);
-            border:1px solid rgba(150,195,225,38);
-            border-radius:7px;
-            padding:5px;
-        """)
-
-        footer.addWidget(self.trend_label)
-        layout.addLayout(footer)
-
-        self.setMinimumHeight(270)
+        self.legend_scroll = QScrollArea()
+        self.legend_scroll.setWidgetResizable(True)
+        self.legend_scroll.setFixedWidth(70)
+        self.legend_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.legend_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.legend_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        self.legend_scroll.setStyleSheet(
+            "QScrollArea{background:transparent;border:0;}"
+            "QScrollBar:vertical{width:4px;background:transparent;}"
+            "QScrollBar::handle:vertical{background:rgba(110,190,220,120);border-radius:2px;}"
+        )
+        self.legend_host = QWidget()
+        self.legend_host.setStyleSheet("background:transparent;")
+        self.legend_layout = QVBoxLayout(self.legend_host)
+        self.legend_layout.setContentsMargins(2, 4, 3, 4)
+        self.legend_layout.setSpacing(6)
+        self.legend_scroll.setWidget(self.legend_host)
+        graph_row.addWidget(self.legend_scroll)
+        layout.addLayout(graph_row, 1)
+        self.setMinimumHeight(260)
 
     def set_history(self, history):
         self.history = list(history or [])
-
-        self.available_sensor_keys = {
-            f"sensor_{index}"
-            for index in range(1, 22)
-            if any(
-                f"sensor_{index}" in row
-                for row in self.history
-            )
-        }
-
+        available = []
+        for index in range(1, 22):
+            key = f"sensor_{index}"
+            if len(_valid_sensor_points(self.history, key)) >= 2:
+                available.append(key)
+        self.available_sensor_keys = available
         cycles = sorted({
-            float(row["cycle"])
-            for row in self.history
-            if (
-                "cycle" in row
-                and _is_finite(row.get("cycle"))
-            )
+            int(float(row["cycle"])) for row in self.history
+            if "cycle" in row and _is_finite(row.get("cycle"))
         })
-
-        self.cycle_min = int(cycles[0]) if cycles else 0
-        self.cycle_max = int(cycles[-1]) if cycles else 0
-
+        self.cycle_min = cycles[0] if cycles else 0
+        self.cycle_max = cycles[-1] if cycles else 0
         self.range_low = self.cycle_min
         self.range_high = self.cycle_max
-
-        self.mode_combo.blockSignals(True)
-        self.mode_combo.clear()
-
-        for key in self.sensor_keys:
-            self.mode_combo.addItem(
-                sensor_display_name(key),
-                key,
-            )
-
-        self.mode_combo.addItem("All Sensors", "__all__")
-        self.mode_combo.setCurrentIndex(0)
-        self.mode_combo.blockSignals(False)
-
-        self.range_slider.set_range(
-            self.cycle_min,
-            self.cycle_max,
-        )
-        self.range_slider.set_values(
-            self.range_low,
-            self.range_high,
-            emit=False,
+        self.selected_sensor_keys = (
+            ["sensor_1"] if "sensor_1" in available else available[:1]
         )
 
-        if self.history and self.available_sensor_keys:
-            self._refresh_chart()
-            self._update_metrics()
-        else:
-            self.chart.set_view(
-                [], None, "single", None, None
-            )
-            self._set_empty_metrics()
+        self.range_slider.set_range(self.cycle_min, self.cycle_max)
+        self.range_slider.set_values(self.range_low, self.range_high, emit=False)
+        self.minimum_label.setText(f"Cycle {self.cycle_min}")
+        self.maximum_label.setText(str(self.cycle_max))
+        self.sensor_selector.set_sensors(available, self.selected_sensor_keys)
+        self._refresh_legend()
+        self._refresh_chart(animate=True)
+        self._update_range_readout()
 
-        self._update_readouts()
+    def _apply_sensor_selection(self, selected_keys):
+        selected = [key for key in selected_keys if key in self.available_sensor_keys]
+        if not selected:
+            return
+        self.selected_sensor_keys = sorted(selected, key=_sensor_sort_key)
+        self._refresh_legend()
+        self._refresh_chart(animate=True)
 
-    def _selection_changed(self, index):
-        data = self.mode_combo.itemData(index)
-
-        self.mode = (
-            "all" if data == "__all__" else "single"
-        )
-
-        self._refresh_chart()
-        self._update_metrics()
-
-    def _refresh_chart(self):
-        key = (
-            self.mode_combo.currentData()
-            if self.mode_combo.count()
-            else None
-        )
-
-        sensor = (
-            key
-            if key and key != "__all__"
-            else None
-        )
-
+    def _refresh_chart(self, animate=False):
         self.chart.set_view(
             self.history,
-            sensor,
-            self.mode,
+            self.selected_sensor_keys,
             self.range_low,
             self.range_high,
+            full_range=(self.cycle_min, self.cycle_max),
+            animate=animate,
         )
 
     def _range_changed(self, low, high):
+        if self._syncing_range:
+            return
         self.range_low = int(low)
         self.range_high = int(high)
+        self._update_range_readout()
+        # Restart the slow reveal from its beginning whenever the user changes
+        # the visible cycle interval with the range slider.
+        self._refresh_chart(animate=True)
 
-        self._update_readouts()
-        self._refresh_chart()
-        self._update_metrics()
-
-    def _graph_range_selected(self, low, high):
-        low = max(self.cycle_min, min(self.cycle_max, low))
-        high = max(self.cycle_min, min(self.cycle_max, high))
-
-        if high - low < 1:
+    def _zoom_range_changed(self, low, high):
+        self.range_low = max(self.cycle_min, int(low))
+        self.range_high = min(self.cycle_max, int(high))
+        if self.range_low >= self.range_high:
             return
+        self._syncing_range = True
+        self.range_slider.set_values(self.range_low, self.range_high, emit=False)
+        self._syncing_range = False
+        self._update_range_readout()
+        self._refresh_chart(animate=False)
 
-        self.range_slider.set_values(low, high)
+    def _update_range_readout(self):
+        self.range_readout.setText(f"{self.range_low}  –  {self.range_high}")
 
-    def _reset_zoom(self):
-        self.range_slider.set_values(
-            self.cycle_min,
-            self.cycle_max,
-        )
-
-    def _update_readouts(self):
-        self.range_readout.setText(
-            f"{self.range_low}  –  {self.range_high}"
-        )
-
-    def _metrics_for(self, key):
-        points = [
-            (x, y)
-            for x, y in _valid_sensor_points(
-                self.history, key
+    def _refresh_legend(self):
+        while self.legend_layout.count():
+            item = self.legend_layout.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
+        for key in self.selected_sensor_keys:
+            row = QWidget()
+            row.setStyleSheet("background:transparent;border:0;")
+            row_layout = QHBoxLayout(row)
+            row_layout.setContentsMargins(0, 0, 0, 0)
+            row_layout.setSpacing(4)
+            color = SENSOR_COLOR_MAP.get(key, QColor("#55D9FF"))
+            swatch = QLabel("●")
+            swatch.setStyleSheet(
+                f"color:{color.name()};font-size:9px;background:transparent;border:0;"
             )
-            if self.range_low <= x <= self.range_high
-        ]
-
-        if not points:
-            return None, None, None, "unavailable"
-
-        average = sum(y for _, y in points) / len(points)
-        rate = _linear_rate(points)
-        current = points[-1][1]
-
-        trend = classify_sensor_trend(
-            [
-                {"cycle": x, key: y}
-                for x, y in points
-            ],
-            key,
-        )
-
-        return current, average, rate, trend
-
-    def _point_hovered(self, key, cycle, value):
-        self._update_metrics(key)
-
-    def _update_metrics(self, key=None):
-        if key is None:
-            data = (
-                self.mode_combo.currentData()
-                if self.mode_combo.count()
-                else None
+            name = QLabel(sensor_display_name(key))
+            name.setStyleSheet(
+                f"color:{color.name()};font-size:8px;font-weight:800;"
+                "background:transparent;border:0;"
             )
-
-            key = (
-                data
-                if data and data != "__all__"
-                else None
-            )
-
-        if key is None:
-            self._set_empty_metrics()
-            self.trend_label.setText(
-                "TREND  MULTI-SENSOR VIEW"
-            )
-            return
-
-        current, average, rate, trend = self._metrics_for(key)
-
-        self.metric_labels["current"].setText(
-            "—" if current is None else f"{current:.4g}"
-        )
-        self.metric_labels["average"].setText(
-            "—" if average is None else f"{average:.4g}"
-        )
-        self.metric_labels["rate"].setText(
-            "—" if rate is None else f"{rate:+.3g}"
-        )
-
-        color = TREND_COLORS.get(
-            trend, TREND_COLORS["unavailable"]
-        ).name()
-
-        label = (
-            trend.upper()
-            if trend != "unavailable"
-            else "INSUFFICIENT DATA"
-        )
-
-        self.trend_label.setText(
-            f"{sensor_display_name(key)}  ·  {label}"
-        )
-
-        self.trend_label.setStyleSheet(
-            f"""
-            color:{color};
-            font-size:8px;
-            font-weight:800;
-            background:rgba(255,255,255,7);
-            border:1px solid rgba(150,195,225,38);
-            border-radius:7px;
-            padding:5px;
-            """
-        )
-
-    def _set_empty_metrics(self):
-        for label in self.metric_labels.values():
-            label.setText("—")
-
-        self.trend_label.setText("TREND  —")
-        self.trend_label.setStyleSheet("""
-            color:#AFC4D5;
-            font-size:8px;
-            font-weight:800;
-            background:rgba(255,255,255,7);
-            border:1px solid rgba(150,195,225,38);
-            border-radius:7px;
-            padding:5px;
-        """)
+            row_layout.addWidget(swatch)
+            row_layout.addWidget(name)
+            row_layout.addStretch(1)
+            self.legend_layout.addWidget(row)
+        self.legend_layout.addStretch(1)
 
 
 class SensorCategoryIcon(QWidget):
-    def __init__(self, category, color=None, parent=None):
-        super().__init__(parent)
-
-        self.category = category
-        self.color = QColor(color or "#59D5F2")
-        self.setFixedSize(25, 25)
-
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setPen(QPen(self.color, 2))
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-
-        if self.category == "temperature":
-            painter.drawRoundedRect(10, 2, 6, 15, 3, 3)
-            painter.drawEllipse(7, 15, 12, 12)
-            painter.drawLine(13, 8, 13, 20)
-
-        elif self.category == "pressure":
-            painter.drawArc(3, 4, 19, 19, 0, 180 * 16)
-            painter.drawLine(12, 14, 19, 7)
-            painter.drawLine(4, 16, 21, 16)
-
+    def __init__(self,category,color=None,parent=None):
+        super().__init__(parent); self.category=category
+        self.color=QColor(color or "#59D5F2"); self.setFixedSize(25,25)
+    def paintEvent(self,event):
+        p=QPainter(self); p.setRenderHint(QPainter.RenderHint.Antialiasing); p.setPen(QPen(self.color,2)); p.setBrush(Qt.BrushStyle.NoBrush)
+        if self.category=="temperature":
+            p.drawRoundedRect(10,2,6,15,3,3); p.drawEllipse(7,15,12,12); p.drawLine(13,8,13,20)
+        elif self.category=="pressure":
+            p.drawArc(3,4,19,19,0,180*16); p.drawLine(12,14,19,7); p.drawLine(4,16,21,16)
         else:
-            painter.drawArc(3, 4, 19, 19, 0, 180 * 16)
-            painter.drawLine(12, 14, 20, 7)
-            painter.drawEllipse(10, 12, 4, 4)
-
-        painter.end()
-
+            p.drawArc(3,4,19,19,0,180*16); p.drawLine(12,14,20,7); p.drawEllipse(10,12,4,4)
+        p.end()
 
 class SensorTrendIcon(QWidget):
-    def __init__(self, parent=None):
-        super().__init__(parent)
-
-        self.trend = "unavailable"
-        self.setFixedSize(16, 16)
-
-    def set_trend(self, trend):
-        self.trend = trend
-        self.update()
-
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-
-        color = TREND_COLORS.get(
-            self.trend, TREND_COLORS["unavailable"]
-        )
-
-        painter.setPen(
-            QPen(
-                color, 2.2,
-                Qt.PenStyle.SolidLine,
-                Qt.PenCapStyle.RoundCap,
-            )
-        )
-
-        if self.trend == "increasing":
-            painter.drawLine(3, 12, 12, 3)
-            painter.drawLine(7, 3, 12, 3)
-            painter.drawLine(12, 3, 12, 8)
-
-        elif self.trend == "decreasing":
-            painter.drawLine(3, 4, 12, 13)
-            painter.drawLine(7, 13, 12, 13)
-            painter.drawLine(12, 8, 12, 13)
-
-        else:
-            painter.drawLine(2, 8, 14, 8)
-
-        painter.end()
-
+    def __init__(self,parent=None):
+        super().__init__(parent); self.trend="unavailable"; self.setFixedSize(16,16)
+    def set_trend(self,trend): self.trend=trend; self.update()
+    def paintEvent(self,event):
+        p=QPainter(self); p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        color=TREND_COLORS.get(self.trend,TREND_COLORS["unavailable"])
+        p.setPen(QPen(color,2.2,Qt.PenStyle.SolidLine,Qt.PenCapStyle.RoundCap))
+        if self.trend=="increasing": p.drawLine(3,12,12,3); p.drawLine(7,3,12,3); p.drawLine(12,3,12,8)
+        elif self.trend=="decreasing": p.drawLine(3,4,12,13); p.drawLine(7,13,12,13); p.drawLine(12,8,12,13)
+        else: p.drawLine(2,8,14,8)
+        p.end()
 
 class SensorValuesPanel(GlassPanel):
-    SENSOR_GROUPS = {
-        "TEMPERATURE": {
-            "icon": "temperature",
-            "sensors": {
-                "T1": "sensor_1",
-                "T2": "sensor_2",
-                "T3": "sensor_3",
-                "T4": "sensor_4",
-            },
-            "columns": 2,
-        },
-        "PRESSURE": {
-            "icon": "pressure",
-            "sensors": {
-                "P1": "sensor_5",
-                "P2": "sensor_6",
-                "P3": "sensor_7",
-                "P4": "sensor_11",
-            },
-            "columns": 2,
-        },
-        "SPEED": {
-            "icon": "speed",
-            "sensors": {
-                "S1": "sensor_8",
-                "S2": "sensor_9",
-                "S3": "sensor_13",
-                "S4": "sensor_14",
-                "S5": "sensor_18",
-                "S6": "sensor_19",
-            },
-            "columns": 3,
-        },
+    SENSOR_GROUPS={
+        "TEMPERATURE":{"icon":"temperature","sensors":{"T1":"sensor_1","T2":"sensor_2","T3":"sensor_3","T4":"sensor_4"},"columns":2},
+        "PRESSURE":{"icon":"pressure","sensors":{"P1":"sensor_5","P2":"sensor_6","P3":"sensor_7","P4":"sensor_11"},"columns":2},
+        "SPEED":{"icon":"speed","sensors":{"S1":"sensor_8","S2":"sensor_9","S3":"sensor_13","S4":"sensor_14","S5":"sensor_18","S6":"sensor_19"},"columns":3},
     }
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-
-        self.value_labels = {}
-        self.sensor_labels = {}
-        self.trend_icons = {}
-
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 10, 12, 10)
-        layout.setSpacing(8)
-
-        layout.addLayout(
-            make_panel_heading("SENSOR MONITORING")
-        )
-
-        top = QHBoxLayout()
-        top.setSpacing(8)
-
-        self.temperature_panel = self._create_group_panel(
-            "TEMPERATURE", self.SENSOR_GROUPS["TEMPERATURE"]
-        )
-
-        self.pressure_panel = self._create_group_panel(
-            "PRESSURE", self.SENSOR_GROUPS["PRESSURE"]
-        )
-
-        top.addWidget(self.temperature_panel, 1)
-        top.addWidget(self.pressure_panel, 1)
-        layout.addLayout(top, 1)
-
-        self.speed_panel = self._create_group_panel(
-            "SPEED", self.SENSOR_GROUPS["SPEED"]
-        )
-
-        layout.addWidget(self.speed_panel, 1)
+    def __init__(self,parent=None):
+        super().__init__(parent); self.value_labels={}; self.sensor_labels={}; self.trend_icons={}
+        layout=QVBoxLayout(self); layout.setContentsMargins(12,10,12,10); layout.setSpacing(8)
+        layout.addLayout(make_panel_heading("SENSOR MONITORING"))
+        top=QHBoxLayout(); top.setSpacing(8)
+        self.temperature_panel=self._create_group_panel("TEMPERATURE",self.SENSOR_GROUPS["TEMPERATURE"])
+        self.pressure_panel=self._create_group_panel("PRESSURE",self.SENSOR_GROUPS["PRESSURE"])
+        top.addWidget(self.temperature_panel,1); top.addWidget(self.pressure_panel,1); layout.addLayout(top,1)
+        self.speed_panel=self._create_group_panel("SPEED",self.SENSOR_GROUPS["SPEED"]); layout.addWidget(self.speed_panel,1)
         self.setMinimumHeight(280)
-
-    def _create_group_panel(self, title, config):
-        panel = QWidget()
-        panel.setObjectName("sensorGroupPanel")
-        panel.setStyleSheet("""
-            QWidget#sensorGroupPanel {
-                background:rgba(255,255,255,7);
-                border:1px solid rgba(150,195,225,55);
-                border-radius:9px;
-            }
-        """)
-
-        layout = QVBoxLayout(panel)
-        layout.setContentsMargins(9, 7, 9, 7)
-        layout.setSpacing(5)
-
-        head = QHBoxLayout()
-        icon = SensorCategoryIcon(config["icon"])
-
-        label = QLabel(title)
-        label.setStyleSheet("""
-            color:#E8F4FC;
-            font-size:10px;
-            font-weight:900;
-            background:transparent;
-            border:0;
-        """)
-
-        head.addWidget(icon)
-        head.addWidget(label)
-        head.addStretch()
-        layout.addLayout(head)
-
-        grid = QGridLayout()
-        grid.setContentsMargins(2, 2, 2, 2)
-        grid.setHorizontalSpacing(8)
-        grid.setVerticalSpacing(6)
-
-        for index, (short, key) in enumerate(
-            config["sensors"].items()
-        ):
-            cell = QWidget()
-            cell.setStyleSheet(
-                "background:transparent;border:0;"
-            )
-
-            row = QHBoxLayout(cell)
-            row.setContentsMargins(1, 1, 1, 1)
-            row.setSpacing(4)
-
-            trend = SensorTrendIcon()
-            name = QLabel(short)
-            value = QLabel("--")
-
-            name.setStyleSheet("""
-                color:#D9E8F2;
-                font-size:10px;
-                font-weight:700;
-                background:transparent;
-            """)
-
-            value.setStyleSheet("""
-                color:white;
-                font-size:12px;
-                font-weight:900;
-                background:transparent;
-            """)
-
-            row.addWidget(trend)
-            row.addWidget(name)
-            row.addStretch()
-            row.addWidget(value)
-
-            grid.addWidget(
-                cell,
-                index // config["columns"],
-                index % config["columns"],
-            )
-
-            self.trend_icons[key] = trend
-            self.sensor_labels[key] = name
-            self.value_labels[key] = value
-
-        layout.addLayout(grid)
-        layout.addStretch()
-
+    def _create_group_panel(self,title,config):
+        panel=QWidget(); panel.setObjectName("sensorGroupPanel")
+        panel.setStyleSheet("QWidget#sensorGroupPanel { background:rgba(255,255,255,5); border:1px solid rgba(150,195,225,55); border-radius:9px; }")
+        layout=QVBoxLayout(panel); layout.setContentsMargins(9,7,9,7); layout.setSpacing(5)
+        head=QHBoxLayout(); icon=SensorCategoryIcon(config["icon"])
+        label=QLabel(title); label.setStyleSheet("color:#E8F4FC; font-size:10px; font-weight:900; background:transparent; border:0;")
+        head.addWidget(icon); head.addWidget(label); head.addStretch(); layout.addLayout(head)
+        grid=QGridLayout(); grid.setContentsMargins(2,2,2,2); grid.setHorizontalSpacing(8); grid.setVerticalSpacing(6)
+        for index,(short,key) in enumerate(config["sensors"].items()):
+            cell=QWidget(); cell.setStyleSheet("background:transparent; border:0;")
+            row=QHBoxLayout(cell); row.setContentsMargins(1,1,1,1); row.setSpacing(4)
+            trend=SensorTrendIcon(); name=QLabel(short); value=QLabel("--")
+            name.setStyleSheet("color:#D9E8F2; font-size:10px; font-weight:700; background:transparent;")
+            value.setStyleSheet("color:white; font-size:12px; font-weight:900; background:transparent;")
+            row.addWidget(trend); row.addWidget(name); row.addStretch(); row.addWidget(value)
+            grid.addWidget(cell,index//config["columns"],index%config["columns"])
+            self.trend_icons[key]=trend; self.sensor_labels[key]=name; self.value_labels[key]=value
+        layout.addLayout(grid); layout.addStretch()
         return panel
-
-    def set_values(self, sensor_values, history=None):
-        sensor_values = sensor_values or {}
-        history = history or []
-
-        for key, label in self.value_labels.items():
-            self.trend_icons[key].set_trend(
-                classify_sensor_trend(history, key)
-            )
-
+    def set_values(self,sensor_values,history=None):
+        sensor_values=sensor_values or {}; history=history or []
+        for key,label in self.value_labels.items():
+            self.trend_icons[key].set_trend(classify_sensor_trend(history,key))
             try:
-                value = float(sensor_values[key])
-
-                label.setText(
-                    f"{value:.2f}"
-                    if math.isfinite(value)
-                    else "--"
-                )
-
-            except (KeyError, TypeError, ValueError):
-                label.setText("--")
-
+                value=float(sensor_values[key])
+                label.setText(f"{value:.2f}" if math.isfinite(value) else "--")
+            except (KeyError,TypeError,ValueError): label.setText("--")
 
 class PythonConsolePanel(GlassPanel):
     """Read-only diagnostic event log, not a Python REPL."""
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(12, 10, 12, 10)
-        layout.setSpacing(7)
-
-        layout.addLayout(
-            make_panel_heading("SYSTEM EVENT LOG")
-        )
-
-        self.output = QPlainTextEdit()
-        self.output.setReadOnly(True)
-        self.output.setMaximumBlockCount(180)
-        self.output.setPlaceholderText(
-            "System events appear here."
-        )
-
-        self.output.setStyleSheet("""
-            QPlainTextEdit {
-                color:#B9E7C8;
-                background:rgba(2,12,23,170);
-                border:1px solid rgba(130,190,220,65);
-                border-radius:7px;
-                padding:7px;
-                font:10px Consolas;
-            }
-        """)
-
-        layout.addWidget(self.output, 1)
-        self.setMinimumHeight(170)
-
-    def append_output(self, message, level="INFO"):
-        stamp = QDateTime.currentDateTime().toString("HH:mm:ss")
-
-        self.output.appendPlainText(
-            f"[{stamp}] [{str(level).upper()}] {message}"
-        )
-
+    def __init__(self,parent=None):
+        super().__init__(parent); layout=QVBoxLayout(self); layout.setContentsMargins(12,10,12,10); layout.setSpacing(7)
+        layout.addLayout(make_panel_heading("SYSTEM EVENT LOG"))
+        self.output=QPlainTextEdit(); self.output.setReadOnly(True); self.output.setMaximumBlockCount(180)
+        self.output.setPlaceholderText("System events appear here.")
+        self.output.setStyleSheet("QPlainTextEdit { color:#B9E7C8; background:rgba(2,12,23,170); border:1px solid rgba(130,190,220,65); border-radius:7px; padding:7px; font:10px Consolas; }")
+        layout.addWidget(self.output,1); self.setMinimumHeight(170)
+    def append_output(self,message,level="INFO"):
+        stamp=QDateTime.currentDateTime().toString("HH:mm:ss")
+        self.output.appendPlainText(f"[{stamp}] [{str(level).upper()}] {message}")
 
 class DashboardPanel(QWidget):
-    message_logged = Signal(str, str)
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(0)
-
-        self.engine_view = Engine3DPanel()
-        layout.addWidget(self.engine_view, 1)
-
-    def set_result(self, result):
-        self.log_message(
-            f"Analysis complete: {result.get('subset')} / "
-            f"Engine {result.get('unit_id')} / "
-            f"Cycle {result.get('cycle')} / "
-            f"Predicted RUL "
-            f"{float(result.get('predicted_rul', 0)):.2f}"
-        )
-
-    def clear(self):
-        self.log_message(
-            "Displayed engine selection and measurements reset."
-        )
-
-    def log_message(self, message, level="INFO"):
-        self.message_logged.emit(str(message), str(level))
+    message_logged=Signal(str,str)
+    def __init__(self,parent=None):
+        super().__init__(parent); layout=QVBoxLayout(self); layout.setContentsMargins(0,0,0,0); layout.setSpacing(0)
+        self.engine_view=Engine3DPanel(); layout.addWidget(self.engine_view,1)
+    def set_result(self,result):
+        self.log_message(f"Analysis complete: {result.get('subset')} / Engine {result.get('unit_id')} / Cycle {result.get('cycle')} / Predicted RUL {float(result.get('predicted_rul',0)):.2f}")
+    def clear(self): self.log_message("Displayed engine selection and measurements reset.")
+    def log_message(self,message,level="INFO"): self.message_logged.emit(str(message),str(level))
