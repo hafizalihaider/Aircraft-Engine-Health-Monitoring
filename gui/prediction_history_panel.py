@@ -4,21 +4,23 @@ from html import escape
 
 from PySide6.QtCore import (
     Qt, QRectF, QSize, Signal, QVariantAnimation,
-    QPropertyAnimation, QEasingCurve, QDate, QTime, QDateTime,
+    QPropertyAnimation, QEasingCurve, QDate, QTime, QDateTime, QTimer
 )
 from PySide6.QtGui import (
-    QColor, QPainter, QPen, QLinearGradient, QFont,
-    QFontMetrics, QIcon, QDoubleValidator,
+    QColor, QPainter, QPen, QLinearGradient, QFont, QPalette,
+    QFontMetrics, QIcon, QDoubleValidator, QIntValidator, QStandardItem,
 )
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QFrame, QLabel,
     QPushButton, QLineEdit, QComboBox, QTableWidget, QTableWidgetItem,
-    QHeaderView, QFileDialog, QMessageBox, QSlider,
+    QHeaderView, QFileDialog, QMessageBox,
     QGraphicsOpacityEffect, QGraphicsDropShadowEffect,
-    QStyle, QStyleOptionButton, QDialog, QCalendarWidget,
-    QAbstractItemView, QSizePolicy,
+    QStyle, QStyleOptionButton, QDialog, QAbstractItemView,
+    QSizePolicy,
 )
-
+from PySide6.QtCore import QByteArray
+from PySide6.QtGui import QPainter, QPixmap
+from PySide6.QtSvg import QSvgRenderer
 from gui.custom_icons import svg_icon
 
 
@@ -29,309 +31,178 @@ from gui.custom_icons import svg_icon
 def make_heading_icon():
     icon = QLabel()
     icon.setFixedSize(27, 27)
-    icon.setPixmap(
-        svg_icon("intelligence", "#69D9FF", 25).pixmap(25, 25)
-    )
+    icon.setPixmap(svg_icon("intelligence", "#69D9FF", 25).pixmap(25, 25))
     icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
     icon.setStyleSheet("background: transparent;")
     return icon
 
 
 def style_glass_combo(combo, width=None, height=34):
-    """Apply the dark glass dropdown styling."""
-
     combo.setFixedHeight(height)
-
     if width is not None:
         combo.setFixedWidth(width)
 
     combo.setMaxVisibleItems(8)
     combo.setCursor(Qt.CursorShape.PointingHandCursor)
-
     combo.setStyleSheet("""
         QComboBox {
             color: #F0F8FF;
             background-color: #0B243B;
-            border: 1px solid rgba(105, 190, 225, 125);
+            border: 1px solid rgba(105,190,225,125);
             border-radius: 7px;
             padding: 5px 28px 5px 10px;
             font-size: 10px;
             font-weight: 700;
         }
-
-        QComboBox:hover,
-        QComboBox:focus {
+        QComboBox:hover, QComboBox:focus {
             border: 1px solid #69D9FF;
             background-color: #10334F;
         }
-
         QComboBox::drop-down {
             subcontrol-origin: padding;
             subcontrol-position: top right;
             width: 25px;
-            background-color: rgba(25, 70, 100, 100);
+            background-color: rgba(25,70,100,100);
             border: none;
-            border-left: 1px solid rgba(135, 195, 228, 65);
+            border-left: 1px solid rgba(135,195,228,65);
             border-top-right-radius: 7px;
             border-bottom-right-radius: 7px;
         }
-
-        QComboBox::drop-down:hover {
-            background-color: rgba(45, 115, 150, 130);
-        }
-
         QComboBox QAbstractItemView {
-            background: transparent;
-            border: none;
+            color: #EAF7FF;
+            background: #0B243B;
+            border: 1px solid #397FA3;
             outline: none;
+            selection-background-color: #24658A;
+            selection-color: white;
         }
     """)
 
     view = combo.view()
-
     view.setFrameShape(QFrame.Shape.NoFrame)
     view.setUniformItemSizes(True)
     view.setMouseTracking(True)
     view.setTextElideMode(Qt.TextElideMode.ElideRight)
-
-    view.setVerticalScrollBarPolicy(
-        Qt.ScrollBarPolicy.ScrollBarAsNeeded
-    )
-    view.setHorizontalScrollBarPolicy(
-        Qt.ScrollBarPolicy.ScrollBarAlwaysOff
-    )
-
+    view.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+    view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
     view.setMinimumWidth(max(combo.width(), 145))
     view.setContentsMargins(0, 0, 0, 0)
+    view.setViewportMargins(0, 0, 0, 0)
 
+    # QComboBox creates a separate native popup container. Styling only the
+    # item view leaves the container's frame/gutters under the Windows native
+    # palette, which is the source of the recurring white strips.
     popup = view.window()
-
-    popup.setWindowFlags(
-        Qt.WindowType.Popup |
-        Qt.WindowType.FramelessWindowHint
-    )
-
-    popup.setAttribute(
-        Qt.WidgetAttribute.WA_TranslucentBackground,
-        True,
-    )
-
-    popup.setAttribute(
-        Qt.WidgetAttribute.WA_NoSystemBackground,
-        True,
-    )
-
-    popup.setContentsMargins(0, 0, 0, 0)
-
+    popup.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+    popup.setAutoFillBackground(True)
+    popup_palette = popup.palette()
+    for role in (
+        QPalette.ColorRole.Window,
+        QPalette.ColorRole.Base,
+        QPalette.ColorRole.Button,
+        QPalette.ColorRole.AlternateBase,
+    ):
+        popup_palette.setColor(role, QColor("#0B243B"))
+    popup_palette.setColor(QPalette.ColorRole.WindowText, QColor("#EAF7FF"))
+    popup_palette.setColor(QPalette.ColorRole.Text, QColor("#EAF7FF"))
+    popup.setPalette(popup_palette)
     popup.setStyleSheet("""
-        QWidget {
-            background: transparent;
+        QFrame {
+            background-color: #0B243B;
+            color: #EAF7FF;
+            border: 1px solid #397FA3;
+            border-radius: 9px;
+        }
+        QFrame#qt_scrollarea_viewport,
+        QWidget#qt_scrollarea_viewport {
+            background-color: #0B243B;
             border: none;
-            margin: 0px;
-            padding: 0px;
+            border-radius: 8px;
         }
     """)
 
+    # Force the popup and its viewport to use the dark glass palette.
+    # Without this, the native Windows style can paint white strips in the
+    # unused viewport / scrollbar gutter of combo-box popups.
+    view.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+    view.setAutoFillBackground(True)
+    view.viewport().setAutoFillBackground(True)
+    popup_palette = view.palette()
+    popup_palette.setColor(QPalette.ColorRole.Window, QColor("#0B243B"))
+    popup_palette.setColor(QPalette.ColorRole.Base, QColor("#0B243B"))
+    popup_palette.setColor(QPalette.ColorRole.AlternateBase, QColor("#102F49"))
+    popup_palette.setColor(QPalette.ColorRole.Text, QColor("#EAF7FF"))
+    popup_palette.setColor(QPalette.ColorRole.WindowText, QColor("#EAF7FF"))
+    popup_palette.setColor(QPalette.ColorRole.Highlight, QColor("#24658A"))
+    popup_palette.setColor(QPalette.ColorRole.HighlightedText, QColor("#FFFFFF"))
+    view.setPalette(popup_palette)
+    view.viewport().setPalette(popup_palette)
+    view.viewport().setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+    view.viewport().setAutoFillBackground(True)
     view.setStyleSheet("""
         QAbstractItemView {
             color: #EAF7FF;
-            background-color: #0B243B;
-            border: 1px solid rgba(105, 190, 225, 170);
-            border-radius: 10px;
-            padding: 6px;
+            background: #0B243B;
+            border: none;
+            border-radius: 8px;
+            padding: 5px;
             outline: none;
             font-size: 10px;
-            font-weight: 600;
             selection-background-color: #24658A;
-            selection-color: #FFFFFF;
+            selection-color: white;
         }
-
         QAbstractItemView::item {
-            color: #EAF7FF;
-            background: transparent;
             min-height: 28px;
             padding: 5px 9px;
             border: none;
             border-radius: 5px;
         }
-
-        QAbstractItemView::item:hover {
-            color: #FFFFFF;
-            background-color: #1B4968;
+        QAbstractItemView::item:hover { background: #1B4968; }
+        QAbstractItemView::item:selected { background: #24658A; }
+        QAbstractItemView::corner { background: #0B243B; border: none; }
+        QAbstractScrollArea, QAbstractScrollArea::viewport {
+            background: #0B243B;
+            border: none;
         }
-
-        QAbstractItemView::item:selected {
-            color: #FFFFFF;
-            background-color: #24658A;
-        }
-
-        QAbstractItemView::item:disabled {
-            color: #617B90;
-        }
-
         QScrollBar:vertical {
-            background-color: #071B2D;
+            background: #071B2D;
             width: 7px;
-            margin: 5px 3px;
+            margin: 4px 2px;
             border: none;
-            border-radius: 3px;
         }
-
         QScrollBar::handle:vertical {
-            background-color: #397FA3;
+            background: #397FA3;
             min-height: 25px;
             border-radius: 3px;
         }
-
-        QScrollBar::handle:vertical:hover {
-            background-color: #69D9FF;
-        }
-
-        QScrollBar::add-line:vertical,
-        QScrollBar::sub-line:vertical {
-            height: 0px;
-            border: none;
-        }
-
-        QScrollBar::add-page:vertical,
-        QScrollBar::sub-page:vertical {
-            background: transparent;
-        }
-
-        QScrollBar:horizontal {
-            height: 0px;
-            border: none;
-        }
-    """)
-
-
-def style_glass_calendar(calendar):
-    """Style the calendar using the dark glass theme."""
-
-    calendar.setStyleSheet("""
-        QCalendarWidget {
-            background: #0B243B;
-            color: #EAF7FF;
-            border: 1px solid rgba(105, 217, 255, 150);
-            border-radius: 9px;
-        }
-
-        QCalendarWidget QWidget {
-            background: #0B243B;
-            color: #DCEFFC;
-        }
-
-        QCalendarWidget QToolButton {
-            color: #EAF7FF;
-            background: rgba(25, 75, 105, 180);
-            border: 1px solid rgba(105, 190, 225, 90);
-            border-radius: 5px;
-            min-height: 25px;
-            padding: 3px 7px;
-            font-size: 10px;
-            font-weight: 800;
-        }
-
-        QCalendarWidget QToolButton:hover {
-            background: #1B4968;
-            border: 1px solid #69D9FF;
-        }
-
-        QCalendarWidget QToolButton:pressed {
-            background: #174967;
-        }
-
-        QCalendarWidget QSpinBox {
-            color: #EAF7FF;
-            background: #102F49;
-            border: 1px solid rgba(105, 190, 225, 110);
-            border-radius: 4px;
-            padding: 3px;
-            selection-background-color: #24658A;
-        }
-
-        QCalendarWidget QAbstractItemView {
-            color: #DCEFFC;
-            background: #0B243B;
-            alternate-background-color: #102F49;
-            selection-background-color: #24658A;
-            selection-color: white;
-            border: none;
-            outline: none;
-            font-size: 10px;
-        }
-
-        QCalendarWidget QAbstractItemView:enabled {
-            color: #DCEFFC;
-            background: #0B243B;
-        }
-
-        QCalendarWidget QAbstractItemView:disabled {
-            color: rgba(150, 175, 195, 90);
-        }
-
-        QCalendarWidget QAbstractItemView::item:hover {
-            color: white;
-            background: #1B4968;
-        }
-
-        QCalendarWidget QAbstractItemView::item:selected {
-            color: white;
-            background: #24658A;
-            border: 1px solid #69D9FF;
-        }
-
-        QCalendarWidget QHeaderView::section {
-            color: #8FE3FF;
-            background: #102F49;
-            border: none;
-            padding: 5px;
-            font-size: 9px;
-            font-weight: 900;
-        }
-
-        QScrollBar:vertical {
-            background: #081B2D;
-            width: 8px;
-            margin: 2px;
-            border-radius: 4px;
-        }
-
-        QScrollBar::handle:vertical {
-            background: rgba(105, 190, 225, 180);
-            min-height: 22px;
-            border-radius: 4px;
-        }
-
-        QScrollBar::add-line:vertical,
-        QScrollBar::sub-line:vertical {
+        QScrollBar::handle:vertical:hover { background: #69D9FF; }
+        QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
             height: 0;
             border: none;
+            background: #0B243B;
         }
+        QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
+            background: #071B2D;
+            border: none;
+        }
+        QScrollBar::corner { background: #0B243B; border: none; }
     """)
 
 
 def style_line_edit(field, height=34):
     field.setFixedHeight(height)
-
     field.setStyleSheet("""
         QLineEdit {
             color: #F0F8FF;
-            background: rgba(7, 30, 52, 175);
-            border: 1px solid rgba(150, 205, 235, 95);
+            background: rgba(7,30,52,175);
+            border: 1px solid rgba(150,205,235,95);
             border-radius: 7px;
             padding: 5px 9px;
             font-size: 10px;
-            selection-background-color: rgba(40, 145, 190, 180);
+            selection-background-color: rgba(40,145,190,180);
         }
-
-        QLineEdit:focus {
-            border: 1px solid #69D9FF;
-        }
-
-        QLineEdit:disabled {
-            color: rgba(170, 190, 205, 120);
-        }
+        QLineEdit:focus { border: 1px solid #69D9FF; }
+        QLineEdit:disabled { color: rgba(170,190,205,120); }
     """)
 
 
@@ -340,35 +211,25 @@ def style_line_edit(field, height=34):
 # =============================================================
 
 class AnimatedActionButton(QPushButton):
-
     def __init__(self, icon_name, label, tooltip, accent, parent=None):
         super().__init__(parent)
-
         self.accent = QColor(accent)
         self.button_icon = svg_icon(icon_name, accent, 25)
-
         self.setText(label)
         self.setIcon(self.button_icon)
         self.setIconSize(QSize(25, 25))
 
         font = QFont()
-        font.setPointSize(9)
-        font.setWeight(QFont.Weight.ExtraBold)
-        font.setLetterSpacing(
-            QFont.SpacingType.AbsoluteSpacing, 0.5
-        )
+        font.setPointSize(10)
+        font.setWeight(QFont.Weight.Black)
+        font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0.5)
         self.setFont(font)
 
-        width = (
-            QFontMetrics(font).horizontalAdvance(label)
-            + 25 + 7 + 24
-        )
-
+        width = QFontMetrics(font).horizontalAdvance(label) + 25 + 7 + 24
         self.setFixedSize(max(104, int(width)), 42)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setToolTip(tooltip)
         self.setAccessibleName(tooltip)
-
         self.setStyleSheet("""
             QPushButton {
                 color: rgba(235,247,255,245);
@@ -376,20 +237,14 @@ class AnimatedActionButton(QPushButton):
                 border: 1px solid rgba(115,190,225,105);
                 border-radius: 10px;
                 padding: 4px 6px;
-                font-size: 9px;
-                font-weight: 800;
-                letter-spacing: .5px;
+                font-size: 10px;
+                font-weight: 900;
             }
-
             QPushButton:hover {
                 background: rgba(30,82,112,155);
                 border: 1px solid rgba(125,220,255,210);
             }
-
-            QPushButton:pressed {
-                background: rgba(22,65,94,190);
-            }
-
+            QPushButton:pressed { background: rgba(22,65,94,190); }
             QPushButton:disabled {
                 color: rgba(170,190,205,120);
                 background: rgba(40,60,75,65);
@@ -401,123 +256,66 @@ class AnimatedActionButton(QPushButton):
         self.shadow.setBlurRadius(3)
         self.shadow.setOffset(0, 0)
         self.shadow.setColor(QColor(
-            self.accent.red(),
-            self.accent.green(),
-            self.accent.blue(),
-            45,
+            self.accent.red(), self.accent.green(), self.accent.blue(), 45
         ))
-
         self.setGraphicsEffect(self.shadow)
 
-        self.blur_animation = QPropertyAnimation(
-            self.shadow, b"blurRadius", self
-        )
+        self.blur_animation = QPropertyAnimation(self.shadow, b"blurRadius", self)
         self.blur_animation.setDuration(220)
-        self.blur_animation.setEasingCurve(
-            QEasingCurve.Type.OutCubic
-        )
+        self.blur_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
 
-        self.color_animation = QPropertyAnimation(
-            self.shadow, b"color", self
-        )
+        self.color_animation = QPropertyAnimation(self.shadow, b"color", self)
         self.color_animation.setDuration(220)
-        self.color_animation.setEasingCurve(
-            QEasingCurve.Type.OutCubic
-        )
+        self.color_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
 
     def paintEvent(self, event):
         painter = QPainter(self)
-
-        painter.setRenderHint(
-            QPainter.RenderHint.Antialiasing
-        )
-        painter.setRenderHint(
-            QPainter.RenderHint.TextAntialiasing
-        )
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
 
         option = QStyleOptionButton()
         option.initFrom(self)
         option.text = ""
         option.icon = QIcon()
-
         self.style().drawControl(
             QStyle.ControlElement.CE_PushButtonBevel,
-            option,
-            painter,
-            self,
+            option, painter, self
         )
 
         font = self.font()
         metrics = QFontMetrics(font)
-
         text_width = metrics.horizontalAdvance(self.text())
+        icon_size, spacing = 25, 7
+        start_x = (self.width() - icon_size - spacing - text_width) / 2
 
-        icon_size = 25
-        spacing = 7
-        total = icon_size + spacing + text_width
-
-        start_x = (self.width() - total) / 2
-
-        mode = (
-            QIcon.Mode.Normal if self.isEnabled()
-            else QIcon.Mode.Disabled
-        )
-
-        pixmap = self.button_icon.pixmap(
-            QSize(icon_size, icon_size), mode
-        )
-
+        mode = QIcon.Mode.Normal if self.isEnabled() else QIcon.Mode.Disabled
+        pixmap = self.button_icon.pixmap(QSize(icon_size, icon_size), mode)
         painter.drawPixmap(
-            int(start_x),
-            int((self.height() - icon_size) / 2),
-            pixmap,
+            int(start_x), int((self.height() - icon_size) / 2), pixmap
         )
-
         painter.setFont(font)
-
         painter.setPen(
             QColor(235, 247, 255, 245)
-            if self.isEnabled()
-            else QColor(170, 190, 205, 120)
+            if self.isEnabled() else QColor(170, 190, 205, 120)
         )
-
         painter.drawText(
-            QRectF(
-                start_x + icon_size + spacing,
-                0,
-                text_width + 2,
-                self.height(),
-            ),
-            Qt.AlignmentFlag.AlignLeft |
-            Qt.AlignmentFlag.AlignVCenter,
+            QRectF(start_x + icon_size + spacing, 0, text_width + 2, self.height()),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
             self.text(),
         )
-
         painter.end()
 
     def animate_glow(self, hovered):
         self.blur_animation.stop()
         self.color_animation.stop()
-
         target = QColor(
-            self.accent.red(),
-            self.accent.green(),
-            self.accent.blue(),
+            self.accent.red(), self.accent.green(), self.accent.blue(),
             135 if hovered else 45,
         )
-
-        self.blur_animation.setStartValue(
-            self.shadow.blurRadius()
-        )
-        self.blur_animation.setEndValue(
-            15 if hovered else 3
-        )
-
-        self.color_animation.setStartValue(
-            self.shadow.color()
-        )
+        self.blur_animation.setStartValue(self.shadow.blurRadius())
+        self.blur_animation.setEndValue(15 if hovered else 3)
+        self.color_animation.setStartValue(self.shadow.color())
         self.color_animation.setEndValue(target)
-
         self.blur_animation.start()
         self.color_animation.start()
 
@@ -531,41 +329,29 @@ class AnimatedActionButton(QPushButton):
 
 
 class FilterActionButton(QPushButton):
-
     def __init__(self, icon_name, text, accent, parent=None):
         super().__init__(text, parent)
-
         self.setIcon(svg_icon(icon_name, "#EAF8FF", 16))
         self.setIconSize(QSize(16, 16))
-
         self.setFixedHeight(34)
         self.setMinimumWidth(112)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-
         self.setStyleSheet(f"""
             QPushButton {{
                 color: #FFFFFF;
-                background: rgba(22, 85, 125, 185);
+                background: rgba(22,85,125,185);
                 border: 1px solid {accent};
                 border-radius: 7px;
                 padding: 4px 8px;
                 font-size: 9px;
                 font-weight: 900;
-                letter-spacing: .3px;
             }}
-
             QPushButton:hover {{
-                background: rgba(40, 115, 155, 220);
+                background: rgba(40,115,155,220);
                 border: 1px solid #9CE8FF;
             }}
-
-            QPushButton:pressed {{
-                background: rgba(12, 54, 85, 220);
-            }}
-
-            QPushButton:disabled {{
-                color: rgba(170,190,205,120);
-            }}
+            QPushButton:pressed {{ background: rgba(12,54,85,220); }}
+            QPushButton:disabled {{ color: rgba(170,190,205,120); }}
         """)
 
 
@@ -574,140 +360,127 @@ class FilterActionButton(QPushButton):
 # =============================================================
 
 class GlassSurface(QFrame):
-
     def __init__(self, parent=None):
         super().__init__(parent)
-
-        self.setAttribute(
-            Qt.WidgetAttribute.WA_TranslucentBackground,
-            True,
-        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setStyleSheet("background: transparent;")
 
     def paintEvent(self, event):
         painter = QPainter(self)
-
-        painter.setRenderHint(
-            QPainter.RenderHint.Antialiasing
-        )
-
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-
-        gradient = QLinearGradient(
-            0, 0, self.width(), self.height()
-        )
-
+        gradient = QLinearGradient(0, 0, self.width(), self.height())
         gradient.setColorAt(0.0, QColor(210, 240, 255, 38))
         gradient.setColorAt(0.3, QColor(100, 160, 210, 22))
         gradient.setColorAt(0.7, QColor(25, 65, 105, 62))
         gradient.setColorAt(1.0, QColor(5, 20, 45, 100))
-
         painter.setBrush(gradient)
-        painter.setPen(
-            QPen(QColor(210, 240, 255, 100), 1.2)
-        )
+        painter.setPen(QPen(QColor(210, 240, 255, 100), 1.2))
         painter.drawRoundedRect(rect, 18, 18)
-
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(
-            QPen(QColor(255, 255, 255, 28), 1)
-        )
-        painter.drawRoundedRect(
-            rect.adjusted(2, 2, -2, -2),
-            16,
-            16,
-        )
-
+        painter.setPen(QPen(QColor(255, 255, 255, 28), 1))
+        painter.drawRoundedRect(rect.adjusted(2, 2, -2, -2), 16, 16)
         reflection = QLinearGradient(0, 2, 0, 55)
-        reflection.setColorAt(
-            0, QColor(255, 255, 255, 32)
-        )
-        reflection.setColorAt(
-            1, QColor(255, 255, 255, 0)
-        )
-
+        reflection.setColorAt(0, QColor(255, 255, 255, 32))
+        reflection.setColorAt(1, QColor(255, 255, 255, 0))
         painter.setPen(Qt.PenStyle.NoPen)
         painter.setBrush(reflection)
-
-        painter.drawRoundedRect(
-            QRectF(3, 2, self.width() - 6, 52),
-            16,
-            16,
-        )
-
+        painter.drawRoundedRect(QRectF(3, 2, self.width() - 6, 52), 16, 16)
         painter.end()
 
 
 class HistoryStatistic(GlassSurface):
+    """Accent-tinted glass statistic card with label/icon left and value right."""
 
-    def __init__(
-        self,
-        title,
-        icon_name,
-        value="0",
-        accent="#69D9FF",
-        parent=None,
-    ):
+    def __init__(self, title, icon_name, value="0", accent="#69D9FF", parent=None):
         super().__init__(parent)
-
+        self.accent = QColor(accent)
         self.current_value = 0
-        self.accent = accent
-
         self.animation = QVariantAnimation(self)
         self.animation.setDuration(650)
-        self.animation.setEasingCurve(
-            QEasingCurve.Type.OutCubic
-        )
-        self.animation.valueChanged.connect(
-            self._update_animated_value
-        )
+        self.animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.animation.valueChanged.connect(self._update_animated_value)
 
         self.setMinimumHeight(88)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
 
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(14, 10, 14, 10)
-        layout.setSpacing(6)
+        layout = QHBoxLayout(self)
+        layout.setContentsMargins(15, 12, 15, 12)
+        layout.setSpacing(8)
 
+        # Left group: larger accent icon followed by the heading.
         title_row = QHBoxLayout()
-        title_row.setSpacing(7)
+        title_row.setContentsMargins(0, 0, 0, 0)
+        title_row.setSpacing(8)
 
         icon = QLabel()
-        icon.setFixedSize(19, 19)
-        icon.setPixmap(
-            svg_icon(icon_name, accent, 18).pixmap(18, 18)
-        )
+        icon.setFixedSize(26, 26)
+        icon.setPixmap(svg_icon(icon_name, accent, 24).pixmap(24, 24))
         icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
         icon.setStyleSheet("background: transparent;")
 
         self.title_label = QLabel(title)
-        self.title_label.setStyleSheet("""
-            color: rgba(190, 215, 235, 230);
-            font-size: 9px;
+        self.title_label.setWordWrap(False)
+        self.title_label.setMinimumWidth(0)
+        self.title_label.setStyleSheet(f"""
+            color: #EAF7FF;
+            font-size: 13px;
             font-weight: 900;
-            letter-spacing: .7px;
+            letter-spacing: 0.35px;
             background: transparent;
         """)
+        title_row.addWidget(icon, 0, Qt.AlignmentFlag.AlignVCenter)
+        title_row.addWidget(self.title_label, 0, Qt.AlignmentFlag.AlignVCenter)
+        layout.addLayout(title_row, 1)
 
-        title_row.addWidget(icon)
-        title_row.addWidget(self.title_label)
-        title_row.addStretch(1)
-
+        # Right group: prominent, accent-colored animated value.
         self.value_label = QLabel(str(value))
+        self.value_label.setMinimumWidth(42)
+        self.value_label.setAlignment(
+            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+        )
         self.value_label.setStyleSheet(f"""
             color: {accent};
-            font-size: 25px;
+            font-size: 34px;
             font-weight: 900;
             background: transparent;
         """)
+        layout.addWidget(self.value_label, 0, Qt.AlignmentFlag.AlignRight)
 
-        layout.addLayout(title_row)
-        layout.addWidget(self.value_label)
-        layout.addStretch(1)
+    def paintEvent(self, event):
+        """Paint a visible accent-tinted glass surface for each statistic."""
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+
+        base = QColor(self.accent)
+        top = QColor(base)
+        top.setAlpha(48)
+        middle = QColor(12, 35, 59, 238)
+        bottom = QColor(5, 19, 39, 248)
+        gradient = QLinearGradient(0, 0, self.width(), self.height())
+        gradient.setColorAt(0.0, top)
+        gradient.setColorAt(0.42, middle)
+        gradient.setColorAt(1.0, bottom)
+        painter.setBrush(gradient)
+
+        border = QColor(base)
+        border.setAlpha(175)
+        painter.setPen(QPen(border, 1.35))
+        painter.drawRoundedRect(rect, 16, 16)
+
+        # Keep the glass highlight, but do not draw a vertical accent bar.
+        highlight = QColor(225, 245, 255, 30)
+        painter.setPen(QPen(highlight, 1))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawRoundedRect(rect.adjusted(2, 2, -2, -2), 14, 14)
+        painter.end()
 
     def _update_animated_value(self, value):
         self.value_label.setText(f"{round(value):,}")
 
-    def set_value(self, value, animate=True):
+    def set_value(self, value, animate=True, from_zero=False):
         try:
             value = int(value)
         except (TypeError, ValueError):
@@ -720,97 +493,151 @@ class HistoryStatistic(GlassSurface):
             return
 
         self.animation.stop()
-        self.animation.setStartValue(self.current_value)
+        start_value = 0 if from_zero else self.current_value
+        if from_zero:
+            self.value_label.setText("0")
+        self.animation.setStartValue(start_value)
         self.animation.setEndValue(value)
         self.animation.start()
-
         self.current_value = value
 
 
 # =============================================================
+# COMPACT CALENDAR DROPDOWN
+# =============================================================
+
+class CompactCalendarComboBox(QComboBox):
+    """Calendar combo with a dedicated blank row after its final real value."""
+
+    ROW_HEIGHT = 30
+    POPUP_BORDER = 2
+    BOTTOM_SAFE_SPACE = 0
+
+    def add_bottom_spacer_row(self):
+        """Append one visible, disabled blank row after the final option."""
+        model = self.model()
+        if model.rowCount() and model.index(model.rowCount() - 1, 0).data() == "":
+            return
+
+        spacer = QStandardItem("")
+        spacer.setFlags(Qt.ItemFlag.NoItemFlags)
+        spacer.setSizeHint(QSize(0, self.ROW_HEIGHT))
+        model.appendRow(spacer)
+
+    def showPopup(self):
+        super().showPopup()
+
+        view = self.view()
+        popup = view.window()
+        visible_rows = min(max(1, self.count()), self.maxVisibleItems())
+
+        # The final blank model row is intentional: it creates a real row
+        # beneath the final value, so the last value is no longer hidden by
+        # the popup's lower edge.
+        view.setSpacing(0)
+        view.setUniformItemSizes(True)
+        view.setVerticalScrollMode(
+            QAbstractItemView.ScrollMode.ScrollPerPixel
+        )
+        view.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        )
+        view.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        view.setContentsMargins(0, 0, 0, 0)
+        # The disabled spacer is included in count(), and therefore occupies
+        # the extra bottom row as an actual item in the popup view.
+        view.setFixedHeight(visible_rows * self.ROW_HEIGHT)
+        view.setMinimumWidth(self.width())
+        view.setMaximumWidth(self.width())
+
+        popup.setContentsMargins(0, 0, 0, 0)
+        if popup.layout() is not None:
+            popup.layout().setContentsMargins(0, 0, 0, 0)
+            popup.layout().setSpacing(0)
+        popup.setFixedSize(
+            self.width() + self.POPUP_BORDER,
+            visible_rows * self.ROW_HEIGHT + self.POPUP_BORDER,
+        )
+
+        # Keep the currently selected item visible without Qt's default
+        # centered-popup behavior leaving unused space above or below it.
+        current_index = self.currentIndex()
+        if current_index >= 0:
+            view.scrollTo(
+                self.model().index(current_index, self.modelColumn()),
+                QAbstractItemView.ScrollHint.PositionAtTop,
+            )
+
+        screen = self.screen()
+        if screen is None:
+            return
+        available = screen.availableGeometry()
+        below = self.mapToGlobal(self.rect().bottomLeft())
+        above_y = self.mapToGlobal(self.rect().topLeft()).y() - popup.height()
+
+        x = below.x()
+        y = below.y()
+        if y + popup.height() > available.bottom() + 1:
+            y = above_y
+        if y < available.top():
+            y = available.top()
+        if x + popup.width() > available.right() + 1:
+            x = available.right() - popup.width() + 1
+        if x < available.left():
+            x = available.left()
+        popup.move(x, y)
+
+
+# =============================================================
 # CUSTOM GLASS DATE / TIME PICKER
 # =============================================================
-
-
-# =============================================================
-# CUSTOM GLASS DATE / TIME PICKER
-# =============================================================
-
-
 
 class GlassDateTimeDialog(QDialog):
-
     MONTHS = (
-        "January", "February", "March", "April",
-        "May", "June", "July", "August",
-        "September", "October", "November", "December",
+        "January", "February", "March", "April", "May", "June",
+        "July", "August", "September", "October", "November", "December",
     )
-
-    WEEKDAYS = (
-        "MON", "TUE", "WED", "THU",
-        "FRI", "SAT", "SUN",
-    )
-
+    WEEKDAYS = ("MON", "TUE", "WED", "THU", "FRI", "SAT", "SUN")
     MIN_YEAR = 2000
     POPUP_VISIBLE_ITEMS = 5
-    POPUP_ROW_HEIGHT = 29
 
     def __init__(self, initial_value=None, parent=None):
         super().__init__(parent)
-
         self.setWindowTitle("Select Date and Time")
         self.setFixedSize(390, 560)
-
         self.setWindowFlags(
-            Qt.WindowType.Popup |
-            Qt.WindowType.FramelessWindowHint
+            Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint
         )
-
-        self.setAttribute(
-            Qt.WidgetAttribute.WA_TranslucentBackground,
-            True,
-        )
-
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
         self.setModal(False)
 
         current_date = QDate.currentDate()
-
         self.initial_value = (
             initial_value
-            if isinstance(initial_value, QDateTime)
-            and initial_value.isValid()
+            if isinstance(initial_value, QDateTime) and initial_value.isValid()
             else QDateTime.currentDateTime()
         )
-
         self.selected_date = self.initial_value.date()
-
         minimum_date = QDate(self.MIN_YEAR, 1, 1)
-
         if self.selected_date < minimum_date:
             self.selected_date = minimum_date
-
         if self.selected_date > current_date:
             self.selected_date = current_date
 
         self.date_buttons = []
 
-        # -----------------------------------------------------
-        # OUTER SURFACE
-        # -----------------------------------------------------
-
         outer = QVBoxLayout(self)
         outer.setContentsMargins(1, 1, 1, 1)
         outer.setSpacing(0)
-
         self.surface = QFrame()
         self.surface.setObjectName("calendarSurface")
-
         outer.addWidget(self.surface)
 
         layout = QVBoxLayout(self.surface)
         layout.setContentsMargins(16, 14, 16, 14)
         layout.setSpacing(8)
-
         self.surface.setStyleSheet("""
             QFrame#calendarSurface {
                 background: qlineargradient(
@@ -822,63 +649,33 @@ class GlassDateTimeDialog(QDialog):
                 border: 1px solid rgba(105,217,255,190);
                 border-radius: 16px;
             }
-
-            QLabel {
-                color: #EAF7FF;
-                background: transparent;
-            }
+            QLabel { color: #EAF7FF; background: transparent; }
         """)
-
-        # -----------------------------------------------------
-        # HEADER
-        # -----------------------------------------------------
 
         header = QHBoxLayout()
         header.setSpacing(8)
-
         heading_icon = QLabel("◈")
         heading_icon.setFixedWidth(23)
-
-        heading_icon.setStyleSheet("""
-            color: #69D9FF;
-            font-size: 20px;
-            font-weight: 900;
-        """)
-
+        heading_icon.setStyleSheet(
+            "color:#69D9FF;font-size:20px;font-weight:900;"
+        )
         heading = QLabel("SELECT DATE & TIME")
-
-        heading.setStyleSheet("""
-            color: #FFFFFF;
-            font-size: 12px;
-            font-weight: 900;
-            letter-spacing: 1px;
-        """)
-
+        heading.setStyleSheet(
+            "color:white;font-size:12px;font-weight:900;letter-spacing:1px;"
+        )
         header.addWidget(heading_icon)
         header.addWidget(heading)
         header.addStretch(1)
-
         layout.addLayout(header)
 
-        description = QLabel(
-            "Choose a date and configure the time"
+        description = QLabel("Choose a date and configure the time")
+        description.setStyleSheet(
+            "color:#86AFC9;font-size:9px;font-weight:600;"
         )
-
-        description.setStyleSheet("""
-            color: #86AFC9;
-            font-size: 9px;
-            font-weight: 600;
-        """)
-
         layout.addWidget(description)
-
-        # -----------------------------------------------------
-        # MONTH AND YEAR DROPDOWNS
-        # -----------------------------------------------------
 
         date_container = QFrame()
         date_container.setObjectName("dateContainer")
-
         date_container.setStyleSheet("""
             QFrame#dateContainer {
                 background: rgba(24,69,99,125);
@@ -886,229 +683,116 @@ class GlassDateTimeDialog(QDialog):
                 border-radius: 9px;
             }
         """)
-
         date_row = QHBoxLayout(date_container)
         date_row.setContentsMargins(9, 6, 9, 6)
         date_row.setSpacing(9)
 
-        self.month_combo = QComboBox()
+        self.month_combo = CompactCalendarComboBox()
         self.month_combo.addItems(self.MONTHS)
-
-        self.year_combo = QComboBox()
-
-        current_year = current_date.year()
-
+        self.year_combo = CompactCalendarComboBox()
         self.year_combo.addItems([
-            str(year)
-            for year in range(
-                self.MIN_YEAR,
-                current_year + 1,
-            )
+            str(year) for year in range(self.MIN_YEAR, current_date.year() + 1)
         ])
-
-        self.month_combo.setCurrentIndex(
-            self.selected_date.month() - 1
-        )
-
-        self.year_combo.setCurrentText(
-            str(self.selected_date.year())
-        )
-
+        self.month_combo.setCurrentIndex(self.selected_date.month() - 1)
+        self.year_combo.setCurrentText(str(self.selected_date.year()))
         self.month_combo.setMinimumWidth(150)
         self.year_combo.setMinimumWidth(100)
-
         self._style_picker_combo(self.month_combo)
         self._style_picker_combo(self.year_combo)
-
         date_row.addWidget(self.month_combo, 1)
         date_row.addWidget(self.year_combo)
-
         layout.addWidget(date_container)
-
-        # -----------------------------------------------------
-        # WEEKDAY HEADER
-        # -----------------------------------------------------
 
         weekday_grid = QGridLayout()
         weekday_grid.setContentsMargins(2, 0, 2, 0)
         weekday_grid.setHorizontalSpacing(4)
-
         for column, weekday in enumerate(self.WEEKDAYS):
             label = QLabel(weekday)
-
-            label.setAlignment(
-                Qt.AlignmentFlag.AlignCenter
-            )
-
+            label.setAlignment(Qt.AlignmentFlag.AlignCenter)
             label.setMinimumHeight(23)
-
             label.setStyleSheet("""
-                color: #69CBEF;
-                font-size: 8px;
-                font-weight: 900;
-                letter-spacing: .5px;
+                color:#69CBEF;font-size:8px;font-weight:900;
+                letter-spacing:.5px;
             """)
-
-            weekday_grid.addWidget(
-                label,
-                0,
-                column,
-            )
-
-            weekday_grid.setColumnStretch(
-                column,
-                1,
-            )
-
+            weekday_grid.addWidget(label, 0, column)
+            weekday_grid.setColumnStretch(column, 1)
         layout.addLayout(weekday_grid)
 
-        # -----------------------------------------------------
-        # CALENDAR GRID
-        # -----------------------------------------------------
-
         self.date_grid = QGridLayout()
-
         self.date_grid.setContentsMargins(2, 0, 2, 0)
         self.date_grid.setHorizontalSpacing(4)
         self.date_grid.setVerticalSpacing(4)
-
         for column in range(7):
-            self.date_grid.setColumnStretch(
-                column,
-                1,
-            )
+            self.date_grid.setColumnStretch(column, 1)
 
         for row in range(6):
-            self.date_grid.setRowMinimumHeight(
-                row,
-                29,
-            )
-
+            self.date_grid.setRowMinimumHeight(row, 29)
             for column in range(7):
-
                 button = QPushButton()
-
-                # Width is controlled by the grid.
-                # Fixed width here was causing geometry conflicts.
                 button.setMinimumSize(0, 29)
                 button.setMaximumHeight(29)
-
                 button.setSizePolicy(
                     QSizePolicy.Policy.Expanding,
                     QSizePolicy.Policy.Fixed,
                 )
-
-                button.setCursor(
-                    Qt.CursorShape.PointingHandCursor
-                )
-
+                button.setCursor(Qt.CursorShape.PointingHandCursor)
                 button.clicked.connect(
                     lambda checked=False, cell=button:
-                        self._select_date_from_button(cell)
+                    self._select_date_from_button(cell)
                 )
-
-                self.date_grid.addWidget(
-                    button,
-                    row,
-                    column,
-                )
-
+                self.date_grid.addWidget(button, row, column)
                 self.date_buttons.append(button)
-
         layout.addLayout(self.date_grid)
 
-        # -----------------------------------------------------
-        # SELECTED DATE INFORMATION
-        # -----------------------------------------------------
-
         self.selected_date_label = QLabel()
-
-        self.selected_date_label.setAlignment(
-            Qt.AlignmentFlag.AlignCenter
-        )
-
+        self.selected_date_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.selected_date_label.setFixedHeight(28)
-
         self.selected_date_label.setStyleSheet("""
             QLabel {
-                color: #8FE3FF;
-                background: rgba(25,83,117,100);
-                border: 1px solid rgba(105,190,225,85);
-                border-radius: 6px;
-                font-size: 9px;
-                font-weight: 800;
+                color:#8FE3FF;background:rgba(25,83,117,100);
+                border:1px solid rgba(105,190,225,85);
+                border-radius:6px;font-size:9px;font-weight:800;
             }
         """)
-
         layout.addWidget(self.selected_date_label)
 
-        # -----------------------------------------------------
-        # TIME CONFIGURATION
-        # -----------------------------------------------------
-
         time_heading = QLabel("TIME CONFIGURATION")
-
-        time_heading.setStyleSheet("""
-            color: #A9C5D9;
-            font-size: 9px;
-            font-weight: 900;
-            letter-spacing: .8px;
-        """)
-
+        time_heading.setStyleSheet(
+            "color:#A9C5D9;font-size:9px;font-weight:900;letter-spacing:.8px;"
+        )
         layout.addWidget(time_heading)
 
         time_row = QHBoxLayout()
         time_row.setSpacing(7)
-
         initial_time = self.initial_value.time()
+        hour_12 = initial_time.hour() % 12 or 12
+        period = "PM" if initial_time.hour() >= 12 else "AM"
 
-        hour_24 = initial_time.hour()
-        hour_12 = hour_24 % 12
-
-        if hour_12 == 0:
-            hour_12 = 12
-
-        period = "PM" if hour_24 >= 12 else "AM"
-
-        self.hour_combo = QComboBox()
-        self.hour_combo.addItems([
-            f"{hour:02d}"
-            for hour in range(1, 13)
-        ])
-
-        self.hour_combo.setCurrentText(
-            f"{hour_12:02d}"
-        )
-
-        self.minute_combo = QComboBox()
-        self.minute_combo.addItems([
-            f"{minute:02d}"
-            for minute in range(60)
-        ])
-
-        self.minute_combo.setCurrentText(
-            f"{initial_time.minute():02d}"
-        )
-
-        self.second_combo = QComboBox()
-        self.second_combo.addItems([
-            f"{second:02d}"
-            for second in range(60)
-        ])
-
-        self.second_combo.setCurrentText(
-            f"{initial_time.second():02d}"
-        )
-
-        self.period_combo = QComboBox()
+        self.hour_combo = CompactCalendarComboBox()
+        self.hour_combo.addItems([f"{hour:02d}" for hour in range(1, 13)])
+        self.hour_combo.setCurrentText(f"{hour_12:02d}")
+        self.minute_combo = CompactCalendarComboBox()
+        self.minute_combo.addItems([f"{minute:02d}" for minute in range(60)])
+        self.minute_combo.setCurrentText(f"{initial_time.minute():02d}")
+        self.second_combo = CompactCalendarComboBox()
+        self.second_combo.addItems([f"{second:02d}" for second in range(60)])
+        self.second_combo.setCurrentText(f"{initial_time.second():02d}")
+        self.period_combo = CompactCalendarComboBox()
         self.period_combo.addItems(["AM", "PM"])
         self.period_combo.setCurrentText(period)
 
+        # Add one genuine blank row after the final real value in every
+        # calendar/time dropdown. The row is disabled and cannot be selected.
         for combo in (
-            self.hour_combo,
-            self.minute_combo,
-            self.second_combo,
-            self.period_combo,
+            self.month_combo, self.year_combo,
+            self.hour_combo, self.minute_combo,
+            self.second_combo, self.period_combo,
+        ):
+            combo.add_bottom_spacer_row()
+
+        for combo in (
+            self.hour_combo, self.minute_combo,
+            self.second_combo, self.period_combo,
         ):
             self._style_picker_combo(combo)
 
@@ -1120,647 +804,434 @@ class GlassDateTimeDialog(QDialog):
         ):
             column = QVBoxLayout()
             column.setSpacing(4)
-
             label = QLabel(label_text)
-
-            label.setAlignment(
-                Qt.AlignmentFlag.AlignCenter
+            label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            label.setStyleSheet(
+                "color:#86AFC9;font-size:8px;font-weight:900;"
             )
-
-            label.setStyleSheet("""
-                color: #86AFC9;
-                font-size: 8px;
-                font-weight: 900;
-                letter-spacing: .4px;
-            """)
-
             combo.setFixedWidth(width)
-
             column.addWidget(label)
             column.addWidget(combo)
-
             time_row.addLayout(column)
-
         time_row.addStretch(1)
-
         layout.addLayout(time_row)
 
-        # -----------------------------------------------------
-        # CONFIRM / CANCEL
-        # -----------------------------------------------------
+        self.time_validation_label = QLabel()
+        self.time_validation_label.setMinimumHeight(15)
+        self.time_validation_label.setStyleSheet(
+            "color:#FF8996;font-size:8px;font-weight:700;background:transparent;"
+        )
+        layout.addWidget(self.time_validation_label)
 
         buttons = QHBoxLayout()
         buttons.setSpacing(9)
         buttons.addStretch(1)
-
         self.cancel_button = QPushButton("CANCEL")
         self.cancel_button.setFixedSize(92, 34)
-
         self.confirm_button = QPushButton("CONFIRM")
         self.confirm_button.setFixedSize(105, 34)
-
-        self.cancel_button.setCursor(
-            Qt.CursorShape.PointingHandCursor
-        )
-
-        self.confirm_button.setCursor(
-            Qt.CursorShape.PointingHandCursor
-        )
+        for button in (self.cancel_button, self.confirm_button):
+            button.setCursor(Qt.CursorShape.PointingHandCursor)
 
         self.cancel_button.setStyleSheet("""
             QPushButton {
-                color: #BBD2E2;
-                background: rgba(30,65,89,155);
-                border: 1px solid rgba(135,180,210,100);
-                border-radius: 7px;
-                font-size: 9px;
-                font-weight: 900;
+                color:#BBD2E2;background:rgba(30,65,89,155);
+                border:1px solid rgba(135,180,210,100);
+                border-radius:7px;font-size:9px;font-weight:900;
             }
-
             QPushButton:hover {
-                color: white;
-                background: rgba(55,91,118,200);
-                border-color: #A9D9F0;
+                color:white;background:rgba(55,91,118,200);
+                border-color:#A9D9F0;
             }
         """)
-
         self.confirm_button.setStyleSheet("""
             QPushButton {
-                color: #061C2E;
-                background: #69D9FF;
-                border: 1px solid #A8EDFF;
-                border-radius: 7px;
-                font-size: 9px;
-                font-weight: 900;
+                color:#061C2E;background:#69D9FF;
+                border:1px solid #A8EDFF;border-radius:7px;
+                font-size:9px;font-weight:900;
             }
-
-            QPushButton:hover {
-                background: #A2E9FF;
-            }
-
-            QPushButton:pressed {
-                background: #36BCEB;
+            QPushButton:hover { background:#A2E9FF; }
+            QPushButton:pressed { background:#36BCEB; }
+            QPushButton:disabled {
+                color:#58788C;background:#24465D;border-color:#45677D;
             }
         """)
-
         buttons.addWidget(self.cancel_button)
         buttons.addWidget(self.confirm_button)
-
         layout.addLayout(buttons)
 
-        # -----------------------------------------------------
-        # SIGNALS
-        # -----------------------------------------------------
+        self.month_combo.currentIndexChanged.connect(self._on_month_changed)
+        self.year_combo.currentIndexChanged.connect(self._on_year_changed)
+        self.cancel_button.clicked.connect(self.reject)
+        self.confirm_button.clicked.connect(self._confirm_if_valid)
 
-        self.month_combo.currentIndexChanged.connect(
-            self._on_month_changed
-        )
-
-        self.year_combo.currentIndexChanged.connect(
-            self._on_year_changed
-        )
-
-        self.cancel_button.clicked.connect(
-            self.reject
-        )
-
-        self.confirm_button.clicked.connect(
-            self.accept
-        )
+        for combo in (
+            self.hour_combo, self.minute_combo,
+            self.second_combo, self.period_combo,
+        ):
+            combo.currentTextChanged.connect(self._update_confirm_state)
 
         self._refresh_calendar()
+        self._update_confirm_state()
 
-    # =========================================================
-    # DARK OPAQUE DROPDOWN IMPLEMENTATION
-    # =========================================================
+
+    @staticmethod
+    def _make_panel_heading(title_text, subtitle_text):
+        """Create a heading using the Engine Control reference design."""
+
+        container = QWidget()
+        layout = QHBoxLayout(container)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
+
+        icon_label = QLabel()
+        icon_label.setFixedSize(27, 27)
+        icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        icon_label.setPixmap(
+            svg_icon("intelligence", "#69D9FF", 25).pixmap(27, 27)
+        )
+        icon_label.setStyleSheet(
+            "background:transparent;border:none;"
+        )
+
+        text_layout = QVBoxLayout()
+        text_layout.setContentsMargins(0, 0, 0, 0)
+        text_layout.setSpacing(2)
+
+        title = QLabel(title_text)
+        title.setStyleSheet("""
+            color:#F0F8FF;
+            font-size:14px;
+            font-weight:800;
+            letter-spacing:0.8px;
+            background:transparent;
+            border:none;
+        """)
+
+        subtitle = QLabel(subtitle_text)
+        subtitle.setStyleSheet("""
+            color:rgba(155,205,235,190);
+            font-size:8px;
+            font-weight:700;
+            letter-spacing:1px;
+            background:transparent;
+            border:none;
+        """)
+
+        text_layout.addWidget(title)
+        text_layout.addWidget(subtitle)
+
+        layout.addWidget(icon_label)
+        layout.addLayout(text_layout)
+        layout.addStretch(1)
+
+        return container
 
     @staticmethod
     def _style_picker_combo(combo):
-
         combo.setFixedHeight(34)
-
-        combo.setCursor(
-            Qt.CursorShape.PointingHandCursor
-        )
-
-        combo.setMaxVisibleItems(
-            GlassDateTimeDialog.POPUP_VISIBLE_ITEMS
-        )
-
+        combo.setCursor(Qt.CursorShape.PointingHandCursor)
+        combo.setMaxVisibleItems(GlassDateTimeDialog.POPUP_VISIBLE_ITEMS)
         combo.setStyleSheet("""
             QComboBox {
-                color: #F0F8FF;
-                background: #0B2942;
-                border: 1px solid rgba(105,190,225,125);
-                border-radius: 6px;
-                padding: 4px 19px 4px 8px;
-                font-size: 10px;
-                font-weight: 800;
+                color:#F0F8FF;background:#0B2942;
+                border:1px solid rgba(105,190,225,125);
+                border-radius:6px;padding:4px 19px 4px 8px;
+                font-size:10px;font-weight:800;
             }
-
-            QComboBox:hover,
-            QComboBox:focus {
-                border: 1px solid #69D9FF;
-                background: #123B59;
+            QComboBox:hover,QComboBox:focus {
+                border:1px solid #69D9FF;background:#123B59;
             }
-
             QComboBox::drop-down {
-                width: 20px;
-                border: none;
-                background: rgba(25,70,100,100);
-                border-left: 1px solid rgba(135,195,228,65);
-                border-top-right-radius: 6px;
-                border-bottom-right-radius: 6px;
+                width:20px;border:none;
+                background:rgba(25,70,100,100);
+                border-left:1px solid rgba(135,195,228,65);
             }
-
             QComboBox QAbstractItemView {
-                color: #EAF7FF;
-                background-color: #0B243B;
-                border: none;
-                outline: none;
-                padding: 4px;
-                font-size: 10px;
-                font-weight: 700;
-                selection-background-color: #24658A;
-                selection-color: white;
+                color:#EAF7FF;background:#0B243B;
+                border:1px solid #397FA3;outline:none;padding:0px;
+                font-size:10px;font-weight:700;
+                selection-background-color:#24658A;
+                selection-color:white;
             }
-
             QComboBox QAbstractItemView::item {
-                color: #EAF7FF;
-                background: #0B243B;
-                min-height: 27px;
-                padding: 5px 8px;
-                border: none;
-                border-radius: 4px;
+                color:#EAF7FF;background:#0B243B;
+                height:30px;min-height:30px;max-height:30px;
+                padding:0px 8px;margin:0px;border:none;
             }
-
-            QComboBox QAbstractItemView::item:hover {
-                background: #1B4968;
-                color: white;
-            }
-
-            QComboBox QAbstractItemView::item:selected {
-                background: #24658A;
-                color: white;
-            }
-
+            QComboBox QAbstractItemView::item:hover { background:#1B4968; }
+            QComboBox QAbstractItemView::item:selected { background:#24658A; }
             QScrollBar:vertical {
-                background: #071B2D;
-                width: 8px;
-                margin: 2px;
-                border: none;
-                border-radius: 4px;
+                background:#071B2D;width:8px;margin:2px;border:none;
             }
-
             QScrollBar::handle:vertical {
-                background: #397FA3;
-                min-height: 24px;
-                border: none;
-                border-radius: 4px;
+                background:#397FA3;min-height:24px;border-radius:4px;
             }
-
-            QScrollBar::handle:vertical:hover {
-                background: #69D9FF;
-            }
-
-            QScrollBar::add-line:vertical,
-            QScrollBar::sub-line:vertical {
-                height: 0px;
-                width: 0px;
-                border: none;
-                background: transparent;
-            }
-
-            QScrollBar::add-page:vertical,
-            QScrollBar::sub-page:vertical {
-                background: #071B2D;
-                border: none;
-            }
-
-            QScrollBar:horizontal {
-                height: 0px;
-                border: none;
-                background: transparent;
+            QScrollBar::handle:vertical:hover { background:#69D9FF; }
+            QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical {
+                height:0;border:none;
             }
         """)
-
         view = combo.view()
-
-        view.setFrameShape(
-            QFrame.Shape.NoFrame
-        )
-
+        view.setFrameShape(QFrame.Shape.NoFrame)
         view.setUniformItemSizes(True)
         view.setMouseTracking(True)
-
-        view.setVerticalScrollMode(
-            QAbstractItemView.ScrollMode.ScrollPerPixel
+        view.setVerticalScrollMode(QAbstractItemView.ScrollMode.ScrollPerPixel)
+        view.setSpacing(0)
+        view.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        view.setTextElideMode(Qt.TextElideMode.ElideRight)
+        visible_rows = min(
+            max(1, combo.count()),
+            GlassDateTimeDialog.POPUP_VISIBLE_ITEMS,
         )
-
-        view.setVerticalScrollBarPolicy(
-            Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        # The additional blank row is a real disabled model item, not a
+        # guessed pixel margin, so it appears below the final option.
+        view.setFixedHeight(
+            visible_rows * CompactCalendarComboBox.ROW_HEIGHT
         )
-
-        view.setHorizontalScrollBarPolicy(
-            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
-        )
-
-        view.setTextElideMode(
-            Qt.TextElideMode.ElideRight
-        )
-
-        view.setContentsMargins(0, 0, 0, 0)
-
-        # Five rows plus popup padding.
-        maximum_popup_height = (
-            GlassDateTimeDialog.POPUP_VISIBLE_ITEMS
-            * GlassDateTimeDialog.POPUP_ROW_HEIGHT
-            + 14
-        )
-
-        view.setMaximumHeight(maximum_popup_height)
-
-        view.setMinimumWidth(
-            max(combo.width(), 120)
-        )
-
-        # Explicitly style the viewport.
-        # Styling only QAbstractItemView is not sufficient
-        # on every Windows Qt style.
+        view.setMinimumWidth(combo.width())
+        view.setMaximumWidth(combo.width())
+        # Force every layer of the native Qt popup to use the same dark
+        # palette. Styling only the item view leaves the popup frame/viewport
+        # palette white on some Windows Fusion/Windows styles.
+        dark = QColor("#0B243B")
+        palette = view.palette()
+        palette.setColor(palette.ColorRole.Base, dark)
+        palette.setColor(palette.ColorRole.Window, dark)
+        palette.setColor(palette.ColorRole.Button, dark)
+        palette.setColor(palette.ColorRole.Text, QColor("#EAF7FF"))
+        palette.setColor(palette.ColorRole.WindowText, QColor("#EAF7FF"))
+        view.setPalette(palette)
         view.setAutoFillBackground(True)
-
+        view.viewport().setPalette(palette)
         view.viewport().setAutoFillBackground(True)
-
-        view.viewport().setStyleSheet("""
-            background-color: #0B243B;
-            border: none;
-        """)
-
-        # Popup container.
-        popup = view.window()
-
-        popup.setWindowFlags(
-            Qt.WindowType.Popup |
-            Qt.WindowType.FramelessWindowHint
-        )
-
-        popup.setAttribute(
-            Qt.WidgetAttribute.WA_TranslucentBackground,
-            False,
-        )
-
-        popup.setAttribute(
-            Qt.WidgetAttribute.WA_NoSystemBackground,
-            False,
-        )
-
-        popup.setAutoFillBackground(True)
-        popup.setContentsMargins(0, 0, 0, 0)
-
-        popup.setStyleSheet("""
-            QWidget {
-                color: #EAF7FF;
-                background-color: #0B243B;
-                border: none;
-                margin: 0px;
-                padding: 0px;
-            }
-        """)
-
-        if popup.layout() is not None:
-            popup.layout().setContentsMargins(
-                0, 0, 0, 0
-            )
-
-        # Reapply the view border after popup styling.
         view.setStyleSheet("""
             QAbstractItemView {
-                color: #EAF7FF;
-                background-color: #0B243B;
-                border: 1px solid #397FA3;
-                border-radius: 7px;
-                padding: 4px;
-                outline: none;
-                font-size: 10px;
-                font-weight: 700;
-                selection-background-color: #24658A;
-                selection-color: white;
+                color:#EAF7FF;
+                background-color:#0B243B;
+                border:0px;
+                outline:0px;
+                padding:0px;
+                margin:0px;
             }
-
+            QAbstractItemView::viewport {
+                background-color:#0B243B;
+                border:0px;
+                padding:0px;
+                margin:0px;
+            }
             QAbstractItemView::item {
-                color: #EAF7FF;
-                background-color: #0B243B;
-                min-height: 27px;
-                padding: 5px 8px;
-                border: none;
-                border-radius: 4px;
+                color:#EAF7FF;
+                background-color:#0B243B;
+                height:30px;
+                min-height:30px;
+                max-height:30px;
+                padding:0px 8px;
+                margin:0px;
+                border:0px;
             }
-
-            QAbstractItemView::item:hover {
-                color: white;
-                background-color: #1B4968;
-            }
-
-            QAbstractItemView::item:selected {
-                color: white;
-                background-color: #24658A;
-            }
-
+            QAbstractItemView::item:hover { background-color:#1B4968; }
+            QAbstractItemView::item:selected { background-color:#24658A; }
             QScrollBar:vertical {
-                background-color: #071B2D;
-                width: 8px;
-                margin: 2px;
-                border: none;
-                border-radius: 4px;
+                background:#071B2D;
+                width:8px;
+                margin:0px;
+                border:0px;
             }
-
             QScrollBar::handle:vertical {
-                background-color: #397FA3;
-                min-height: 24px;
-                border: none;
-                border-radius: 4px;
+                background:#397FA3;
+                min-height:24px;
+                border-radius:4px;
             }
-
-            QScrollBar::handle:vertical:hover {
-                background-color: #69D9FF;
+            QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical,
+            QScrollBar::add-page:vertical,QScrollBar::sub-page:vertical {
+                background:#071B2D;
+                border:0px;
+                height:0px;
             }
-
-            QScrollBar::add-line:vertical,
-            QScrollBar::sub-line:vertical {
-                height: 0px;
-                border: none;
-            }
-
-            QScrollBar::add-page:vertical,
-            QScrollBar::sub-page:vertical {
-                background-color: #071B2D;
-            }
-
-            QScrollBar:horizontal {
-                height: 0px;
-                border: none;
-            }
+            QScrollBar::corner { background:#0B243B; }
         """)
 
-    # =========================================================
-    # MONTH / YEAR SELECTION
-    # =========================================================
+        popup = view.window()
+        popup.setWindowFlags(
+            Qt.WindowType.Popup | Qt.WindowType.FramelessWindowHint
+        )
+        popup.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, False)
+        popup.setAttribute(Qt.WidgetAttribute.WA_NoSystemBackground, False)
+        popup.setAutoFillBackground(True)
+        popup.setContentsMargins(0, 0, 0, 0)
+        popup_palette = popup.palette()
+        popup_palette.setColor(popup_palette.ColorRole.Window, dark)
+        popup_palette.setColor(popup_palette.ColorRole.Base, dark)
+        popup.setPalette(popup_palette)
+        popup.setStyleSheet("""
+            QFrame {
+                color:#EAF7FF;
+                background-color:#0B243B;
+                border:1px solid #397FA3;
+                border-radius:5px;
+                margin:0px;
+                padding:0px;
+            }
+            QWidget { background-color:#0B243B; }
+        """)
+        if popup.layout() is not None:
+            popup.layout().setContentsMargins(0, 0, 0, 0)
+            popup.layout().setSpacing(0)
 
     def _on_month_changed(self, month_index):
-
         if month_index < 0:
             return
-
         year = self.selected_date.year()
         month = month_index + 1
-
-        # Keep the selected day valid in the new month.
         day = min(
             self.selected_date.day(),
             QDate(year, month, 1).daysInMonth(),
         )
-
         candidate = QDate(year, month, day)
-
-        # Do not allow a future date.
-        today = QDate.currentDate()
-
-        if candidate > today:
-            candidate = today
-
-        # Do not allow dates before the supported minimum.
-        minimum_date = QDate(self.MIN_YEAR, 1, 1)
-
-        if candidate < minimum_date:
-            candidate = minimum_date
-
+        candidate = min(candidate, QDate.currentDate())
+        candidate = max(candidate, QDate(self.MIN_YEAR, 1, 1))
         self.selected_date = candidate
-
         self._refresh_calendar()
+        self._update_confirm_state()
 
     def _on_year_changed(self, year_index):
-
         if year_index < 0:
             return
-
-        year = int(
-            self.year_combo.itemText(year_index)
-        )
-
+        year_text = self.year_combo.itemText(year_index)
+        try:
+            year = int(year_text)
+        except ValueError:
+            return
         month = self.selected_date.month()
-
         day = min(
             self.selected_date.day(),
             QDate(year, month, 1).daysInMonth(),
         )
-
         candidate = QDate(year, month, day)
-
-        if candidate > QDate.currentDate():
-            candidate = QDate.currentDate()
-
+        candidate = min(candidate, QDate.currentDate())
+        candidate = max(candidate, QDate(self.MIN_YEAR, 1, 1))
         self.selected_date = candidate
-
         self._refresh_calendar()
-
-    # =========================================================
-    # CALENDAR LOGIC
-    # =========================================================
+        self._update_confirm_state()
 
     def _refresh_calendar(self):
-
-        year = self.selected_date.year()
-        month = self.selected_date.month()
-
+        year, month = self.selected_date.year(), self.selected_date.month()
         self.month_combo.blockSignals(True)
         self.year_combo.blockSignals(True)
-
         self.month_combo.setCurrentIndex(month - 1)
         self.year_combo.setCurrentText(str(year))
-
         self.month_combo.blockSignals(False)
         self.year_combo.blockSignals(False)
 
         self.selected_date_label.setText(
-            self.selected_date.toString(
-                "dddd, dd MMMM yyyy"
-            )
+            self.selected_date.toString("dddd, dd MMMM yyyy")
         )
-
         first_day = QDate(year, month, 1)
-
-        # Qt weekday: Monday = 1, Sunday = 7.
-        offset = first_day.dayOfWeek() - 1
-
-        grid_start = first_day.addDays(-offset)
-
+        grid_start = first_day.addDays(-(first_day.dayOfWeek() - 1))
         today = QDate.currentDate()
-
         minimum_date = QDate(self.MIN_YEAR, 1, 1)
-        maximum_date = today
 
         for index, button in enumerate(self.date_buttons):
-
             date = grid_start.addDays(index)
-
             button.setText(str(date.day()))
-
-            button.setProperty(
-                "calendarDate",
-                date.toString("yyyy-MM-dd"),
-            )
-
-            is_current_month = (
-                date.month() == month
-                and date.year() == year
-            )
-
+            button.setProperty("calendarDate", date.toString("yyyy-MM-dd"))
+            is_current_month = date.month() == month and date.year() == year
             is_selected = date == self.selected_date
             is_today = date == today
 
             if is_selected:
-
-                button.setStyleSheet("""
+                style = """
                     QPushButton {
-                        color: #041D2D;
-                        background: #69D9FF;
-                        border: 1px solid #B4F0FF;
-                        border-radius: 7px;
-                        font-size: 10px;
-                        font-weight: 900;
+                        color:#041D2D;background:#69D9FF;
+                        border:1px solid #B4F0FF;border-radius:7px;
+                        font-size:10px;font-weight:900;
                     }
-
-                    QPushButton:hover {
-                        background: #A2E9FF;
-                        border: 1px solid white;
-                    }
-                """)
-
+                    QPushButton:hover { background:#A2E9FF;border:1px solid white; }
+                """
             elif is_today:
-
-                button.setStyleSheet("""
+                style = """
                     QPushButton {
-                        color: #8FE3FF;
-                        background: rgba(29,102,139,110);
-                        border: 1px solid #69D9FF;
-                        border-radius: 7px;
-                        font-size: 10px;
-                        font-weight: 900;
+                        color:#8FE3FF;background:rgba(29,102,139,110);
+                        border:1px solid #69D9FF;border-radius:7px;
+                        font-size:10px;font-weight:900;
                     }
-
-                    QPushButton:hover {
-                        color: white;
-                        background: #24658A;
-                    }
-                """)
-
+                    QPushButton:hover { color:white;background:#24658A; }
+                """
             elif is_current_month:
-
-                button.setStyleSheet("""
+                style = """
                     QPushButton {
-                        color: #DCEFFC;
-                        background: rgba(17,49,74,115);
-                        border: 1px solid rgba(105,190,225,30);
-                        border-radius: 7px;
-                        font-size: 10px;
-                        font-weight: 700;
+                        color:#DCEFFC;background:rgba(17,49,74,115);
+                        border:1px solid rgba(105,190,225,30);
+                        border-radius:7px;font-size:10px;font-weight:700;
                     }
-
                     QPushButton:hover {
-                        color: white;
-                        background: #1B4968;
-                        border: 1px solid #69D9FF;
+                        color:white;background:#1B4968;border:1px solid #69D9FF;
                     }
-
-                    QPushButton:pressed {
-                        background: #24658A;
-                    }
-                """)
-
+                    QPushButton:pressed { background:#24658A; }
+                """
             else:
-
-                button.setStyleSheet("""
+                style = """
                     QPushButton {
-                        color: #617F96;
-                        background: rgba(8,29,47,80);
-                        border: 1px solid transparent;
-                        border-radius: 7px;
-                        font-size: 10px;
-                        font-weight: 600;
+                        color:#617F96;background:rgba(8,29,47,80);
+                        border:1px solid transparent;border-radius:7px;
+                        font-size:10px;font-weight:600;
                     }
-
                     QPushButton:hover {
-                        color: #BDEEFF;
-                        background: rgba(27,73,104,160);
-                        border: 1px solid rgba(105,217,255,130);
+                        color:#BDEEFF;background:rgba(27,73,104,160);
+                        border:1px solid rgba(105,217,255,130);
                     }
-                """)
-
-            button.setEnabled(
-                minimum_date <= date <= maximum_date
-            )
+                """
+            button.setStyleSheet(style)
+            button.setEnabled(minimum_date <= date <= today)
 
     def _select_date_from_button(self, button):
-
         date_string = button.property("calendarDate")
-
         if not date_string:
             return
-
-        date = QDate.fromString(
-            date_string,
-            "yyyy-MM-dd",
-        )
-
+        date = QDate.fromString(date_string, "yyyy-MM-dd")
         if not date.isValid():
             return
-
-        minimum_date = QDate(self.MIN_YEAR, 1, 1)
-        maximum_date = QDate.currentDate()
-
-        if not minimum_date <= date <= maximum_date:
+        if not QDate(self.MIN_YEAR, 1, 1) <= date <= QDate.currentDate():
             return
-
         self.selected_date = date
-
         self._refresh_calendar()
-
-    # =========================================================
-    # DATE / TIME RESULT
-    # =========================================================
+        self._update_confirm_state()
 
     def selected_datetime(self):
-
         hour = int(self.hour_combo.currentText())
         minute = int(self.minute_combo.currentText())
         second = int(self.second_combo.currentText())
-
         period = self.period_combo.currentText()
-
         if period == "AM":
             hour_24 = 0 if hour == 12 else hour
         else:
             hour_24 = 12 if hour == 12 else hour + 12
-
-        selected_time = QTime(
-            hour_24,
-            minute,
-            second,
-        )
-
         return QDateTime(
             self.selected_date,
-            selected_time,
+            QTime(hour_24, minute, second),
         )
 
-    def keyPressEvent(self, event):
+    def _update_confirm_state(self, *_):
+        selected = self.selected_datetime()
+        now = QDateTime.currentDateTime()
+        is_future = selected > now
+        self.confirm_button.setEnabled(not is_future)
+        self.time_validation_label.setText(
+            "Future date/time cannot be selected." if is_future else ""
+        )
 
+    def _confirm_if_valid(self):
+        self._update_confirm_state()
+        if self.confirm_button.isEnabled():
+            self.accept()
+
+    def keyPressEvent(self, event):
         if event.key() == Qt.Key.Key_Escape:
             self.reject()
             return
-
         super().keyPressEvent(event)
-
 
 
 # =============================================================
@@ -1768,12 +1239,10 @@ class GlassDateTimeDialog(QDialog):
 # =============================================================
 
 class DateTimeField(QWidget):
-
     value_changed = Signal()
 
     def __init__(self, placeholder, parent=None):
         super().__init__(parent)
-
         self.placeholder = placeholder
         self.selected_value = None
         self._picker_dialog = None
@@ -1781,52 +1250,36 @@ class DateTimeField(QWidget):
         layout = QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
-
         self.field = QLineEdit()
         self.field.setReadOnly(True)
         self.field.setPlaceholderText(placeholder)
-
         style_line_edit(self.field, 34)
-
         self.field.setStyleSheet(
             self.field.styleSheet() + """
-                QLineEdit {
-                    border-top-right-radius: 0;
-                    border-bottom-right-radius: 0;
-                }
+            QLineEdit {
+                border-top-right-radius:0;
+                border-bottom-right-radius:0;
+            }
             """
         )
 
         self.button = QPushButton()
         self.button.setFixedSize(35, 34)
-
-        self.button.setIcon(
-            svg_icon("calendar", "#69D9FF", 18)
-        )
-
+        self.button.setIcon(svg_icon("calendar", "#69D9FF", 18))
         self.button.setIconSize(QSize(18, 18))
-
-        self.button.setCursor(
-            Qt.CursorShape.PointingHandCursor
-        )
-
+        self.button.setCursor(Qt.CursorShape.PointingHandCursor)
         self.button.setStyleSheet("""
             QPushButton {
-                background: rgba(7,30,52,175);
-                border: 1px solid rgba(150,205,235,95);
-                border-left: none;
-                border-radius: 0 7px 7px 0;
+                background:rgba(7,30,52,175);
+                border:1px solid rgba(150,205,235,95);
+                border-left:none;border-radius:0 7px 7px 0;
             }
-
             QPushButton:hover {
-                background: rgba(30,82,112,190);
-                border-color: #69D9FF;
+                background:rgba(30,82,112,190);border-color:#69D9FF;
             }
         """)
-
         layout.addWidget(self.field, 1)
         layout.addWidget(self.button)
-
         self.button.clicked.connect(self.open_picker)
         self.field.installEventFilter(self)
 
@@ -1837,7 +1290,6 @@ class DateTimeField(QWidget):
         ):
             self.open_picker()
             return True
-
         return super().eventFilter(watched, event)
 
     def open_picker(self):
@@ -1846,40 +1298,26 @@ class DateTimeField(QWidget):
             self._picker_dialog.activateWindow()
             return
 
-        dialog = GlassDateTimeDialog(
-            self.selected_value,
-            self.window(),
-        )
-
+        dialog = GlassDateTimeDialog(self.selected_value, self.window())
         self._picker_dialog = dialog
-
         dialog.finished.connect(
             lambda result, picker=dialog:
-                self._picker_finished(picker, result)
+            self._picker_finished(picker, result)
         )
 
-        global_pos = self.mapToGlobal(
-            self.rect().bottomLeft()
-        )
-
+        global_pos = self.mapToGlobal(self.rect().bottomLeft())
         screen = self.screen()
         available = screen.availableGeometry()
-
         x = global_pos.x()
         y = global_pos.y() + 5
-
         if x + dialog.width() > available.right() + 1:
             x = available.right() - dialog.width() + 1
-
         if x < available.left():
             x = available.left()
-
         if y + dialog.height() > available.bottom() + 1:
             y = global_pos.y() - dialog.height() - 5
-
         if y < available.top():
             y = available.top()
-
         dialog.move(x, y)
         dialog.show()
         dialog.raise_()
@@ -1888,18 +1326,12 @@ class DateTimeField(QWidget):
     def _picker_finished(self, dialog, result):
         if result == QDialog.DialogCode.Accepted:
             self.selected_value = dialog.selected_datetime()
-
             self.field.setText(
-                self.selected_value.toString(
-                    "yyyy-MM-dd hh:mm:ss AP"
-                )
+                self.selected_value.toString("yyyy-MM-dd hh:mm:ss AP")
             )
-
             self.value_changed.emit()
-
         if self._picker_dialog is dialog:
             self._picker_dialog = None
-
         dialog.deleteLater()
 
     def clear(self):
@@ -1911,17 +1343,18 @@ class DateTimeField(QWidget):
         return self.selected_value
 
 
-
 # =============================================================
 # PREDICTION HISTORY PANEL
 # =============================================================
 
-class PredictionHistoryPanel(QWidget):
 
+class PredictionHistoryPanel(QWidget):
     refresh_requested = Signal()
     back_requested = Signal()
-
     PAGE_SIZE = 10
+    MIN_PAGE_SIZE = 10
+    MAX_PAGE_SIZE = 14
+    ROW_HEIGHT = 28
 
     STATUS_COLORS = {
         "critical": "#FF687A",
@@ -1932,14 +1365,8 @@ class PredictionHistoryPanel(QWidget):
     }
 
     HEADERS = [
-        "Record ID",
-        "Dataset",
-        "Engine ID",
-        "Cycle",
-        "Predicted RUL",
-        "Health Status",
-        "Recommendation",
-        "Created At",
+        "Record ID", "Dataset", "Engine ID", "Cycle",
+        "Predicted RUL", "Health Status", "Recommendation", "Created At",
     ]
 
     def __init__(self, parent=None):
@@ -1948,17 +1375,40 @@ class PredictionHistoryPanel(QWidget):
         self.records = []
         self.filtered_records = []
         self.current_page = 1
-        self.total_pages = 1
 
-        self.setObjectName("predictionHistoryPage")
+        self.page_size = self.PAGE_SIZE
+        self._displayed_result_count = 0
 
-        self.setAttribute(
-            Qt.WidgetAttribute.WA_TranslucentBackground,
-            True,
+        self.result_count_animation = QVariantAnimation(self)
+        self.result_count_animation.setDuration(450)
+        self.result_count_animation.setEasingCurve(
+            QEasingCurve.Type.OutCubic
+        )
+        self.result_count_animation.valueChanged.connect(
+            self._update_result_count_label
         )
 
-        self.setAutoFillBackground(False)
+        # Animated pagination range: start, end, and total.
+        self._displayed_range = (0, 0, 0)
+        self._pagination_animation_start = (0, 0, 0)
+        self._pagination_animation_end = (0, 0, 0)
 
+        self.pagination_count_animation = QVariantAnimation(self)
+        self.pagination_count_animation.setDuration(450)
+        self.pagination_count_animation.setStartValue(0.0)
+        self.pagination_count_animation.setEndValue(1.0)
+        self.pagination_count_animation.setEasingCurve(
+            QEasingCurve.Type.OutCubic
+        )
+        self.pagination_count_animation.valueChanged.connect(
+            self._update_pagination_count_labels
+        )
+
+        self.setObjectName("predictionHistoryPage")
+        self.setAttribute(
+            Qt.WidgetAttribute.WA_TranslucentBackground, True
+        )
+        self.setAutoFillBackground(False)
         self.setStyleSheet("""
             QWidget#predictionHistoryPage {
                 background: transparent;
@@ -1969,93 +1419,299 @@ class PredictionHistoryPanel(QWidget):
         self._build_ui()
         self._connect_signals()
 
+        # Recalculate the number of records that fit after resizing.
+        self._page_size_timer = QTimer(self)
+        self._page_size_timer.setSingleShot(True)
+        self._page_size_timer.timeout.connect(
+            self._adjust_page_size
+        )
+
+    # ---------------------------------------------------------
+    # MAIN UI
+    # ---------------------------------------------------------
+
+
     def _build_ui(self):
         root = QVBoxLayout(self)
-        root.setContentsMargins(22, 17, 22, 19)
-        root.setSpacing(13)
+        root.setContentsMargins(8, 8, 8, 8)
+        root.setSpacing(7)
 
         self._build_header(root)
         self._build_statistics(root)
         self._build_filters(root)
         self._build_records(root)
-        self._build_pagination(root)
+
+        # Keep the header, statistics, and filters at their
+        # size-hint heights. Give the remaining space to records.
+        root.setStretch(0, 0)
+        root.setStretch(1, 0)
+        root.setStretch(2, 0)
+        root.setStretch(3, 1)
+
+
+    # ---------------------------------------------------------
+    # DASHBOARD HEADER ICON
+    # ---------------------------------------------------------
+
+    @staticmethod
+    def _svg_icon(svg, size):
+        renderer = QSvgRenderer(
+            QByteArray(svg.encode("utf-8"))
+        )
+
+        pixmap = QPixmap(size, size)
+        pixmap.fill(Qt.GlobalColor.transparent)
+
+        painter = QPainter(pixmap)
+        renderer.render(painter)
+        painter.end()
+
+        return pixmap
+
+    # ---------------------------------------------------------
+    # MAIN HEADER HEADING
+    # ---------------------------------------------------------
+
+    # ---------------------------------------------------------
+    # MAIN HEADER HEADING — PREDICTION HISTORY ICON
+    # ---------------------------------------------------------
+
+    @classmethod
+    def _make_main_header_heading(cls, title_text, subtitle_text):
+        container = QWidget()
+        container.setStyleSheet("""
+            QWidget {
+                background: transparent;
+                border: none;
+            }
+        """)
+
+        layout = QHBoxLayout(container)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(14)
+
+        # Prediction history icon: circular history arrow + clock.
+        history_icon = """
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+            <path
+                d="M13 20
+                   A23 23 0 1 1 9 36"
+                fill="none"
+                stroke="#55D9FF"
+                stroke-width="5.5"
+                stroke-linecap="round"
+            />
+
+            <path
+                d="M5 11 L13 20 L23 19"
+                fill="none"
+                stroke="#55D9FF"
+                stroke-width="5.5"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+            />
+
+            <circle
+                cx="34"
+                cy="33"
+                r="15"
+                fill="#55D9FF"
+            />
+
+            <path
+                d="M34 23 V33 L41 38"
+                fill="none"
+                stroke="#123B56"
+                stroke-width="3.8"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+            />
+
+            <circle
+                cx="34"
+                cy="33"
+                r="2"
+                fill="#123B56"
+            />
+        </svg>
+        """
+
+        history_icon_label = QLabel()
+        history_icon_label.setFixedSize(39, 39)
+        history_icon_label.setAlignment(
+            Qt.AlignmentFlag.AlignCenter
+        )
+
+        history_icon_label.setPixmap(
+            cls._svg_icon(history_icon, 36)
+        )
+
+        history_icon_label.setStyleSheet("""
+            QLabel {
+                background: rgba(30,105,145,55);
+                border: 1px solid rgba(110,215,250,65);
+                border-radius: 10px;
+            }
+        """)
+
+        # Dashboard-matched title and subtitle.
+        # The text is slightly lower without moving the icon.
+        title_layout = QVBoxLayout()
+        title_layout.setSpacing(3)
+        title_layout.setContentsMargins(0, 5, 0, 0)
+
+        title = QLabel(title_text)
+        title.setStyleSheet("""
+            QLabel {
+                color: rgba(255,255,255,248);
+                font-size: 19px;
+                font-weight: 800;
+                letter-spacing: 0.65px;
+                background: transparent;
+                border: none;
+            }
+        """)
+
+        subtitle = QLabel(subtitle_text)
+        subtitle.setStyleSheet("""
+            QLabel {
+                color: rgba(205,230,248,205);
+                font-size: 10px;
+                font-weight: 500;
+                letter-spacing: 0.2px;
+                background: transparent;
+                border: none;
+            }
+        """)
+
+        title_layout.addWidget(title)
+        title_layout.addWidget(subtitle)
+
+        layout.addWidget(history_icon_label)
+        layout.addLayout(title_layout, 1)
+
+        return container
+
+    # ---------------------------------------------------------
+    # SHARED SECTION HEADING
+    # ---------------------------------------------------------
+
+    @staticmethod
+    def _make_panel_heading(title_text, subtitle_text):
+        container = QWidget()
+        container.setStyleSheet("""
+            QWidget {
+                background: transparent;
+                border: none;
+            }
+        """)
+
+        layout = QHBoxLayout(container)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(8)
+
+        icon_label = QLabel()
+        icon_label.setFixedSize(27, 27)
+        icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        icon_label.setStyleSheet("""
+            QLabel {
+                background: transparent;
+                border: none;
+            }
+        """)
+
+        icon_pixmap = svg_icon(
+            "intelligence", "#69D9FF", 25
+        ).pixmap(27, 27)
+
+        icon_label.setPixmap(icon_pixmap)
+
+        text_layout = QVBoxLayout()
+        text_layout.setContentsMargins(0, 0, 0, 0)
+        text_layout.setSpacing(2)
+
+        title = QLabel(title_text)
+        title.setStyleSheet("""
+            QLabel {
+                color: #F0F8FF;
+                font-size: 14px;
+                font-weight: 800;
+                letter-spacing: 0.8px;
+                background: transparent;
+                border: none;
+            }
+        """)
+
+        subtitle = QLabel(subtitle_text)
+        subtitle.setStyleSheet("""
+            QLabel {
+                color: rgba(155,205,235,190);
+                font-size: 8px;
+                font-weight: 700;
+                letter-spacing: 1px;
+                background: transparent;
+                border: none;
+            }
+        """)
+
+        text_layout.addWidget(title)
+        text_layout.addWidget(subtitle)
+
+        layout.addWidget(icon_label)
+        layout.addLayout(text_layout)
+        layout.addStretch(1)
+
+        return container
 
     # ---------------------------------------------------------
     # HEADER
     # ---------------------------------------------------------
 
     def _build_header(self, root):
-        header = GlassSurface()
-        header.setMinimumHeight(88)
-        header.setMaximumHeight(105)
+        panel = GlassSurface()
+        panel.setMinimumHeight(88)
+        panel.setMaximumHeight(105)
 
-        layout = QHBoxLayout(header)
+        layout = QHBoxLayout(panel)
         layout.setContentsMargins(17, 11, 17, 11)
-        layout.setSpacing(9)
+        layout.setSpacing(12)
 
-        layout.addWidget(make_heading_icon())
-
-        title_layout = QVBoxLayout()
-        title_layout.setSpacing(2)
-
-        title = QLabel("PREDICTION HISTORY")
-        title.setStyleSheet("""
-            color: white;
-            font-size: 14px;
-            font-weight: 800;
-            letter-spacing: .8px;
-            background: transparent;
-        """)
-
-        subtitle = QLabel(
-            "DATABASE INTELLIGENCE / HISTORICAL ENGINE ANALYSIS"
+        heading = self._make_main_header_heading(
+            "PREDICTION HISTORY",
+            "DATABASE INTELLIGENCE  |  HISTORICAL ENGINE ANALYSIS"
         )
-        subtitle.setStyleSheet("""
-            color: rgba(155,205,235,190);
-            font-size: 8px;
-            font-weight: 700;
-            letter-spacing: 1px;
-            background: transparent;
-        """)
+        layout.addWidget(heading, 1)
 
-        title_layout.addWidget(title)
-        title_layout.addWidget(subtitle)
-
-        layout.addLayout(title_layout, 1)
-
-        self.export_csv_button = AnimatedActionButton(
-            "csv",
-            "EXPORT CSV",
-            "Export filtered records as CSV",
-            "#68D6A4",
+        self.export_csv_button = self._make_button(
+            "EXPORT CSV", "#68D6A4"
+        )
+        self.export_pdf_button = self._make_button(
+            "EXPORT PDF", "#FF687A"
+        )
+        self.export_excel_button = self._make_button(
+            "EXPORT EXCEL", "#68D6A4"
+        )
+        self.refresh_button = self._make_button(
+            "REFRESH", "#69D9FF"
+        )
+        self.back_button = self._make_button(
+            "BACK TO DASHBOARD", "#B99AFF"
         )
 
-        self.export_pdf_button = AnimatedActionButton(
-            "pdf",
-            "EXPORT PDF",
-            "Export filtered records as PDF",
-            "#FF687A",
+        self.export_csv_button.setToolTip(
+            "Export all matching records to CSV"
         )
-
-        self.export_excel_button = AnimatedActionButton(
-            "excel",
-            "EXPORT EXCEL",
-            "Export filtered records as Excel",
-            "#68D6A4",
+        self.export_pdf_button.setToolTip(
+            "Export all matching records to PDF"
         )
-
-        self.refresh_button = AnimatedActionButton(
-            "refresh",
-            "REFRESH",
-            "Refresh prediction history",
-            "#69D9FF",
+        self.export_excel_button.setToolTip(
+            "Export all matching records to Excel"
         )
-
-        self.back_button = AnimatedActionButton(
-            "back",
-            "BACK",
-            "Return to the previous dashboard",
-            "#B99AFF",
+        self.refresh_button.setToolTip(
+            "Refresh prediction history"
+        )
+        self.back_button.setToolTip(
+            "Return to the main dashboard"
         )
 
         for button in (
@@ -2065,9 +1721,52 @@ class PredictionHistoryPanel(QWidget):
             self.refresh_button,
             self.back_button,
         ):
+            button.setMinimumHeight(36)
             layout.addWidget(button)
 
-        root.addWidget(header)
+        root.addWidget(panel)
+
+    @staticmethod
+    def _make_button(text, accent):
+        button = QPushButton(text)
+        button.setCursor(Qt.CursorShape.PointingHandCursor)
+        button.setMinimumHeight(39)
+        button.setStyleSheet(f"""
+            QPushButton {{
+                color: {accent};
+                background: rgba(15,42,66,155);
+                border: 1px solid {accent};
+                border-radius: 8px;
+                padding: 7px 12px;
+                font-size: 9px;
+                font-weight: 900;
+                letter-spacing: 0.4px;
+            }}
+
+            QPushButton:hover {{
+                color: #FFFFFF;
+                background: rgba(48,105,140,180);
+                border: 1px solid {accent};
+            }}
+
+            QPushButton:pressed {{
+                background: rgba(25,75,105,220);
+            }}
+
+            QPushButton:disabled {{
+                color: rgba(150,175,195,100);
+                background: rgba(15,30,45,90);
+                border: 1px solid rgba(120,150,175,65);
+            }}
+        """)
+        return button
+
+    @staticmethod
+    def _format_rul(value):
+        try:
+            return f"{float(value):.2f} cycles"
+        except (TypeError, ValueError):
+            return str(value)
 
     # ---------------------------------------------------------
     # STATISTICS
@@ -2076,42 +1775,31 @@ class PredictionHistoryPanel(QWidget):
     def _build_statistics(self, root):
         grid = QGridLayout()
         grid.setContentsMargins(0, 0, 0, 0)
-        grid.setHorizontalSpacing(11)
+        grid.setHorizontalSpacing(9)
+        grid.setVerticalSpacing(0)
 
         self.total_stat = HistoryStatistic(
-            "TOTAL RECORDS",
-            "history",
-            "0",
-            "#69D9FF",
+            "TOTAL RECORDS", "history", "0", "#69D9FF"
         )
-
         self.engines_stat = HistoryStatistic(
-            "ENGINES ANALYZED",
-            "analyze",
-            "0",
-            "#A9C7E8",
+            "ENGINES ANALYZED", "analyze", "0", "#A9C7E8"
         )
-
         self.critical_stat = HistoryStatistic(
-            "CRITICAL / SEVERE",
-            "conditions",
-            "0",
-            "#FF687A",
+            "CRITICAL / SEVERE", "conditions", "0", "#FF687A"
         )
-
         self.normal_stat = HistoryStatistic(
-            "NORMAL RECORDS",
-            "intelligence",
-            "0",
-            "#68D6A4",
+            "NORMAL RECORDS", "speed", "0", "#68D6A4"
         )
 
-        for column, card in enumerate((
+        cards = (
             self.total_stat,
             self.engines_stat,
             self.critical_stat,
             self.normal_stat,
-        )):
+        )
+
+        for column, card in enumerate(cards):
+            card.setFixedHeight(72)
             grid.addWidget(card, 0, column)
             grid.setColumnStretch(column, 1)
 
@@ -2134,7 +1822,6 @@ class PredictionHistoryPanel(QWidget):
     @staticmethod
     def _add_filter_group(grid, row, column, title, widget):
         container = QWidget()
-
         layout = QVBoxLayout(container)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(5)
@@ -2150,13 +1837,11 @@ class PredictionHistoryPanel(QWidget):
 
         layout.addWidget(label)
         layout.addWidget(widget)
-
         grid.addWidget(container, row, column)
 
     @staticmethod
     def _make_range_widget(minimum, maximum):
         widget = QWidget()
-
         layout = QHBoxLayout(widget)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(5)
@@ -2170,53 +1855,164 @@ class PredictionHistoryPanel(QWidget):
         return widget
 
     # ---------------------------------------------------------
-    # FILTER PANEL
+    # SEARCH AND ADVANCED FILTERS
     # ---------------------------------------------------------
 
     def _build_filters(self, root):
         panel = GlassSurface()
 
+        # Protect the filter panel from vertical compression.
+        panel.setMinimumHeight(276)
+        panel.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Minimum
+        )
+
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(15, 13, 15, 13)
-        layout.setSpacing(10)
+        layout.setContentsMargins(12, 10, 12, 16)
+        layout.setSpacing(7)
 
-        # RECORD SEARCH
+        # ---------------------------------------------------------
+        # LOCAL HELPERS
+        # ---------------------------------------------------------
 
-        search_heading = QLabel("RECORD SEARCH")
-        self._style_section_heading(search_heading)
+        def make_filter_heading(title_text, subtitle_text):
+            container = QWidget()
+            container.setStyleSheet("""
+                QWidget {
+                    background: transparent;
+                    border: none;
+                }
+            """)
+            container.setMinimumHeight(36)
 
+            heading_layout = QHBoxLayout(container)
+            heading_layout.setContentsMargins(0, 0, 0, 0)
+            heading_layout.setSpacing(9)
+
+            icon_label = QLabel()
+            icon_label.setFixedSize(29, 29)
+            icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            icon_label.setPixmap(
+                svg_icon("intelligence", "#69D9FF", 27).pixmap(29, 29)
+            )
+            icon_label.setStyleSheet("background: transparent;")
+
+            text_layout = QVBoxLayout()
+            text_layout.setContentsMargins(0, 0, 0, 0)
+            text_layout.setSpacing(3)
+
+            title = QLabel(title_text)
+            title.setStyleSheet("""
+                QLabel {
+                    color: #F0F8FF;
+                    font-size: 15px;
+                    font-weight: 900;
+                    letter-spacing: 0.8px;
+                    background: transparent;
+                    border: none;
+                }
+            """)
+
+            subtitle = QLabel(subtitle_text)
+            subtitle.setStyleSheet("""
+                QLabel {
+                    color: rgba(155,205,235,210);
+                    font-size: 9px;
+                    font-weight: 700;
+                    letter-spacing: 0.8px;
+                    background: transparent;
+                    border: none;
+                }
+            """)
+
+            text_layout.addWidget(title)
+            text_layout.addWidget(subtitle)
+
+            heading_layout.addWidget(icon_label)
+            heading_layout.addLayout(text_layout)
+            heading_layout.addStretch(1)
+
+            return container
+
+        def increase_font_size(widget, old_size=10, new_size=11):
+            stylesheet = widget.styleSheet()
+            stylesheet = stylesheet.replace(
+                f"font-size: {old_size}px;",
+                f"font-size: {new_size}px;"
+            )
+            widget.setStyleSheet(stylesheet)
+
+        def add_filter_group(grid, row, column, title_text, widget):
+            container = QWidget()
+
+            group_layout = QVBoxLayout(container)
+            group_layout.setContentsMargins(0, 0, 0, 0)
+            group_layout.setSpacing(6)
+
+            label = QLabel(title_text)
+            label.setStyleSheet("""
+                QLabel {
+                    color: #BBD3E5;
+                    font-size: 9px;
+                    font-weight: 900;
+                    letter-spacing: 0.6px;
+                    background: transparent;
+                }
+            """)
+
+            group_layout.addWidget(label)
+            group_layout.addWidget(widget)
+
+            grid.addWidget(container, row, column)
+
+        # ---------------------------------------------------------
+        # RECORD SEARCH HEADING
+        # ---------------------------------------------------------
+
+        search_heading = make_filter_heading(
+            "RECORD SEARCH",
+            "FIND HISTORICAL ENGINE PREDICTION RECORDS"
+        )
         layout.addWidget(search_heading)
 
+        # ---------------------------------------------------------
+        # SEARCH CONTROLS
+        # ---------------------------------------------------------
+
         search_row = QHBoxLayout()
-        search_row.setSpacing(9)
+        search_row.setContentsMargins(0, 0, 0, 0)
+        search_row.setSpacing(10)
 
         self.search_type = QComboBox()
         self.search_type.addItems([
             "ENGINE ID",
-            "RECORD ID",
+            "RECORD ID"
         ])
 
         style_glass_combo(
             self.search_type,
-            width=145,
-            height=36,
+            width=155,
+            height=34
         )
+        increase_font_size(self.search_type)
 
         self.search_input = QLineEdit()
-        self.search_input.setPlaceholderText(
-            "Enter engine ID..."
-        )
-
-        style_line_edit(self.search_input, 36)
+        self.search_input.setPlaceholderText("Enter engine ID...")
         self.search_input.setClearButtonEnabled(True)
+
+        style_line_edit(self.search_input, 34)
+        increase_font_size(self.search_input)
 
         self.search_button = FilterActionButton(
             "analyze",
             "SEARCH",
-            "#69D9FF",
+            "#69D9FF"
         )
+        self.search_button.setMinimumWidth(115)
+        self.search_button.setFixedHeight(34)
+        increase_font_size(self.search_button, 9, 10)
 
-        self.search_button.setMinimumWidth(118)
         self.search_button.setToolTip(
             "Search records using the selected identifier"
         )
@@ -2227,12 +2023,19 @@ class PredictionHistoryPanel(QWidget):
 
         layout.addLayout(search_row)
 
-        # ADVANCED FILTERS
+        # ---------------------------------------------------------
+        # ADVANCED FILTERS HEADING
+        # ---------------------------------------------------------
 
-        advanced_heading = QLabel("ADVANCED FILTERS")
-        self._style_section_heading(advanced_heading)
-
+        advanced_heading = make_filter_heading(
+            "ADVANCED FILTERS",
+            "REFINE RECORDS USING ENGINE HEALTH AND OPERATING PARAMETERS"
+        )
         layout.addWidget(advanced_heading)
+
+        # ---------------------------------------------------------
+        # DATASET AND HEALTH STATUS
+        # ---------------------------------------------------------
 
         self.dataset_filter = QComboBox()
         self.dataset_filter.addItems([
@@ -2240,7 +2043,7 @@ class PredictionHistoryPanel(QWidget):
             "FD001",
             "FD002",
             "FD003",
-            "FD004",
+            "FD004"
         ])
 
         self.status_filter = QComboBox()
@@ -2253,80 +2056,124 @@ class PredictionHistoryPanel(QWidget):
             "NORMAL",
         ])
 
-        style_glass_combo(self.dataset_filter)
-        style_glass_combo(self.status_filter)
+        style_glass_combo(self.dataset_filter, height=34)
+        style_glass_combo(self.status_filter, height=34)
+
+        increase_font_size(self.dataset_filter)
+        increase_font_size(self.status_filter)
+
+        # ---------------------------------------------------------
+        # CYCLE RANGE
+        # ---------------------------------------------------------
 
         self.cycle_min_input = QLineEdit()
         self.cycle_max_input = QLineEdit()
+
+        for field, placeholder in (
+            (self.cycle_min_input, "Min"),
+            (self.cycle_max_input, "Max"),
+        ):
+            field.setPlaceholderText(placeholder)
+            field.setValidator(
+                QIntValidator(0, 1000000, field)
+            )
+            style_line_edit(field, 34)
+            increase_font_size(field)
+
+        # ---------------------------------------------------------
+        # PREDICTED RUL RANGE
+        # ---------------------------------------------------------
 
         self.rul_min_input = QLineEdit()
         self.rul_max_input = QLineEdit()
 
         for field, placeholder in (
-            (self.cycle_min_input, "Min"),
-            (self.cycle_max_input, "Max"),
             (self.rul_min_input, "Min"),
             (self.rul_max_input, "Max"),
         ):
             field.setPlaceholderText(placeholder)
-
             field.setValidator(
-                QDoubleValidator(
-                    0.0,
-                    1000000.0,
-                    2,
-                    field,
-                )
+                QDoubleValidator(0.0, 1000000.0, 2, field)
             )
+            field.validator().setNotation(
+                QDoubleValidator.Notation.StandardNotation
+            )
+            style_line_edit(field, 34)
+            increase_font_size(field)
 
-            style_line_edit(field)
+        # ---------------------------------------------------------
+        # DATE AND TIME CONTROLS
+        # ---------------------------------------------------------
 
         self.from_datetime = DateTimeField("Select from")
         self.to_datetime = DateTimeField("Select to")
 
+        self.from_datetime.setFixedHeight(34)
+        self.to_datetime.setFixedHeight(34)
+
+        increase_font_size(self.from_datetime.field)
+        increase_font_size(self.to_datetime.field)
+
+        # ---------------------------------------------------------
+        # FILTER ACTION BUTTONS
+        # ---------------------------------------------------------
+
         self.apply_filters_button = FilterActionButton(
             "filter",
             "APPLY",
-            "#69D9FF",
+            "#69D9FF"
         )
 
         self.reset_filters_button = FilterActionButton(
             "rotate-ccw",
             "RESET",
-            "#A9C7E8",
+            "#A9C7E8"
         )
 
-        # FIRST ROW
+        self.apply_filters_button.setFixedHeight(34)
+        self.reset_filters_button.setFixedHeight(34)
+
+        increase_font_size(
+            self.apply_filters_button, 9, 10
+        )
+        increase_font_size(
+            self.reset_filters_button, 9, 10
+        )
+
+        # ---------------------------------------------------------
+        # FIRST FILTER ROW
+        # ---------------------------------------------------------
 
         first_row = QGridLayout()
-        first_row.setHorizontalSpacing(10)
+        first_row.setContentsMargins(0, 0, 0, 0)
+        first_row.setHorizontalSpacing(12)
         first_row.setVerticalSpacing(5)
 
-        self._add_filter_group(
+        add_filter_group(
             first_row,
             0,
             0,
             "DATASET",
-            self.dataset_filter,
+            self.dataset_filter
         )
 
-        self._add_filter_group(
+        add_filter_group(
             first_row,
             0,
             1,
             "HEALTH STATUS",
-            self.status_filter,
+            self.status_filter
         )
 
-        self._add_filter_group(
+        add_filter_group(
             first_row,
             0,
             2,
             "CYCLE RANGE",
             self._make_range_widget(
                 self.cycle_min_input,
-                self.cycle_max_input,
-            ),
+                self.cycle_max_input
+            )
         )
 
         for column in range(3):
@@ -2334,58 +2181,56 @@ class PredictionHistoryPanel(QWidget):
 
         layout.addLayout(first_row)
 
-        # SECOND ROW
+        # ---------------------------------------------------------
+        # SECOND FILTER ROW
+        # ---------------------------------------------------------
 
         second_row = QGridLayout()
-        second_row.setHorizontalSpacing(9)
+        second_row.setContentsMargins(0, 0, 0, 0)
+        second_row.setHorizontalSpacing(12)
         second_row.setVerticalSpacing(5)
 
-        self._add_filter_group(
+        add_filter_group(
             second_row,
             0,
             0,
             "PREDICTED RUL RANGE",
             self._make_range_widget(
                 self.rul_min_input,
-                self.rul_max_input,
-            ),
+                self.rul_max_input
+            )
         )
 
-        self._add_filter_group(
+        add_filter_group(
             second_row,
             0,
             1,
             "FROM DATE/TIME",
-            self.from_datetime,
+            self.from_datetime
         )
 
-        self._add_filter_group(
+        add_filter_group(
             second_row,
             0,
             2,
             "TO DATE/TIME",
-            self.to_datetime,
+            self.to_datetime
         )
 
         actions = QWidget()
-
         actions_layout = QHBoxLayout(actions)
         actions_layout.setContentsMargins(0, 0, 0, 0)
-        actions_layout.setSpacing(5)
+        actions_layout.setSpacing(7)
 
-        actions_layout.addWidget(
-            self.apply_filters_button
-        )
-        actions_layout.addWidget(
-            self.reset_filters_button
-        )
+        actions_layout.addWidget(self.apply_filters_button)
+        actions_layout.addWidget(self.reset_filters_button)
 
-        self._add_filter_group(
+        add_filter_group(
             second_row,
             0,
             3,
             "ACTIONS",
-            actions,
+            actions
         )
 
         for column in range(4):
@@ -2393,113 +2238,140 @@ class PredictionHistoryPanel(QWidget):
 
         layout.addLayout(second_row)
 
+        # Extra breathing room after the final filter row.
+        layout.addSpacing(3)
+
         root.addWidget(panel)
 
     # ---------------------------------------------------------
-    # RECORD TABLE
+    # PREDICTION RECORDS TABLE
     # ---------------------------------------------------------
+
 
     def _build_records(self, root):
         panel = GlassSurface()
 
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(15, 13, 15, 13)
-        layout.setSpacing(10)
+        layout.setContentsMargins(10, 8, 10, 8)
+        layout.setSpacing(6)
 
+        # SECTION HEADING
         heading = QHBoxLayout()
+        heading.setContentsMargins(0, 0, 0, 0)
+        heading.setSpacing(8)
 
-        title = QLabel("PREDICTION RECORDS")
-        title.setStyleSheet("""
-            color: white;
-            font-size: 12px;
-            font-weight: 900;
-            letter-spacing: 1.1px;
-            background: transparent;
-        """)
+        title = self._make_panel_heading(
+            "PREDICTION RECORDS",
+            "FILTERED HISTORICAL RESULTS / ENGINE HEALTH PREDICTIONS"
+        )
 
-        self.result_count = QLabel("0 RECORDS")
+        self.result_count = QLabel("0 MATCHING RECORDS")
+        self.result_count.setAlignment(
+            Qt.AlignmentFlag.AlignRight |
+            Qt.AlignmentFlag.AlignVCenter
+        )
         self.result_count.setStyleSheet("""
-            color: #69D9FF;
-            font-size: 11px;
-            font-weight: 900;
-            background: transparent;
+            QLabel {
+                color: #69D9FF;
+                font-size: 11px;
+                font-weight: 900;
+                background: transparent;
+                border: none;
+            }
         """)
 
-        heading.addWidget(title)
-        heading.addStretch(1)
+        heading.addWidget(title, 1)
         heading.addWidget(self.result_count)
-
         layout.addLayout(heading)
 
-        self.table = QTableWidget(0, 8)
-
+        # TABLE
+        self.table = QTableWidget(0, len(self.HEADERS))
         self.table.setHorizontalHeaderLabels([
-            "RECORD ID",
-            "DATASET",
-            "ENGINE ID",
-            "CYCLE",
-            "PREDICTED RUL",
-            "HEALTH STATUS",
-            "RECOMMENDATION",
-            "CREATED AT",
+            header.upper() for header in self.HEADERS
         ])
 
+        self.table.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Expanding
+        )
+
+        self.table.setMinimumHeight(330)
         self.table.setAlternatingRowColors(True)
+        self.table.setWordWrap(False)
+        self.table.setTextElideMode(
+            Qt.TextElideMode.ElideRight
+        )
 
         self.table.setEditTriggers(
             QTableWidget.EditTrigger.NoEditTriggers
         )
-
         self.table.setSelectionBehavior(
             QTableWidget.SelectionBehavior.SelectRows
         )
-
         self.table.setSelectionMode(
             QTableWidget.SelectionMode.SingleSelection
         )
 
-        self.table.verticalHeader().setVisible(False)
-        self.table.verticalHeader().setDefaultSectionSize(49)
-        self.table.setWordWrap(True)
+        # ROW CONFIGURATION
+        vertical_header = self.table.verticalHeader()
 
+        vertical_header.setVisible(False)
+        vertical_header.setSectionResizeMode(
+            QHeaderView.ResizeMode.Fixed
+        )
+        vertical_header.setStretchLastSection(False)
+
+        # COLUMN CONFIGURATION
         header = self.table.horizontalHeader()
-
         header.setSectionResizeMode(
-            QHeaderView.ResizeMode.ResizeToContents
+            QHeaderView.ResizeMode.Stretch
+        )
+        header.setMinimumSectionSize(60)
+        header.setFixedHeight(38)
+        header.setDefaultAlignment(
+            Qt.AlignmentFlag.AlignCenter
         )
 
-        header.setSectionResizeMode(
-            6,
-            QHeaderView.ResizeMode.Stretch,
+        # SCROLLBARS
+        self.table.setVerticalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        self.table.verticalScrollBar().setEnabled(False)
+
+        self.table.setHorizontalScrollBarPolicy(
+            Qt.ScrollBarPolicy.ScrollBarAsNeeded
         )
 
-        header.setMinimumSectionSize(85)
-
+        # TABLE STYLING
         self.table.setStyleSheet("""
             QTableWidget {
-                color: rgba(240,248,255,245);
+                color: rgba(240,248,255,250);
                 background: rgba(3,19,37,125);
                 alternate-background-color: rgba(28,63,91,75);
                 border: 1px solid rgba(160,215,245,65);
                 border-radius: 9px;
-                gridline-color: rgba(175,215,240,35);
-                font-size: 12px;
+                gridline-color: rgba(175,215,240,45);
+                font-size: 11px;
+                font-weight: 600;
                 outline: none;
             }
 
             QHeaderView::section {
-                color: #D9F0FF;
-                background: rgba(37,91,128,185);
+                color: #E8F7FF;
+                background: rgba(37,91,128,205);
                 border: none;
-                border-right: 1px solid rgba(190,225,245,35);
-                padding: 13px 8px;
-                font-size: 10px;
+                border-right: 1px solid rgba(190,225,245,55);
+                border-bottom: 1px solid rgba(190,225,245,45);
+                padding: 6px 5px;
+                font-size: 12px;
                 font-weight: 900;
+                text-align: center;
             }
 
             QTableWidget::item {
-                padding: 9px 7px;
-                border-bottom: 1px solid rgba(180,215,240,25);
+                padding: 4px 6px;
+                border-bottom: 1px solid rgba(180,215,240,35);
+                text-align: center;
             }
 
             QTableWidget::item:selected {
@@ -2507,27 +2379,9 @@ class PredictionHistoryPanel(QWidget):
                 color: white;
             }
 
-            QScrollBar:vertical {
-                background: rgba(5,25,45,75);
-                width: 9px;
-                margin: 2px;
-                border-radius: 4px;
-            }
-
-            QScrollBar::handle:vertical {
-                background: rgba(115,190,225,145);
-                border-radius: 4px;
-                min-height: 30px;
-            }
-
-            QScrollBar::add-line:vertical,
-            QScrollBar::sub-line:vertical {
-                height: 0;
-            }
-
             QScrollBar:horizontal {
                 background: rgba(5,25,45,75);
-                height: 9px;
+                height: 8px;
                 margin: 2px;
                 border-radius: 4px;
             }
@@ -2539,205 +2393,174 @@ class PredictionHistoryPanel(QWidget):
             }
         """)
 
+        # EMPTY STATE
         self.empty_label = QLabel(
             "NO PREDICTION RECORDS FOUND"
         )
-
         self.empty_label.setAlignment(
             Qt.AlignmentFlag.AlignCenter
         )
-
         self.empty_label.setStyleSheet("""
-            color: rgba(190,220,240,195);
-            font-size: 14px;
-            font-weight: 800;
-            background: transparent;
-            padding: 30px;
+            QLabel {
+                color: rgba(190,220,240,195);
+                font-size: 13px;
+                font-weight: 800;
+                background: transparent;
+                padding: 12px;
+            }
         """)
 
-        self.table_opacity = QGraphicsOpacityEffect(
-            self.table
-        )
-
-        self.table.setGraphicsEffect(
-            self.table_opacity
-        )
+        # TABLE FADE ANIMATION
+        self.table_opacity = QGraphicsOpacityEffect(self.table)
+        self.table.setGraphicsEffect(self.table_opacity)
 
         self.table_fade = QPropertyAnimation(
             self.table_opacity,
             b"opacity",
-            self,
+            self
         )
-
         self.table_fade.setDuration(260)
         self.table_fade.setStartValue(0.35)
         self.table_fade.setEndValue(1.0)
-
         self.table_fade.setEasingCurve(
             QEasingCurve.Type.OutCubic
         )
 
+        # ADD WIDGETS
         layout.addWidget(self.table, 1)
-        layout.addWidget(self.empty_label)
+        layout.addWidget(self.empty_label, 1)
+        self.empty_label.hide()
+
+        self._build_pagination(layout)
 
         root.addWidget(panel, 1)
 
+
+
     # ---------------------------------------------------------
-    # PAGINATION
+    # PAGINATION UI
     # ---------------------------------------------------------
 
-    @staticmethod
-    def _make_button(text, accent):
-        button = QPushButton(text)
-
-        button.setCursor(
-            Qt.CursorShape.PointingHandCursor
+    def _build_pagination(self, parent_layout):
+        self.pagination_panel = QWidget()
+        self.pagination_panel.setObjectName(
+            "predictionPagination"
         )
 
-        button.setMinimumHeight(39)
-
-        button.setStyleSheet(f"""
-            QPushButton {{
-                color: white;
-                background: rgba(22,65,96,145);
-                border: 1px solid {accent};
-                border-radius: 7px;
-                padding: 8px 13px;
-                font-size: 10px;
-                font-weight: 900;
-                letter-spacing: .5px;
-            }}
-
-            QPushButton:hover {{
-                background: rgba(42,112,150,195);
-            }}
-
-            QPushButton:pressed {{
-                background: rgba(15,48,76,220);
-            }}
-
-            QPushButton:disabled {{
-                color: rgba(170,195,215,90);
-                background: rgba(15,35,55,100);
-                border: 1px solid rgba(130,165,190,45);
-            }}
+        self.pagination_panel.setStyleSheet("""
+            QWidget#predictionPagination {
+                background: transparent;
+                border: none;
+            }
         """)
 
-        return button
-
-    def _build_pagination(self, root):
-        self.pagination_panel = GlassSurface()
-        self.pagination_panel.setMinimumHeight(65)
+        self.pagination_panel.setFixedHeight(40)
 
         layout = QHBoxLayout(self.pagination_panel)
-        layout.setContentsMargins(15, 9, 15, 9)
-        layout.setSpacing(13)
+        layout.setContentsMargins(2, 2, 2, 0)
+        layout.setSpacing(8)
 
-        self.entries_label = QLabel(
-            "SHOWING 0–0 OF 0 ENTRIES"
+        # --------------------------------------------------
+        # PAGE SIZE INDICATOR — BOTTOM LEFT
+        # --------------------------------------------------
+        self.page_size_label = QLabel(
+            f"{self.page_size} PER PAGE"
         )
+        self.page_size_label.setAlignment(
+            Qt.AlignmentFlag.AlignCenter
+        )
+        self.page_size_label.setFixedHeight(27)
+        self.page_size_label.setMinimumWidth(88)
+
+        self.page_size_label.setStyleSheet("""
+            QLabel {
+                color: #69D9FF;
+                background: rgba(25,75,105,100);
+                border: 1px solid rgba(105,217,255,110);
+                border-radius: 7px;
+                padding: 3px 9px;
+                font-size: 9px;
+                font-weight: 900;
+                letter-spacing: 0.4px;
+            }
+        """)
+
+        # --------------------------------------------------
+        # ANIMATED RECORD RANGE
+        # --------------------------------------------------
+        self.entries_label = QLabel(
+            "SHOWING 0–0 OF 0 RECORDS"
+        )
+        self.entries_label.setAlignment(
+            Qt.AlignmentFlag.AlignLeft |
+            Qt.AlignmentFlag.AlignVCenter
+        )
+
+        self.entries_label.setMinimumWidth(185)
 
         self.entries_label.setStyleSheet("""
-            color: #B7D2E7;
-            font-size: 10px;
-            font-weight: 800;
-            background: transparent;
+            QLabel {
+                color: #B7D2E7;
+                font-size: 9px;
+                font-weight: 800;
+                background: transparent;
+                border: none;
+            }
         """)
 
+        # --------------------------------------------------
+        # NAVIGATION BUTTONS — RIGHT
+        # --------------------------------------------------
         self.previous_button = self._make_button(
-            "‹  PREVIOUS",
-            "#69D9FF",
+            "‹  PREVIOUS", "#69D9FF"
         )
-
-        self.page_slider = QSlider(
-            Qt.Orientation.Horizontal
-        )
-
-        self.page_slider.setRange(1, 1)
-        self.page_slider.setValue(1)
-        self.page_slider.setMinimumWidth(180)
-        self.page_slider.setMaximumWidth(360)
-        self.page_slider.setSingleStep(1)
-        self.page_slider.setPageStep(1)
-
-        self.page_slider.setStyleSheet("""
-            QSlider::groove:horizontal {
-                height: 6px;
-                background: rgba(100,155,190,80);
-                border-radius: 3px;
-            }
-
-            QSlider::sub-page:horizontal {
-                background: #36BCEB;
-                border-radius: 3px;
-            }
-
-            QSlider::handle:horizontal {
-                background: #D9F5FF;
-                border: 2px solid #55CFFF;
-                width: 16px;
-                height: 16px;
-                margin: -7px 0;
-                border-radius: 9px;
-            }
-
-            QSlider::handle:horizontal:hover {
-                background: white;
-                border: 2px solid #69D9FF;
-            }
-        """)
+        self.previous_button.setFixedSize(105, 30)
 
         self.page_label = QLabel("PAGE 1 / 1")
         self.page_label.setMinimumWidth(85)
-
         self.page_label.setAlignment(
             Qt.AlignmentFlag.AlignCenter
         )
-
         self.page_label.setStyleSheet("""
-            color: #69D9FF;
-            font-size: 11px;
-            font-weight: 900;
-            background: transparent;
+            QLabel {
+                color: #69D9FF;
+                font-size: 10px;
+                font-weight: 900;
+                background: transparent;
+                border: none;
+            }
         """)
 
         self.next_button = self._make_button(
-            "NEXT  ›",
-            "#69D9FF",
+            "NEXT  ›", "#69D9FF"
         )
+        self.next_button.setFixedSize(105, 30)
 
+        # Left: page size + animated range.
+        layout.addWidget(self.page_size_label)
         layout.addWidget(self.entries_label)
+
+        # Right: pagination controls.
         layout.addStretch(1)
         layout.addWidget(self.previous_button)
-        layout.addWidget(self.page_slider)
         layout.addWidget(self.page_label)
         layout.addWidget(self.next_button)
 
-        root.addWidget(self.pagination_panel)
-
+        parent_layout.addWidget(self.pagination_panel)
         self.pagination_panel.setVisible(False)
 
     # ---------------------------------------------------------
-    # SIGNALS
+    # SIGNAL CONNECTIONS
     # ---------------------------------------------------------
 
     def _connect_signals(self):
-        self.export_csv_button.clicked.connect(
-            self.export_csv
-        )
-
-        self.export_pdf_button.clicked.connect(
-            self.export_pdf
-        )
-
-        self.export_excel_button.clicked.connect(
-            self.export_excel
-        )
+        self.export_csv_button.clicked.connect(self.export_csv)
+        self.export_pdf_button.clicked.connect(self.export_pdf)
+        self.export_excel_button.clicked.connect(self.export_excel)
 
         self.refresh_button.clicked.connect(
             self.refresh_requested.emit
         )
-
         self.back_button.clicked.connect(
             self.back_requested.emit
         )
@@ -2745,15 +2568,12 @@ class PredictionHistoryPanel(QWidget):
         self.apply_filters_button.clicked.connect(
             self.apply_filters
         )
-
         self.reset_filters_button.clicked.connect(
             self.reset_filters
         )
-
         self.search_button.clicked.connect(
             self.apply_filters
         )
-
         self.search_input.returnPressed.connect(
             self.apply_filters
         )
@@ -2765,13 +2585,8 @@ class PredictionHistoryPanel(QWidget):
         self.previous_button.clicked.connect(
             self.previous_page
         )
-
         self.next_button.clicked.connect(
             self.next_page
-        )
-
-        self.page_slider.valueChanged.connect(
-            self.go_to_page
         )
 
     def _update_search_placeholder(self, search_type):
@@ -2780,7 +2595,6 @@ class PredictionHistoryPanel(QWidget):
             if search_type == "ENGINE ID"
             else "Enter record ID..."
         )
-
         self.search_input.clear()
 
     # ---------------------------------------------------------
@@ -2789,15 +2603,17 @@ class PredictionHistoryPanel(QWidget):
 
     def set_records(self, records):
         self.records = list(records or [])
-
-        self._update_statistics()
+        self._update_statistics(restart_from_zero=True)
         self.apply_filters()
 
-    def _update_statistics(self):
+    def _update_statistics(self, restart_from_zero=False):
         total = len(self.records)
 
         engines = {
-            str(record[2])
+            (
+                str(record[1]).strip().upper(),
+                str(record[2]).strip()
+            )
             for record in self.records
             if len(record) > 2
         }
@@ -2813,51 +2629,129 @@ class PredictionHistoryPanel(QWidget):
 
             if "critical" in status or "severe" in status:
                 critical += 1
-
             elif "normal" in status:
                 normal += 1
 
-        self.total_stat.set_value(total)
-        self.engines_stat.set_value(len(engines))
-        self.critical_stat.set_value(critical)
-        self.normal_stat.set_value(normal)
+        self.total_stat.set_value(
+            total, from_zero=restart_from_zero
+        )
+        self.engines_stat.set_value(
+            len(engines), from_zero=restart_from_zero
+        )
+        self.critical_stat.set_value(
+            critical, from_zero=restart_from_zero
+        )
+        self.normal_stat.set_value(
+            normal, from_zero=restart_from_zero
+        )
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        self._update_statistics(restart_from_zero=True)
 
     @staticmethod
     def _parse_optional_number(field):
-        value = field.text().strip()
+        text = field.text().strip()
 
-        if not value:
+        if not text:
             return None
 
         try:
-            return float(value)
-        except ValueError:
+            value = float(text)
+        except (TypeError, ValueError):
             return None
+
+        return value if value >= 0 else None
 
     @staticmethod
     def _record_datetime(value):
         if isinstance(value, datetime):
-            return value
+            parsed = value
+        else:
+            text = str(value).strip()
 
-        text = str(value).strip()
+            if not text:
+                return None
 
-        formats = (
-            "%Y-%m-%d %H:%M:%S",
-            "%Y-%m-%d %H:%M:%S.%f",
-            "%Y-%m-%dT%H:%M:%S",
-            "%Y-%m-%dT%H:%M:%S.%f",
-            "%Y-%m-%d",
-            "%d-%m-%Y %H:%M:%S",
-            "%d/%m/%Y %H:%M:%S",
+            parsed = None
+
+            try:
+                parsed = datetime.fromisoformat(
+                    text.replace("Z", "+00:00")
+                )
+            except ValueError:
+                formats = (
+                    "%Y-%m-%d %H:%M:%S",
+                    "%Y-%m-%d %H:%M:%S.%f",
+                    "%Y-%m-%dT%H:%M:%S",
+                    "%Y-%m-%dT%H:%M:%S.%f",
+                    "%Y-%m-%d",
+                    "%d-%m-%Y %H:%M:%S",
+                    "%d/%m/%Y %H:%M:%S",
+                )
+
+                for fmt in formats:
+                    try:
+                        parsed = datetime.strptime(text, fmt)
+                        break
+                    except ValueError:
+                        continue
+
+            if parsed is None:
+                return None
+
+        if parsed.tzinfo is not None:
+            parsed = parsed.astimezone().replace(tzinfo=None)
+
+        return parsed
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+
+        if hasattr(self, "_page_size_timer"):
+            self._page_size_timer.start(0)
+
+
+    def _adjust_page_size(self):
+        """Fit between 10 and 14 complete records in the table."""
+
+        if not hasattr(self, "table"):
+            return
+
+        if not self.table.isVisible():
+            return
+
+        viewport_height = self.table.viewport().height()
+        row_height = self.ROW_HEIGHT
+
+        if viewport_height <= 0:
+            return
+
+        # Calculate how many complete rows fit in the viewport.
+        available_rows = viewport_height // row_height
+
+        new_page_size = max(
+            self.MIN_PAGE_SIZE,
+            min(self.MAX_PAGE_SIZE, available_rows)
         )
 
-        for fmt in formats:
-            try:
-                return datetime.strptime(text, fmt)
-            except (ValueError, TypeError):
-                pass
+        if new_page_size == self.page_size:
+            return
 
-        return None
+        # Preserve approximately the same starting record after resizing.
+        previous_start_index = (
+            (self.current_page - 1) * self.page_size
+        )
+
+        self.page_size = new_page_size
+
+        self.current_page = (
+            previous_start_index // self.page_size
+        ) + 1
+
+        # Rebuild the visible page using the new capacity.
+        self._populate_current_page()
+
 
     @staticmethod
     def _status_matches(record_status, selected_status):
@@ -2866,47 +2760,73 @@ class PredictionHistoryPanel(QWidget):
 
         if target == "all conditions":
             return True
-
         if target == "severe warning":
             return "severe" in status
-
         if target == "critical":
             return "critical" in status
-
         if target == "warning":
-            return (
-                "warning" in status
-                and "severe" not in status
-            )
-
+            return "warning" in status and "severe" not in status
         if target == "caution":
             return "caution" in status
-
         if target == "normal":
             return "normal" in status
 
         return target in status
 
     def _validate_filters(self):
-        for minimum_field, maximum_field, label in (
+        numeric_fields = (
+            (self.cycle_min_input, "Cycle minimum", True),
+            (self.cycle_max_input, "Cycle maximum", True),
+            (self.rul_min_input, "Predicted RUL minimum", False),
+            (self.rul_max_input, "Predicted RUL maximum", False),
+        )
+
+        parsed = {}
+
+        for field, label, integer_only in numeric_fields:
+            text = field.text().strip()
+
+            if not text:
+                parsed[field] = None
+                continue
+
+            try:
+                value = int(text) if integer_only else float(text)
+            except ValueError:
+                QMessageBox.warning(
+                    self,
+                    "Invalid Filter Value",
+                    f"{label} must be a valid "
+                    f"{'whole number' if integer_only else 'number'}.",
+                )
+                field.setFocus()
+                return False
+
+            if value < 0:
+                QMessageBox.warning(
+                    self,
+                    "Invalid Filter Value",
+                    f"{label} cannot be negative.",
+                )
+                field.setFocus()
+                return False
+
+            parsed[field] = value
+
+        for min_field, max_field, label in (
             (
                 self.cycle_min_input,
                 self.cycle_max_input,
-                "Cycle range",
+                "Cycle range"
             ),
             (
                 self.rul_min_input,
                 self.rul_max_input,
-                "Predicted RUL range",
+                "Predicted RUL range"
             ),
         ):
-            minimum = self._parse_optional_number(
-                minimum_field
-            )
-
-            maximum = self._parse_optional_number(
-                maximum_field
-            )
+            minimum = parsed[min_field]
+            maximum = parsed[max_field]
 
             if (
                 minimum is not None
@@ -2918,6 +2838,7 @@ class PredictionHistoryPanel(QWidget):
                     "Invalid Filter Range",
                     f"{label}: minimum cannot exceed maximum.",
                 )
+                min_field.setFocus()
                 return False
 
         start = self.from_datetime.value()
@@ -2933,14 +2854,38 @@ class PredictionHistoryPanel(QWidget):
 
         return True
 
+    @staticmethod
+    def _normalize_identifier(value):
+        text = str(value).strip().casefold()
+
+        try:
+            return str(int(text))
+        except (ValueError, TypeError):
+            return text
+
+    def _update_result_count_label(self, value):
+        self._displayed_result_count = round(value)
+        self.result_count.setText(
+            f"{self._displayed_result_count:,} MATCHING RECORDS"
+        )
+
+    def _animate_result_count(self, target):
+        self.result_count_animation.stop()
+
+        start = self._displayed_result_count
+        target = int(target)
+
+        self.result_count_animation.setStartValue(start)
+        self.result_count_animation.setEndValue(target)
+        self.result_count_animation.start()
+
     def apply_filters(self):
         if not self._validate_filters():
             return
 
         dataset = self.dataset_filter.currentText()
-        status_filter = self.status_filter.currentText()
-
-        query = self.search_input.text().strip().casefold()
+        selected_status = self.status_filter.currentText()
+        query = self.search_input.text().strip()
         search_type = self.search_type.currentText()
 
         cycle_min = self._parse_optional_number(
@@ -2949,7 +2894,6 @@ class PredictionHistoryPanel(QWidget):
         cycle_max = self._parse_optional_number(
             self.cycle_max_input
         )
-
         rul_min = self._parse_optional_number(
             self.rul_min_input
         )
@@ -2963,6 +2907,13 @@ class PredictionHistoryPanel(QWidget):
         start_dt = start_qdt.toPython() if start_qdt else None
         end_dt = end_qdt.toPython() if end_qdt else None
 
+        if start_dt is not None:
+            start_dt = self._record_datetime(start_dt)
+
+        if end_dt is not None:
+            end_dt = self._record_datetime(end_dt)
+
+        normalized_query = self._normalize_identifier(query)
         filtered = []
 
         for record in self.records:
@@ -2971,15 +2922,14 @@ class PredictionHistoryPanel(QWidget):
 
             if (
                 dataset != "ALL DATASETS"
-                and str(record[1]).upper() != dataset
+                and str(record[1]).strip().upper() != dataset
             ):
                 continue
 
             if (
-                status_filter != "ALL CONDITIONS"
+                selected_status != "ALL CONDITIONS"
                 and not self._status_matches(
-                    record[5],
-                    status_filter,
+                    record[5], selected_status
                 )
             ):
                 continue
@@ -2991,7 +2941,10 @@ class PredictionHistoryPanel(QWidget):
                     else record[0]
                 )
 
-                if query not in str(value).casefold():
+                if (
+                    self._normalize_identifier(value)
+                    != normalized_query
+                ):
                     continue
 
             try:
@@ -3002,53 +2955,57 @@ class PredictionHistoryPanel(QWidget):
 
             if cycle_min is not None and cycle < cycle_min:
                 continue
-
             if cycle_max is not None and cycle > cycle_max:
                 continue
-
             if rul_min is not None and rul < rul_min:
                 continue
-
             if rul_max is not None and rul > rul_max:
                 continue
 
-            if start_dt or end_dt:
+            if start_dt is not None or end_dt is not None:
                 record_dt = self._record_datetime(record[7])
 
                 if record_dt is None:
                     continue
-
-                if start_dt and record_dt < start_dt:
+                if start_dt is not None and record_dt < start_dt:
                     continue
-
-                if end_dt and record_dt > end_dt:
+                if end_dt is not None and record_dt > end_dt:
                     continue
 
             filtered.append(record)
 
+        def record_id_sort_key(record):
+            record_id = str(record[0]).strip()
+
+            if record_id.isdigit():
+                return (0, int(record_id))
+
+            return (1, record_id.casefold())
+
+        filtered.sort(key=record_id_sort_key)
+
         self.filtered_records = filtered
         self.current_page = 1
 
+        self._animate_result_count(len(self.filtered_records))
         self._update_pagination()
         self._populate_current_page()
 
     def reset_filters(self):
-        for combo in (
+        combos = (
             self.search_type,
             self.dataset_filter,
             self.status_filter,
-        ):
+        )
+
+        for combo in combos:
             combo.blockSignals(True)
 
         self.search_type.setCurrentIndex(0)
         self.dataset_filter.setCurrentIndex(0)
         self.status_filter.setCurrentIndex(0)
 
-        for combo in (
-            self.search_type,
-            self.dataset_filter,
-            self.status_filter,
-        ):
+        for combo in combos:
             combo.blockSignals(False)
 
         for field in (
@@ -3069,60 +3026,89 @@ class PredictionHistoryPanel(QWidget):
     # PAGINATION / TABLE
     # ---------------------------------------------------------
 
+    def _animate_pagination_counts(self, start, end, total):
+        target = (int(start), int(end), int(total))
+
+        if target == self._displayed_range:
+            return
+
+        self.pagination_count_animation.stop()
+
+        self._pagination_animation_start = (
+            self._displayed_range
+        )
+        self._pagination_animation_end = target
+
+        self.pagination_count_animation.start()
+
+    def _update_pagination_count_labels(self, progress):
+        start_values = self._pagination_animation_start
+        end_values = self._pagination_animation_end
+
+        current_values = tuple(
+            round(
+                start_values[index]
+                + (end_values[index] - start_values[index])
+                * float(progress)
+            )
+            for index in range(3)
+        )
+
+        self._displayed_range = current_values
+
+        start, end, total = current_values
+
+        self.entries_label.setText(
+            f"SHOWING {start:,}–{end:,} OF {total:,} RECORDS"
+        )
+
     def _update_pagination(self):
         total = len(self.filtered_records)
+        page_size = self.page_size
 
         self.total_pages = max(
             1,
-            (total + self.PAGE_SIZE - 1) // self.PAGE_SIZE,
+            (total + page_size - 1) // page_size
         )
 
-        self.current_page = min(
-            self.current_page,
-            self.total_pages,
-        )
-
-        self.page_slider.blockSignals(True)
-
-        self.page_slider.setRange(
+        self.current_page = max(
             1,
-            self.total_pages,
+            min(self.current_page, self.total_pages)
         )
 
-        self.page_slider.setValue(
-            self.current_page
-        )
-
-        self.page_slider.blockSignals(False)
-
-        self.pagination_panel.setVisible(
-            total > self.PAGE_SIZE
-        )
+        self.pagination_panel.setVisible(total > 0)
 
         self.previous_button.setEnabled(
-            self.current_page > 1
+            total > 0 and self.current_page > 1
         )
 
         self.next_button.setEnabled(
-            self.current_page < self.total_pages
+            total > 0 and self.current_page < self.total_pages
         )
 
         self.page_label.setText(
             f"PAGE {self.current_page} / {self.total_pages}"
         )
 
+        # Update the page-size indicator dynamically.
+        self.page_size_label.setText(
+            f"{page_size} PER PAGE"
+        )
+
         start = (
-            (self.current_page - 1) * self.PAGE_SIZE + 1
+            (self.current_page - 1) * page_size + 1
             if total else 0
         )
 
         end = (
-            min(self.current_page * self.PAGE_SIZE, total)
+            min(self.current_page * page_size, total)
             if total else 0
         )
 
-        self.entries_label.setText(
-            f"SHOWING {start:,}–{end:,} OF {total:,} ENTRIES"
+        self._animate_pagination_counts(
+            start,
+            end,
+            total
         )
 
     def previous_page(self):
@@ -3134,26 +3120,29 @@ class PredictionHistoryPanel(QWidget):
             self.go_to_page(self.current_page + 1)
 
     def go_to_page(self, page):
-        page = max(
-            1,
-            min(int(page), self.total_pages),
-        )
+        page = max(1, min(int(page), self.total_pages))
 
         if page == self.current_page:
             return
 
         self.current_page = page
-
         self._update_pagination()
         self._populate_current_page()
 
+
     def _populate_current_page(self):
+        page_size = self.page_size
+
         start = (
-            (self.current_page - 1) * self.PAGE_SIZE
+            (self.current_page - 1) * page_size
         )
 
-        page_records = self.filtered_records[
-            start:start + self.PAGE_SIZE
+        page_records = [
+            record
+            for record in self.filtered_records[
+                start:start + page_size
+            ]
+            if len(record) >= 8
         ]
 
         self.table_fade.stop()
@@ -3161,9 +3150,6 @@ class PredictionHistoryPanel(QWidget):
         self.table.setRowCount(0)
 
         for record in page_records:
-            if len(record) < 8:
-                continue
-
             values = [
                 str(record[0]),
                 str(record[1]),
@@ -3186,35 +3172,48 @@ class PredictionHistoryPanel(QWidget):
                     & ~Qt.ItemFlag.ItemIsEditable
                 )
 
-                if column in (0, 2, 3, 4):
-                    item.setTextAlignment(
-                        Qt.AlignmentFlag.AlignCenter
-                    )
+                item.setTextAlignment(
+                    Qt.AlignmentFlag.AlignCenter
+                )
 
                 if column == 5:
-                    lower = value.lower()
+                    lower = value.strip().lower()
 
                     for key, color in self.STATUS_COLORS.items():
                         if key in lower:
-                            item.setForeground(
-                                QColor(color)
-                            )
+                            item.setForeground(QColor(color))
                             break
 
-                self.table.setItem(
-                    row,
-                    column,
-                    item,
-                )
+                self.table.setItem(row, column, item)
 
-        self.result_count.setText(
-            f"{len(self.filtered_records):,} MATCHING RECORDS"
-        )
-
-        has_records = self.table.rowCount() > 0
+        has_records = bool(page_records)
 
         self.table.setVisible(has_records)
         self.empty_label.setVisible(not has_records)
+
+        # Distribute the available viewport height equally.
+        if has_records:
+            self.table.doItemsLayout()
+
+            available_height = self.table.viewport().height()
+            row_count = self.table.rowCount()
+
+            if row_count > 0 and available_height > 0:
+                base_height, remainder = divmod(
+                    available_height,
+                    row_count
+                )
+
+                for row_index in range(row_count):
+                    row_height = base_height
+
+                    if row_index < remainder:
+                        row_height += 1
+
+                    self.table.setRowHeight(
+                        row_index,
+                        row_height
+                    )
 
         self._update_pagination()
 
@@ -3223,12 +3222,7 @@ class PredictionHistoryPanel(QWidget):
         else:
             self.table_opacity.setOpacity(1.0)
 
-    @staticmethod
-    def _format_rul(value):
-        try:
-            return f"{float(value):.2f} cycles"
-        except (TypeError, ValueError):
-            return str(value)
+
 
     # ---------------------------------------------------------
     # EXPORT HELPERS
@@ -3244,7 +3238,10 @@ class PredictionHistoryPanel(QWidget):
     @staticmethod
     def _get_export_statistics(records):
         engines = {
-            str(record[2])
+            (
+                str(record[1]).strip().upper(),
+                str(record[2]).strip()
+            )
             for record in records
         }
 
@@ -3256,7 +3253,6 @@ class PredictionHistoryPanel(QWidget):
 
             if "critical" in status or "severe" in status:
                 critical += 1
-
             elif "normal" in status:
                 normal += 1
 
@@ -3267,18 +3263,35 @@ class PredictionHistoryPanel(QWidget):
             "normal": normal,
         }
 
+    @staticmethod
+    def _spreadsheet_safe(value):
+        if not isinstance(value, str):
+            return value
+
+        if value.startswith(("=", "+", "-", "@", "\t", "\r")):
+            return "'" + value
+
+        return value
+
+    def _safe_export_record(self, record):
+        numeric_columns = {3, 4}
+        result = []
+
+        for index, value in enumerate(record[:8]):
+            if index in numeric_columns:
+                result.append(value)
+            else:
+                result.append(
+                    self._spreadsheet_safe(str(value))
+                )
+
+        return result
+
     def _get_export_path(
-        self,
-        title,
-        filename,
-        file_filter,
-        extension,
+        self, title, filename, file_filter, extension
     ):
         path, _ = QFileDialog.getSaveFileName(
-            self,
-            title,
-            filename,
-            file_filter,
+            self, title, filename, file_filter
         )
 
         if not path:
@@ -3330,14 +3343,14 @@ class PredictionHistoryPanel(QWidget):
 
         try:
             with open(
-                path,
-                "w",
-                newline="",
-                encoding="utf-8-sig",
+                path, "w", newline="", encoding="utf-8-sig"
             ) as file:
                 writer = csv.writer(file)
                 writer.writerow(self.HEADERS)
-                writer.writerows(records)
+                writer.writerows(
+                    self._safe_export_record(record)
+                    for record in records
+                )
 
             self._show_export_success("CSV", path)
 
@@ -3371,7 +3384,6 @@ class PredictionHistoryPanel(QWidget):
 
         try:
             from openpyxl import Workbook
-
             from openpyxl.styles import (
                 Font,
                 PatternFill,
@@ -3379,36 +3391,31 @@ class PredictionHistoryPanel(QWidget):
                 Side,
                 Alignment,
             )
-
             from openpyxl.utils import get_column_letter
-
             from openpyxl.worksheet.table import (
                 Table,
                 TableStyleInfo,
             )
 
             workbook = Workbook()
-
             sheet = workbook.active
             sheet.title = "Prediction History"
-
             sheet.append(self.HEADERS)
 
             for record in records:
-                sheet.append(record)
+                sheet.append(
+                    self._safe_export_record(record)
+                )
 
             header_fill = PatternFill(
-                "solid",
-                fgColor="183D5B",
+                "solid", fgColor="183D5B"
             )
-
             header_font = Font(
                 name="Arial",
                 bold=True,
                 color="FFFFFF",
                 size=10,
             )
-
             border_side = Side(
                 style="thin",
                 color="B7D9ED",
@@ -3417,12 +3424,10 @@ class PredictionHistoryPanel(QWidget):
             for cell in sheet[1]:
                 cell.fill = header_fill
                 cell.font = header_font
-
                 cell.alignment = Alignment(
                     horizontal="center",
                     vertical="center",
                 )
-
                 cell.border = Border(
                     bottom=border_side
                 )
@@ -3436,7 +3441,6 @@ class PredictionHistoryPanel(QWidget):
                         size=10,
                         color="203448",
                     )
-
                     cell.alignment = Alignment(
                         vertical="center",
                         wrap_text=True,
@@ -3452,30 +3456,24 @@ class PredictionHistoryPanel(QWidget):
                     row=row_index,
                     column=6,
                 )
-
                 status = str(
                     status_cell.value
                 ).lower()
 
                 if "critical" in status or "severe" in status:
                     fill, font_color = "FCE0E4", "C62845"
-
                 elif "warning" in status:
                     fill, font_color = "FFF0D6", "A96B00"
-
                 elif "caution" in status:
                     fill, font_color = "FFF8D9", "927600"
-
                 elif "normal" in status:
                     fill, font_color = "DDF4E8", "187548"
-
                 else:
                     fill, font_color = None, "203448"
 
                 if fill:
                     status_cell.fill = PatternFill(
-                        "solid",
-                        fgColor=fill,
+                        "solid", fgColor=fill
                     )
 
                 status_cell.font = Font(
@@ -3487,10 +3485,7 @@ class PredictionHistoryPanel(QWidget):
 
                 sheet.row_dimensions[row_index].height = 25
 
-            widths = [
-                13, 13, 13, 12,
-                18, 19, 55, 23,
-            ]
+            widths = [13, 13, 13, 12, 18, 19, 55, 23]
 
             for index, width in enumerate(widths, start=1):
                 sheet.column_dimensions[
@@ -3504,7 +3499,6 @@ class PredictionHistoryPanel(QWidget):
                     displayName="PredictionHistory",
                     ref=sheet.dimensions,
                 )
-
                 table.tableStyleInfo = TableStyleInfo(
                     name="TableStyleMedium2",
                     showFirstColumn=False,
@@ -3512,30 +3506,23 @@ class PredictionHistoryPanel(QWidget):
                     showRowStripes=True,
                     showColumnStripes=False,
                 )
-
                 sheet.add_table(table)
 
-            # SUMMARY SHEET
-
             summary = workbook.create_sheet("Summary")
-
             stats = self._get_export_statistics(records)
 
             summary["A1"] = (
                 "AIRCRAFT ENGINE HEALTH MONITORING SYSTEM"
             )
-
             summary["A2"] = "PREDICTION HISTORY EXPORT"
-
             summary["A4"] = "Generated At"
             summary["B4"] = datetime.now().strftime(
                 "%Y-%m-%d %H:%M:%S"
             )
-
             summary["A6"] = "Metric"
             summary["B6"] = "Value"
 
-            rows = [
+            summary_rows = [
                 ("Total Records", stats["total"]),
                 ("Unique Engines", stats["engines"]),
                 ("Critical / Severe", stats["critical"]),
@@ -3543,8 +3530,7 @@ class PredictionHistoryPanel(QWidget):
             ]
 
             for row_number, (label, value) in enumerate(
-                rows,
-                start=7,
+                summary_rows, start=7
             ):
                 summary.cell(row_number, 1, label)
                 summary.cell(row_number, 2, value)
@@ -3562,7 +3548,6 @@ class PredictionHistoryPanel(QWidget):
                 bold=True,
                 color="183D5B",
             )
-
             summary["A2"].font = Font(
                 name="Arial",
                 size=12,
@@ -3571,7 +3556,6 @@ class PredictionHistoryPanel(QWidget):
             )
 
             workbook.save(path)
-
             self._show_export_success("Excel", path)
 
         except ImportError:
@@ -3612,24 +3596,13 @@ class PredictionHistoryPanel(QWidget):
 
         try:
             from reportlab.lib import colors
-
-            from reportlab.lib.enums import (
-                TA_CENTER,
-                TA_LEFT,
-            )
-
-            from reportlab.lib.pagesizes import (
-                landscape,
-                A4,
-            )
-
+            from reportlab.lib.enums import TA_CENTER, TA_LEFT
+            from reportlab.lib.pagesizes import landscape, A4
             from reportlab.lib.styles import (
                 getSampleStyleSheet,
                 ParagraphStyle,
             )
-
             from reportlab.lib.units import mm
-
             from reportlab.platypus import (
                 SimpleDocTemplate,
                 Paragraph,
@@ -3639,7 +3612,6 @@ class PredictionHistoryPanel(QWidget):
             )
 
             stats = self._get_export_statistics(records)
-
             page_size = landscape(A4)
 
             document = SimpleDocTemplate(
@@ -3713,29 +3685,21 @@ class PredictionHistoryPanel(QWidget):
                     "AIRCRAFT ENGINE HEALTH MONITORING SYSTEM",
                     report_title,
                 ),
-
                 Paragraph(
                     "PREDICTION HISTORY &amp; MAINTENANCE REPORT",
                     subtitle,
                 ),
-
                 Paragraph(
                     f"<b>Report generated:</b> "
                     f"{datetime.now():%d %B %Y | %H:%M:%S}",
                     styles["Normal"],
                 ),
-
                 Paragraph(
                     f"<b>Records included:</b> {len(records):,}",
                     styles["Normal"],
                 ),
-
                 Spacer(1, 7 * mm),
-
-                Paragraph(
-                    "EXECUTIVE SUMMARY",
-                    section,
-                ),
+                Paragraph("EXECUTIVE SUMMARY", section),
             ]
 
             summary_data = [
@@ -3761,74 +3725,33 @@ class PredictionHistoryPanel(QWidget):
             summary_table.setStyle(TableStyle([
                 (
                     "BACKGROUND",
-                    (0, 0),
-                    (-1, 0),
+                    (0, 0), (-1, 0),
                     colors.HexColor("#183D5B"),
                 ),
-                (
-                    "TEXTCOLOR",
-                    (0, 0),
-                    (-1, 0),
-                    colors.white,
-                ),
-                (
-                    "FONTNAME",
-                    (0, 0),
-                    (-1, 0),
-                    "Helvetica-Bold",
-                ),
-                (
-                    "FONTNAME",
-                    (0, 1),
-                    (-1, 1),
-                    "Helvetica-Bold",
-                ),
-                (
-                    "FONTSIZE",
-                    (0, 0),
-                    (-1, -1),
-                    9,
-                ),
-                (
-                    "ALIGN",
-                    (0, 0),
-                    (-1, -1),
-                    "CENTER",
-                ),
+                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+                ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+                ("FONTNAME", (0, 1), (-1, 1), "Helvetica-Bold"),
+                ("FONTSIZE", (0, 0), (-1, -1), 9),
+                ("ALIGN", (0, 0), (-1, -1), "CENTER"),
                 (
                     "BACKGROUND",
-                    (0, 1),
-                    (-1, 1),
+                    (0, 1), (-1, 1),
                     colors.HexColor("#EAF3F8"),
                 ),
                 (
                     "GRID",
-                    (0, 0),
-                    (-1, -1),
+                    (0, 0), (-1, -1),
                     0.5,
                     colors.HexColor("#B7D9ED"),
                 ),
-                (
-                    "TOPPADDING",
-                    (0, 0),
-                    (-1, -1),
-                    9,
-                ),
-                (
-                    "BOTTOMPADDING",
-                    (0, 0),
-                    (-1, -1),
-                    9,
-                ),
+                ("TOPPADDING", (0, 0), (-1, -1), 9),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 9),
             ]))
 
             story.extend([
                 summary_table,
                 Spacer(1, 6 * mm),
-                Paragraph(
-                    "PREDICTION RECORDS",
-                    section,
-                ),
+                Paragraph("PREDICTION RECORDS", section),
             ])
 
             headers = [
@@ -3849,17 +3772,17 @@ class PredictionHistoryPanel(QWidget):
 
             for record in records:
                 table_data.append([
-                    escape(str(record[0])),
-                    escape(str(record[1])),
-                    escape(str(record[2])),
-                    escape(str(record[3])),
-                    escape(self._format_rul(record[4])),
-                    escape(str(record[5])),
+                    Paragraph(escape(str(record[0])), cell_style),
+                    Paragraph(escape(str(record[1])), cell_style),
+                    Paragraph(escape(str(record[2])), cell_style),
+                    Paragraph(escape(str(record[3])), cell_style),
                     Paragraph(
-                        escape(str(record[6])),
+                        escape(self._format_rul(record[4])),
                         cell_style,
                     ),
-                    escape(str(record[7])),
+                    Paragraph(escape(str(record[5])), cell_style),
+                    Paragraph(escape(str(record[6])), cell_style),
+                    Paragraph(escape(str(record[7])), cell_style),
                 ])
 
             record_table = Table(
@@ -3880,107 +3803,53 @@ class PredictionHistoryPanel(QWidget):
             commands = [
                 (
                     "BACKGROUND",
-                    (0, 0),
-                    (-1, 0),
+                    (0, 0), (-1, 0),
                     colors.HexColor("#183D5B"),
                 ),
-                (
-                    "TEXTCOLOR",
-                    (0, 0),
-                    (-1, 0),
-                    colors.white,
-                ),
+                ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
                 (
                     "GRID",
-                    (0, 0),
-                    (-1, -1),
+                    (0, 0), (-1, -1),
                     0.35,
                     colors.HexColor("#C3D8E5"),
                 ),
-                (
-                    "VALIGN",
-                    (0, 0),
-                    (-1, -1),
-                    "MIDDLE",
-                ),
-                (
-                    "ALIGN",
-                    (0, 0),
-                    (5, -1),
-                    "CENTER",
-                ),
-                (
-                    "LEFTPADDING",
-                    (0, 0),
-                    (-1, -1),
-                    4,
-                ),
-                (
-                    "RIGHTPADDING",
-                    (0, 0),
-                    (-1, -1),
-                    4,
-                ),
-                (
-                    "TOPPADDING",
-                    (0, 0),
-                    (-1, -1),
-                    5,
-                ),
-                (
-                    "BOTTOMPADDING",
-                    (0, 0),
-                    (-1, -1),
-                    5,
-                ),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("ALIGN", (0, 0), (5, -1), "CENTER"),
+                ("LEFTPADDING", (0, 0), (-1, -1), 4),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 4),
+                ("TOPPADDING", (0, 0), (-1, -1), 5),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
             ]
 
-            for row_index, record in enumerate(
-                records,
-                start=1,
-            ):
+            for row_index, record in enumerate(records, start=1):
                 if row_index % 2 == 0:
                     commands.append((
                         "BACKGROUND",
-                        (0, row_index),
-                        (-1, row_index),
+                        (0, row_index), (-1, row_index),
                         colors.HexColor("#EEF4F8"),
                     ))
 
                 status = str(record[5]).lower()
 
-                if (
-                    "critical" in status
-                    or "severe" in status
-                ):
+                if "critical" in status or "severe" in status:
                     status_color = "#C62845"
-
                 elif "warning" in status:
                     status_color = "#A96B00"
-
                 elif "caution" in status:
                     status_color = "#927600"
-
                 elif "normal" in status:
                     status_color = "#187548"
-
                 else:
                     status_color = "#203448"
 
                 commands.append((
                     "TEXTCOLOR",
-                    (5, row_index),
-                    (5, row_index),
+                    (5, row_index), (5, row_index),
                     colors.HexColor(status_color),
                 ))
 
-            record_table.setStyle(
-                TableStyle(commands)
-            )
-
+            record_table.setStyle(TableStyle(commands))
             story.append(record_table)
-
-            # FOOTER
 
             def draw_footer(canvas, doc):
                 canvas.saveState()
@@ -3988,7 +3857,6 @@ class PredictionHistoryPanel(QWidget):
                 canvas.setStrokeColor(
                     colors.HexColor("#B7D9ED")
                 )
-
                 canvas.setLineWidth(0.5)
 
                 canvas.line(
@@ -3999,7 +3867,6 @@ class PredictionHistoryPanel(QWidget):
                 )
 
                 canvas.setFont("Helvetica", 7)
-
                 canvas.setFillColor(
                     colors.HexColor("#52748B")
                 )

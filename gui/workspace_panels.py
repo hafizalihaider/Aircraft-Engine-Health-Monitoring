@@ -1,20 +1,144 @@
-from gui.dropdown_menu import apply_dropdown_popup_style
 from gui.custom_icons import svg_icon
 from PySide6.QtCore import Qt, QSize, Signal, QRectF, QEvent, QPropertyAnimation, QEasingCurve, QParallelAnimationGroup
-from PySide6.QtGui import QColor, QPainter, QPen, QLinearGradient, QIntValidator
+from PySide6.QtGui import QColor, QPainter, QPen, QLinearGradient, QIntValidator, QPalette
 from PySide6.QtWidgets import (
     QWidget, QDialog, QVBoxLayout, QHBoxLayout, QLabel, QComboBox,
     QPushButton, QTableWidget, QTableWidgetItem, QHeaderView,
-    QSizePolicy, QGraphicsDropShadowEffect
+    QSizePolicy, QGraphicsDropShadowEffect, QFrame, QAbstractItemView
 )
 
 
 def apply_glass_combo_style(combo):
+    """Apply the shared dark, rounded glass popup used by Prediction History."""
+    combo.setMaxVisibleItems(8)
     combo.setStyleSheet("""
-        QComboBox { color:white; background:rgba(12,38,65,105); border:1px solid rgba(170,225,255,125); border-radius:8px; padding:7px 10px; min-height:24px; font-size:12px; }
-        QComboBox:hover { background:rgba(35,95,135,125); border:1px solid rgba(105,217,255,190); }
-        QComboBox:focus { border:1px solid #69d9ff; }
+        QComboBox {
+            color:white;
+            background:rgba(12,38,65,105);
+            border:1px solid rgba(170,225,255,125);
+            border-radius:8px;
+            padding:7px 10px;
+            min-height:24px;
+            font-size:12px;
+        }
+        QComboBox:hover {
+            background:rgba(35,95,135,125);
+            border:1px solid rgba(105,217,255,190);
+        }
+        QComboBox:focus { border:1px solid #69D9FF; }
         QComboBox::drop-down { border:none; width:27px; }
+        QComboBox QAbstractItemView {
+            color:#EAF7FF;
+            background:#0B243B;
+            border:1px solid #397FA3;
+            outline:none;
+            selection-background-color:#24658A;
+            selection-color:white;
+        }
+    """)
+
+    view = combo.view()
+    view.setFrameShape(QFrame.Shape.NoFrame)
+    view.setUniformItemSizes(True)
+    view.setMouseTracking(True)
+    view.setTextElideMode(Qt.TextElideMode.ElideRight)
+    view.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+    view.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+    view.setMinimumWidth(max(combo.width(), 145))
+    view.setContentsMargins(0, 0, 0, 0)
+    view.setViewportMargins(0, 0, 0, 0)
+
+    # Match the Prediction History popup itself, not only its item view.
+    popup = view.window()
+    popup.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+    popup.setAutoFillBackground(True)
+    popup_palette = popup.palette()
+    for role in (
+        QPalette.ColorRole.Window,
+        QPalette.ColorRole.Base,
+        QPalette.ColorRole.Button,
+        QPalette.ColorRole.AlternateBase,
+    ):
+        popup_palette.setColor(role, QColor("#0B243B"))
+    popup_palette.setColor(QPalette.ColorRole.WindowText, QColor("#EAF7FF"))
+    popup_palette.setColor(QPalette.ColorRole.Text, QColor("#EAF7FF"))
+    popup.setPalette(popup_palette)
+    popup.setStyleSheet("""
+        QFrame {
+            background-color:#0B243B;
+            color:#EAF7FF;
+            border:1px solid #397FA3;
+            border-radius:9px;
+        }
+        QFrame#qt_scrollarea_viewport,
+        QWidget#qt_scrollarea_viewport {
+            background-color:#0B243B;
+            border:none;
+            border-radius:8px;
+        }
+    """)
+
+    view.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+    view.setAutoFillBackground(True)
+    view.viewport().setAutoFillBackground(True)
+    view_palette = view.palette()
+    view_palette.setColor(QPalette.ColorRole.Window, QColor("#0B243B"))
+    view_palette.setColor(QPalette.ColorRole.Base, QColor("#0B243B"))
+    view_palette.setColor(QPalette.ColorRole.AlternateBase, QColor("#102F49"))
+    view_palette.setColor(QPalette.ColorRole.Text, QColor("#EAF7FF"))
+    view_palette.setColor(QPalette.ColorRole.WindowText, QColor("#EAF7FF"))
+    view_palette.setColor(QPalette.ColorRole.Highlight, QColor("#24658A"))
+    view_palette.setColor(QPalette.ColorRole.HighlightedText, QColor("#FFFFFF"))
+    view.setPalette(view_palette)
+    view.viewport().setPalette(view_palette)
+    view.viewport().setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+    view.viewport().setAutoFillBackground(True)
+    view.setStyleSheet("""
+        QAbstractItemView {
+            color:#EAF7FF;
+            background:#0B243B;
+            border:none;
+            border-radius:8px;
+            padding:5px;
+            outline:none;
+            font-size:10px;
+            selection-background-color:#24658A;
+            selection-color:white;
+        }
+        QAbstractItemView::item {
+            min-height:20px;
+            padding:2px 9px;
+            border:none;
+            border-radius:5px;
+        }
+        QAbstractItemView::item:hover { background:#1B4968; }
+        QAbstractItemView::item:selected { background:#24658A; }
+        QAbstractItemView::corner { background:#0B243B; border:none; }
+        QAbstractScrollArea, QAbstractScrollArea::viewport {
+            background:#0B243B;
+            border:none;
+        }
+        QScrollBar:vertical {
+            background:#071B2D;
+            width:7px;
+            margin:4px 2px;
+            border:none;
+        }
+        QScrollBar::handle:vertical {
+            background:#397FA3;
+            min-height:25px;
+            border-radius:3px;
+        }
+        QScrollBar::handle:vertical:hover { background:#69D9FF; }
+        QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
+            height:0;
+            border:none;
+            background:#0B243B;
+        }
+        QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {
+            background:#071B2D;
+            border:none;
+        }
     """)
 
 
@@ -222,9 +346,7 @@ class EngineSelectionPanel(GlassPanel):
         self.reset_button.clicked.connect(self.reset_requested.emit)
         self.history_button.clicked.connect(self.history_requested.emit)
         apply_glass_combo_style(self.subset_combo)
-        apply_dropdown_popup_style(self.subset_combo)
         apply_glass_combo_style(self.engine_combo)
-        apply_dropdown_popup_style(self.engine_combo)
         self._update_readiness()
 
     def eventFilter(self, watched, event):
