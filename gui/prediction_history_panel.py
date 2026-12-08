@@ -328,31 +328,51 @@ class AnimatedActionButton(QPushButton):
         super().leaveEvent(event)
 
 
+
 class FilterActionButton(QPushButton):
     def __init__(self, icon_name, text, accent, parent=None):
         super().__init__(text, parent)
-        self.setIcon(svg_icon(icon_name, "#EAF8FF", 16))
-        self.setIconSize(QSize(16, 16))
-        self.setFixedHeight(34)
+
+        self.accent = accent
+
+        # Use the project's custom SVG icon in the button's accent color.
+        self.setIcon(svg_icon(icon_name, accent, 19))
+        self.setIconSize(QSize(19, 19))
+
+        self.setFixedHeight(36)
         self.setMinimumWidth(112)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
+
         self.setStyleSheet(f"""
             QPushButton {{
-                color: #FFFFFF;
-                background: rgba(22,85,125,185);
+                color: {accent};
+                background-color: rgba(12, 38, 62, 105);
                 border: 1px solid {accent};
-                border-radius: 7px;
-                padding: 4px 8px;
-                font-size: 9px;
+                border-radius: 9px;
+                padding: 5px 10px;
+                font-size: 10px;
                 font-weight: 900;
+                spacing: 7px;
             }}
+
             QPushButton:hover {{
-                background: rgba(40,115,155,220);
-                border: 1px solid #9CE8FF;
+                color: #FFFFFF;
+                background-color: rgba(35, 85, 115, 155);
+                border: 1px solid {accent};
             }}
-            QPushButton:pressed {{ background: rgba(12,54,85,220); }}
-            QPushButton:disabled {{ color: rgba(170,190,205,120); }}
+
+            QPushButton:pressed {{
+                background-color: rgba(20, 60, 88, 190);
+                border: 1px solid {accent};
+            }}
+
+            QPushButton:disabled {{
+                color: rgba(170, 190, 205, 120);
+                background-color: rgba(12, 25, 40, 65);
+                border: 1px solid rgba(130, 155, 175, 65);
+            }}
         """)
+
 
 
 # =============================================================
@@ -389,102 +409,189 @@ class GlassSurface(QFrame):
         painter.end()
 
 
-class HistoryStatistic(GlassSurface):
-    """Accent-tinted glass statistic card with label/icon left and value right."""
 
-    def __init__(self, title, icon_name, value="0", accent="#69D9FF", parent=None):
+
+class HistoryStatistic(GlassSurface):
+    """Glass statistic card with a left-aligned heading and right-aligned value."""
+
+    def __init__(
+        self,
+        title,
+        icon_name,
+        value="0",
+        accent="#69D9FF",
+        description="",
+        parent=None,
+    ):
         super().__init__(parent)
+
         self.accent = QColor(accent)
         self.current_value = 0
+
         self.animation = QVariantAnimation(self)
         self.animation.setDuration(650)
         self.animation.setEasingCurve(QEasingCurve.Type.OutCubic)
-        self.animation.valueChanged.connect(self._update_animated_value)
+        self.animation.valueChanged.connect(
+            self._update_animated_value
+        )
 
-        self.setMinimumHeight(88)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setMinimumHeight(92)
+        self.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Fixed
+        )
+        self.setAttribute(
+            Qt.WidgetAttribute.WA_TranslucentBackground,
+            True
+        )
 
-        layout = QHBoxLayout(self)
-        layout.setContentsMargins(15, 12, 15, 12)
-        layout.setSpacing(8)
+        layout = QVBoxLayout(self)
+        layout.setContentsMargins(13, 10, 13, 9)
+        layout.setSpacing(5)
 
-        # Left group: larger accent icon followed by the heading.
-        title_row = QHBoxLayout()
-        title_row.setContentsMargins(0, 0, 0, 0)
-        title_row.setSpacing(8)
+        # TOP ROW: ICON + TITLE LEFT, VALUE RIGHT
+        top_row = QHBoxLayout()
+        top_row.setContentsMargins(0, 0, 0, 0)
+        top_row.setSpacing(7)
 
         icon = QLabel()
-        icon.setFixedSize(26, 26)
-        icon.setPixmap(svg_icon(icon_name, accent, 24).pixmap(24, 24))
+        icon.setFixedSize(25, 25)
         icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        icon.setStyleSheet("background: transparent;")
+        icon.setPixmap(
+            svg_icon(icon_name, accent, 23).pixmap(23, 23)
+        )
+        icon.setStyleSheet("background: transparent; border: none;")
 
         self.title_label = QLabel(title)
         self.title_label.setWordWrap(False)
         self.title_label.setMinimumWidth(0)
-        self.title_label.setStyleSheet(f"""
-            color: #EAF7FF;
-            font-size: 13px;
-            font-weight: 900;
-            letter-spacing: 0.35px;
-            background: transparent;
+        self.title_label.setStyleSheet("""
+            QLabel {
+                color: #EAF7FF;
+                font-size: 12px;
+                font-weight: 900;
+                letter-spacing: 0.35px;
+                background: transparent;
+                border: none;
+            }
         """)
-        title_row.addWidget(icon, 0, Qt.AlignmentFlag.AlignVCenter)
-        title_row.addWidget(self.title_label, 0, Qt.AlignmentFlag.AlignVCenter)
-        layout.addLayout(title_row, 1)
 
-        # Right group: prominent, accent-colored animated value.
         self.value_label = QLabel(str(value))
         self.value_label.setMinimumWidth(42)
         self.value_label.setAlignment(
-            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+            Qt.AlignmentFlag.AlignRight |
+            Qt.AlignmentFlag.AlignVCenter
         )
         self.value_label.setStyleSheet(f"""
-            color: {accent};
-            font-size: 34px;
-            font-weight: 900;
-            background: transparent;
+            QLabel {{
+                color: {accent};
+                font-size: 32px;
+                font-weight: 900;
+                background: transparent;
+                border: none;
+            }}
         """)
-        layout.addWidget(self.value_label, 0, Qt.AlignmentFlag.AlignRight)
+
+        top_row.addWidget(
+            icon,
+            0,
+            Qt.AlignmentFlag.AlignVCenter
+        )
+        top_row.addWidget(
+            self.title_label,
+            1,
+            Qt.AlignmentFlag.AlignVCenter
+        )
+        top_row.addWidget(
+            self.value_label,
+            0,
+            Qt.AlignmentFlag.AlignRight |
+            Qt.AlignmentFlag.AlignVCenter
+        )
+
+        layout.addLayout(top_row)
+
+        # DESCRIPTION
+        self.description_label = QLabel(description)
+        self.description_label.setWordWrap(False)
+        self.description_label.setStyleSheet("""
+            QLabel {
+                color: rgba(190, 218, 238, 205);
+                font-size: 9px;
+                font-weight: 600;
+                letter-spacing: 0.15px;
+                background: transparent;
+                border: none;
+            }
+        """)
+
+        layout.addWidget(
+            self.description_label,
+            0,
+            Qt.AlignmentFlag.AlignLeft
+        )
 
     def paintEvent(self, event):
-        """Paint a visible accent-tinted glass surface for each statistic."""
         painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setRenderHint(
+            QPainter.RenderHint.Antialiasing
+        )
+
         rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
 
         base = QColor(self.accent)
+
         top = QColor(base)
         top.setAlpha(48)
+
         middle = QColor(12, 35, 59, 238)
         bottom = QColor(5, 19, 39, 248)
-        gradient = QLinearGradient(0, 0, self.width(), self.height())
+
+        gradient = QLinearGradient(
+            0, 0, self.width(), self.height()
+        )
         gradient.setColorAt(0.0, top)
         gradient.setColorAt(0.42, middle)
         gradient.setColorAt(1.0, bottom)
+
         painter.setBrush(gradient)
 
         border = QColor(base)
         border.setAlpha(175)
+
         painter.setPen(QPen(border, 1.35))
         painter.drawRoundedRect(rect, 16, 16)
 
-        # Keep the glass highlight, but do not draw a vertical accent bar.
         highlight = QColor(225, 245, 255, 30)
+
         painter.setPen(QPen(highlight, 1))
         painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.drawRoundedRect(rect.adjusted(2, 2, -2, -2), 14, 14)
+
+        painter.drawRoundedRect(
+            rect.adjusted(2, 2, -2, -2),
+            14,
+            14
+        )
+
         painter.end()
 
     def _update_animated_value(self, value):
         self.value_label.setText(f"{round(value):,}")
 
     def set_value(self, value, animate=True, from_zero=False):
+        if value is None:
+            self.animation.stop()
+            self.current_value = None
+            self.value_label.setText("—")
+            return
+
         try:
             value = int(value)
         except (TypeError, ValueError):
-            value = 0
+            self.animation.stop()
+            self.current_value = None
+            self.value_label.setText("—")
+            return
 
         if not animate:
             self.animation.stop()
@@ -493,13 +600,110 @@ class HistoryStatistic(GlassSurface):
             return
 
         self.animation.stop()
-        start_value = 0 if from_zero else self.current_value
-        if from_zero:
+
+        start_value = (
+            0
+            if from_zero or self.current_value is None
+            else self.current_value
+        )
+
+        if from_zero or self.current_value is None:
             self.value_label.setText("0")
+
         self.animation.setStartValue(start_value)
         self.animation.setEndValue(value)
         self.animation.start()
+
         self.current_value = value
+
+
+    def paintEvent(self, event):
+        """Paint the accent-tinted glass surface."""
+
+        painter = QPainter(self)
+        painter.setRenderHint(
+            QPainter.RenderHint.Antialiasing
+        )
+
+        rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+
+        base = QColor(self.accent)
+
+        top = QColor(base)
+        top.setAlpha(48)
+
+        middle = QColor(12, 35, 59, 238)
+        bottom = QColor(5, 19, 39, 248)
+
+        gradient = QLinearGradient(
+            0, 0, self.width(), self.height()
+        )
+        gradient.setColorAt(0.0, top)
+        gradient.setColorAt(0.42, middle)
+        gradient.setColorAt(1.0, bottom)
+
+        painter.setBrush(gradient)
+
+        border = QColor(base)
+        border.setAlpha(175)
+
+        painter.setPen(QPen(border, 1.35))
+        painter.drawRoundedRect(rect, 16, 16)
+
+        highlight = QColor(225, 245, 255, 30)
+
+        painter.setPen(QPen(highlight, 1))
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+
+        painter.drawRoundedRect(
+            rect.adjusted(2, 2, -2, -2),
+            14,
+            14
+        )
+
+        painter.end()
+
+    def _update_animated_value(self, value):
+        self.value_label.setText(f"{round(value):,}")
+
+    def set_value(self, value, animate=True, from_zero=False):
+        if value is None:
+            self.animation.stop()
+            self.current_value = None
+            self.value_label.setText("—")
+            return
+
+        try:
+            value = int(value)
+        except (TypeError, ValueError):
+            self.animation.stop()
+            self.current_value = None
+            self.value_label.setText("—")
+            return
+
+        if not animate:
+            self.animation.stop()
+            self.current_value = value
+            self.value_label.setText(f"{value:,}")
+            return
+
+        self.animation.stop()
+
+        start_value = (
+            0
+            if from_zero or self.current_value is None
+            else self.current_value
+        )
+
+        if from_zero or self.current_value is None:
+            self.value_label.setText("0")
+
+        self.animation.setStartValue(start_value)
+        self.animation.setEndValue(value)
+        self.animation.start()
+
+        self.current_value = value
+
 
 
 # =============================================================
@@ -1667,64 +1871,74 @@ class PredictionHistoryPanel(QWidget):
     # HEADER
     # ---------------------------------------------------------
 
+
+
     def _build_header(self, root):
-        panel = GlassSurface()
-        panel.setMinimumHeight(88)
-        panel.setMaximumHeight(105)
+        header = GlassSurface()
 
-        layout = QHBoxLayout(panel)
-        layout.setContentsMargins(17, 11, 17, 11)
-        layout.setSpacing(12)
+        layout = QHBoxLayout(header)
+        layout.setContentsMargins(20, 14, 20, 14)
+        layout.setSpacing(16)
 
+        # LEFT: Prediction History heading
         heading = self._make_main_header_heading(
             "PREDICTION HISTORY",
-            "DATABASE INTELLIGENCE  |  HISTORICAL ENGINE ANALYSIS"
-        )
-        layout.addWidget(heading, 1)
-
-        self.export_csv_button = self._make_button(
-            "EXPORT CSV", "#68D6A4"
-        )
-        self.export_pdf_button = self._make_button(
-            "EXPORT PDF", "#FF687A"
-        )
-        self.export_excel_button = self._make_button(
-            "EXPORT EXCEL", "#68D6A4"
-        )
-        self.refresh_button = self._make_button(
-            "REFRESH", "#69D9FF"
-        )
-        self.back_button = self._make_button(
-            "BACK TO DASHBOARD", "#B99AFF"
+            "Historical engine predictions and maintenance records"
         )
 
-        self.export_csv_button.setToolTip(
-            "Export all matching records to CSV"
-        )
-        self.export_pdf_button.setToolTip(
-            "Export all matching records to PDF"
-        )
-        self.export_excel_button.setToolTip(
-            "Export all matching records to Excel"
-        )
-        self.refresh_button.setToolTip(
-            "Refresh prediction history"
-        )
-        self.back_button.setToolTip(
-            "Return to the main dashboard"
+        layout.addWidget(
+            heading,
+            1,
+            Qt.AlignmentFlag.AlignVCenter
         )
 
-        for button in (
+        # RIGHT: Action buttons
+        button_configs = [
+            ("csv", "EXPORT CSV", "#55D9FF"),
+            ("pdf", "EXPORT PDF", "#FF8295"),
+            ("excel", "EXPORT EXCEL", "#68D6A4"),
+            ("refresh", "REFRESH", "#B69CFF"),
+            ("back", "BACK TO DASHBOARD", "#FFC078"),
+        ]
+
+        self.export_csv_button = FilterActionButton(
+            *button_configs[0]
+        )
+        self.export_pdf_button = FilterActionButton(
+            *button_configs[1]
+        )
+        self.export_excel_button = FilterActionButton(
+            *button_configs[2]
+        )
+        self.refresh_button = FilterActionButton(
+            *button_configs[3]
+        )
+        self.back_button = FilterActionButton(
+            *button_configs[4]
+        )
+
+        buttons = [
             self.export_csv_button,
             self.export_pdf_button,
             self.export_excel_button,
             self.refresh_button,
             self.back_button,
-        ):
-            button.setMinimumHeight(36)
-            layout.addWidget(button)
+        ]
 
-        root.addWidget(panel)
+        actions_layout = QHBoxLayout()
+        actions_layout.setContentsMargins(0, 0, 0, 0)
+        actions_layout.setSpacing(8)
+
+        for button in buttons:
+            actions_layout.addWidget(button)
+
+        layout.addLayout(actions_layout)
+
+        root.addWidget(header)
+
+
+
+
 
     @staticmethod
     def _make_button(text, accent):
@@ -1772,23 +1986,55 @@ class PredictionHistoryPanel(QWidget):
     # STATISTICS
     # ---------------------------------------------------------
 
+
     def _build_statistics(self, root):
         grid = QGridLayout()
         grid.setContentsMargins(0, 0, 0, 0)
         grid.setHorizontalSpacing(9)
         grid.setVerticalSpacing(0)
 
+        # -------------------------------------------------
+        # FIVE STATISTIC CARDS
+        # -------------------------------------------------
+
         self.total_stat = HistoryStatistic(
-            "TOTAL RECORDS", "history", "0", "#69D9FF"
+            "TOTAL RECORDS",
+            "history",
+            "0",
+            "#69D9FF",
+            "All prediction entries"
         )
+
         self.engines_stat = HistoryStatistic(
-            "ENGINES ANALYZED", "analyze", "0", "#A9C7E8"
+            "ENGINES ANALYZED",
+            "analyze",
+            "0",
+            "#A9C7E8",
+            "Unique engines across datasets"
         )
+
         self.critical_stat = HistoryStatistic(
-            "CRITICAL / SEVERE", "conditions", "0", "#FF687A"
+            "CRITICAL",
+            "conditions",
+            "0",
+            "#FF687A",
+            "Critical health records"
         )
+
+        self.severe_stat = HistoryStatistic(
+            "SEVERE",
+            "intelligence",
+            "0",
+            "#FF9A78",
+            "Severe warning records"
+        )
+
         self.normal_stat = HistoryStatistic(
-            "NORMAL RECORDS", "speed", "0", "#68D6A4"
+            "NORMAL",
+            "speed",
+            "0",
+            "#68D6A4",
+            "Healthy engine records"
         )
 
         cards = (
@@ -1798,12 +2044,14 @@ class PredictionHistoryPanel(QWidget):
             self.normal_stat,
         )
 
+        # Exactly five columns, one row.
         for column, card in enumerate(cards):
-            card.setFixedHeight(72)
+            card.setMinimumHeight(92)
             grid.addWidget(card, 0, column)
             grid.setColumnStretch(column, 1)
 
         root.addLayout(grid)
+
 
     # ---------------------------------------------------------
     # FILTER HELPERS
@@ -2606,6 +2854,7 @@ class PredictionHistoryPanel(QWidget):
         self._update_statistics(restart_from_zero=True)
         self.apply_filters()
 
+
     def _update_statistics(self, restart_from_zero=False):
         total = len(self.records)
 
@@ -2619,6 +2868,7 @@ class PredictionHistoryPanel(QWidget):
         }
 
         critical = 0
+        severe = 0
         normal = 0
 
         for record in self.records:
@@ -2627,23 +2877,40 @@ class PredictionHistoryPanel(QWidget):
 
             status = str(record[5]).strip().lower()
 
-            if "critical" in status or "severe" in status:
+            if "critical" in status:
                 critical += 1
+
+            elif "severe" in status:
+                severe += 1
+
             elif "normal" in status:
                 normal += 1
 
         self.total_stat.set_value(
-            total, from_zero=restart_from_zero
+            total,
+            from_zero=restart_from_zero
         )
+
         self.engines_stat.set_value(
-            len(engines), from_zero=restart_from_zero
+            len(engines),
+            from_zero=restart_from_zero
         )
+
         self.critical_stat.set_value(
-            critical, from_zero=restart_from_zero
+            critical,
+            from_zero=restart_from_zero
         )
+
+        self.severe_stat.set_value(
+            severe,
+            from_zero=restart_from_zero
+        )
+
         self.normal_stat.set_value(
-            normal, from_zero=restart_from_zero
+            normal,
+            from_zero=restart_from_zero
         )
+
 
     def showEvent(self, event):
         super().showEvent(event)
@@ -2712,8 +2979,9 @@ class PredictionHistoryPanel(QWidget):
             self._page_size_timer.start(0)
 
 
+
     def _adjust_page_size(self):
-        """Fit between 10 and 14 complete records in the table."""
+        """Fit between 10 and 14 records in the table viewport."""
 
         if not hasattr(self, "table"):
             return
@@ -2722,13 +2990,11 @@ class PredictionHistoryPanel(QWidget):
             return
 
         viewport_height = self.table.viewport().height()
-        row_height = self.ROW_HEIGHT
 
         if viewport_height <= 0:
             return
 
-        # Calculate how many complete rows fit in the viewport.
-        available_rows = viewport_height // row_height
+        available_rows = viewport_height // self.ROW_HEIGHT
 
         new_page_size = max(
             self.MIN_PAGE_SIZE,
@@ -2738,7 +3004,7 @@ class PredictionHistoryPanel(QWidget):
         if new_page_size == self.page_size:
             return
 
-        # Preserve approximately the same starting record after resizing.
+        # Preserve the first record currently displayed.
         previous_start_index = (
             (self.current_page - 1) * self.page_size
         )
@@ -2749,7 +3015,7 @@ class PredictionHistoryPanel(QWidget):
             previous_start_index // self.page_size
         ) + 1
 
-        # Rebuild the visible page using the new capacity.
+        self._update_pagination()
         self._populate_current_page()
 
 
