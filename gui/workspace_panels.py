@@ -151,46 +151,120 @@ def make_heading_icon():
     return icon
 
 
+
 class AnimatedActionButton(QPushButton):
-    """Labeled action control with a solid SVG icon and restrained glow."""
+    """Labeled action button with rounded styling and animated accent glow."""
+
     def __init__(self, icon_name, tooltip, accent, parent=None):
         super().__init__(parent)
+
         self.accent = QColor(accent)
-        self.setText({"analyze": "ANALYZE", "reset": "RESET", "history": "HISTORY"}.get(icon_name, tooltip.upper()))
+
+        self.setText({
+            "analyze": "ANALYZE",
+            "reset": "RESET",
+            "history": "HISTORY",
+        }.get(icon_name, tooltip.upper()))
+
         self.setIcon(svg_icon(icon_name, accent, 25))
         self.setIconSize(QSize(25, 25))
+
         self.setFixedSize(104, 42)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setToolTip(tooltip)
         self.setAccessibleName(tooltip)
+
+        # Ensure Qt paints the stylesheet background correctly.
+        self.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        self.setAutoFillBackground(False)
+
         self.setStyleSheet("""
-            QPushButton { color:rgba(235,247,255,245); background:rgba(14,42,67,125); border:1px solid rgba(115,190,225,105); border-radius:10px; padding:5px 10px; spacing:7px; font-size:9px; font-weight:800; letter-spacing:.5px; text-align:left; }
-            QPushButton:hover { background:rgba(30,82,112,155); border:1px solid rgba(125,220,255,210); }
-            QPushButton:pressed { background:rgba(22,65,94,190); }
-            QPushButton:disabled { color:rgba(170,190,205,120); background:rgba(40,60,75,65); border:1px solid rgba(130,160,180,45); }
+            QPushButton {
+                color: rgba(235,247,255,245);
+                background-color: rgba(14,42,67,125);
+                border: 1px solid rgba(115,190,225,105);
+                border-radius: 10px;
+                padding: 5px 10px;
+                spacing: 7px;
+                font-size: 9px;
+                font-weight: 800;
+                letter-spacing: 0.5px;
+                text-align: left;
+            }
+
+            QPushButton:hover {
+                color: #FFFFFF;
+                background-color: #1E5270;
+                border: 1px solid rgba(125,220,255,230);
+            }
+
+            QPushButton:pressed {
+                background-color: #16415E;
+            }
+
+            QPushButton:disabled {
+                color: rgba(170,190,205,120);
+                background-color: rgba(40,60,75,65);
+                border: 1px solid rgba(130,160,180,45);
+            }
         """)
+
+        # Glow effect.
         self.shadow = QGraphicsDropShadowEffect(self)
         self.shadow.setBlurRadius(3)
         self.shadow.setOffset(0, 0)
-        self.shadow.setColor(QColor(self.accent.red(), self.accent.green(), self.accent.blue(), 45))
+        self.shadow.setColor(QColor(
+            self.accent.red(),
+            self.accent.green(),
+            self.accent.blue(),
+            45
+        ))
+
         self.setGraphicsEffect(self.shadow)
-        self.blur_animation = QPropertyAnimation(self.shadow, b"blurRadius", self)
+
+        # Glow animations.
+        self.blur_animation = QPropertyAnimation(
+            self.shadow, b"blurRadius", self
+        )
         self.blur_animation.setDuration(220)
-        self.blur_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
-        self.color_animation = QPropertyAnimation(self.shadow, b"color", self)
+        self.blur_animation.setEasingCurve(
+            QEasingCurve.Type.OutCubic
+        )
+
+        self.color_animation = QPropertyAnimation(
+            self.shadow, b"color", self
+        )
         self.color_animation.setDuration(220)
-        self.color_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+        self.color_animation.setEasingCurve(
+            QEasingCurve.Type.OutCubic
+        )
+
         self.animation_group = QParallelAnimationGroup(self)
         self.animation_group.addAnimation(self.blur_animation)
         self.animation_group.addAnimation(self.color_animation)
 
     def animate_glow(self, hovered):
         self.animation_group.stop()
-        target = QColor(self.accent.red(), self.accent.green(), self.accent.blue(), 135 if hovered else 45)
-        self.blur_animation.setStartValue(self.shadow.blurRadius())
-        self.blur_animation.setEndValue(15 if hovered else 3)
-        self.color_animation.setStartValue(self.shadow.color())
-        self.color_animation.setEndValue(target)
+
+        target_color = QColor(
+            self.accent.red(),
+            self.accent.green(),
+            self.accent.blue(),
+            135 if hovered else 45
+        )
+
+        self.blur_animation.setStartValue(
+            self.shadow.blurRadius()
+        )
+        self.blur_animation.setEndValue(
+            15 if hovered else 3
+        )
+
+        self.color_animation.setStartValue(
+            self.shadow.color()
+        )
+        self.color_animation.setEndValue(target_color)
+
         self.animation_group.start()
 
     def enterEvent(self, event):
@@ -200,6 +274,7 @@ class AnimatedActionButton(QPushButton):
     def leaveEvent(self, event):
         self.animate_glow(False)
         super().leaveEvent(event)
+
 
 
 class GlassPanel(QWidget):
@@ -228,21 +303,26 @@ class GlassPanel(QWidget):
 
 
 class GlassNotification(QDialog):
+    """Shared, opaque application notification used throughout the dashboard."""
+
+    NOTIFICATION_WIDTH = 420
+    NOTIFICATION_HEIGHT = 180
+
     def __init__(self, parent, title, message, level="info"):
         super().__init__(parent)
         self.setWindowTitle(title)
         self.setModal(True)
-        self.setWindowFlags(Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint)
-        self.setAttribute(
-            Qt.WidgetAttribute.WA_TranslucentBackground,
-            True,
+        self.setWindowFlags(
+            Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint
         )
-        self.setAutoFillBackground(False)
-        self.setStyleSheet(
-            "QDialog { background: transparent; border: none; }"
+        # The dialog's outer corners may remain transparent; the notification
+        # card itself is painted with a fully opaque background below.
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setFixedSize(
+            self.NOTIFICATION_WIDTH,
+            self.NOTIFICATION_HEIGHT,
         )
-        self.setMinimumWidth(370)
-        self.setMaximumWidth(480)
+
         accent = {
             "info": "#69D9FF",
             "success": "#68D6A4",
@@ -254,49 +334,117 @@ class GlassNotification(QDialog):
         outer.setContentsMargins(2, 2, 2, 2)
         outer.setSpacing(0)
 
-        panel = GlassPanel(self)
-        panel.setAttribute(
-            Qt.WidgetAttribute.WA_TranslucentBackground,
-            True,
-        )
-        panel.setAutoFillBackground(False)
+        # Do not use GlassPanel here: its translucent paint lets dashboard
+        # text show through the notification. This surface is deliberately solid.
+        panel = QWidget(self)
+        panel.setObjectName("GlassNotificationCard")
+        panel.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+        panel.setStyleSheet("""
+            QWidget#GlassNotificationCard {
+                background-color: #102D49;
+                border: 1px solid rgba(145, 210, 240, 210);
+                border-radius: 16px;
+            }
+        """)
         layout = QVBoxLayout(panel)
-        layout.setContentsMargins(22,19,22,18)
+        layout.setContentsMargins(22, 19, 22, 18)
         layout.setSpacing(13)
+
         head = QHBoxLayout()
+        head.setSpacing(8)
         dot = QLabel("●")
-        dot.setStyleSheet(f"color:{accent};font-size:15px;background:transparent;")
-        title_label = QLabel(title.upper())
+        dot.setStyleSheet(
+            f"color:{accent};font-size:15px;background:transparent;border:none;"
+        )
+        title_label = QLabel(str(title).upper())
         title_label.setWordWrap(True)
-        title_label.setStyleSheet("color:white;font-size:13px;font-weight:700;letter-spacing:.7px;background:transparent;")
+        title_label.setStyleSheet(
+            "color:white;font-size:13px;font-weight:700;"
+            "letter-spacing:.7px;background:transparent;border:none;"
+        )
         head.addWidget(dot)
-        head.addWidget(title_label,1)
+        head.addWidget(title_label, 1)
         layout.addLayout(head)
-        message_label = QLabel(message)
+
+        message_label = QLabel(str(message))
         message_label.setWordWrap(True)
-        message_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        message_label.setStyleSheet("color:rgba(235,245,255,235);font-size:11px;background:transparent;padding-left:4px;")
-        layout.addWidget(message_label)
+        message_label.setAlignment(
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter
+        )
+        message_label.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse
+        )
+        message_label.setStyleSheet(
+            "color:rgba(235,245,255,245);font-size:11px;"
+            "background:transparent;border:none;padding-left:4px;"
+        )
+        layout.addWidget(message_label, 1)
+
         row = QHBoxLayout()
-        row.addStretch()
+        row.addStretch(1)
         self.ok_button = QPushButton("OK")
-        self.ok_button.setFixedSize(90,32)
-        self.ok_button.setStyleSheet(f"QPushButton{{color:white;background:rgba(35,125,170,145);border:1px solid {accent};border-radius:7px;font-size:10px;font-weight:700;}} QPushButton:hover{{background:rgba(45,155,200,205);}} QPushButton:pressed{{background:rgba(20,90,130,220);}}")
+        self.ok_button.setFixedSize(90, 32)
+        self.ok_button.setStyleSheet(f"""
+            QPushButton {{
+                color:white;
+                background-color:#176B91;
+                border:1px solid {accent};
+                border-radius:7px;
+                font-size:10px;
+                font-weight:700;
+            }}
+            QPushButton:hover {{ background-color:#2185AD; }}
+            QPushButton:pressed {{ background-color:#105675; }}
+        """)
         row.addWidget(self.ok_button)
         layout.addLayout(row)
         outer.addWidget(panel)
+
         self.ok_button.clicked.connect(self.accept)
         self.ok_button.setDefault(True)
-        self.adjustSize()
         self._center_on_parent()
 
     def _center_on_parent(self):
         if self.parentWidget() is not None:
-            self.move(self.parentWidget().frameGeometry().center() - self.rect().center())
+            self.move(
+                self.parentWidget().frameGeometry().center()
+                - self.rect().center()
+            )
 
 
 def show_glass_notification(parent, title, message, level="info"):
-    return GlassNotification(parent, title, message, level).exec()
+    """Dim the application and show the same solid modal notification everywhere."""
+    if parent is None:
+        return GlassNotification(None, title, message, level).exec()
+
+    window = parent.window()
+    overlay_parent = (
+        window.centralWidget()
+        if hasattr(window, "centralWidget") and window.centralWidget() is not None
+        else window
+    )
+
+    overlay = QWidget(overlay_parent)
+    overlay.setObjectName("ApplicationNotificationDimmer")
+    overlay.setGeometry(overlay_parent.rect())
+    overlay.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
+    overlay.setStyleSheet("""
+        QWidget#ApplicationNotificationDimmer {
+            background-color: rgba(5, 13, 25, 190);
+            border: none;
+        }
+    """)
+    overlay.show()
+    overlay.raise_()
+
+    dialog = GlassNotification(window, title, message, level)
+    dialog._center_on_parent()
+    dialog.raise_()
+    try:
+        return dialog.exec()
+    finally:
+        overlay.hide()
+        overlay.deleteLater()
 
 
 class EngineSelectionPanel(GlassPanel):

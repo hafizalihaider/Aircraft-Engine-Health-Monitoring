@@ -172,112 +172,13 @@ class MainWindow(QMainWindow):
     # HISTORY NOTIFICATIONS
     # =========================================================
     def _show_history_export_notification(self, title, message, notification_type):
-        """Route every Prediction History message through the opaque app dialog."""
-        self._show_solid_history_message(title, message)
-
-    def _show_solid_history_message(self, title, message):
-        """Display an application-owned solid modal overlay with an OK button.
-
-        This is a normal child widget inside the application, not a Windows
-        message box or a top-level dialog. The overlay blocks interaction with
-        the application until the user clicks OK.
-        """
-        parent = self.centralWidget()
-        if parent is None:
-            return
-
-        # Remove an earlier overlay if one is still present.
-        if getattr(self, "_history_message_overlay", None) is not None:
-            self._history_message_overlay.deleteLater()
-
-        overlay = QWidget(parent)
-        overlay.setObjectName("HistoryMessageOverlay")
-        overlay.setGeometry(parent.rect())
-        overlay.setStyleSheet("""
-            QWidget#HistoryMessageOverlay {
-                background-color: rgba(5, 13, 25, 190);
-            }
-            QFrame#HistoryMessageCard {
-                background-color: #172B43;
-                border: 1px solid #39749A;
-                border-radius: 10px;
-            }
-            QLabel#HistoryMessageTitle {
-                color: #F4F7FC;
-                background: transparent;
-                border: none;
-                font-family: 'Segoe UI';
-                font-size: 14px;
-                font-weight: 700;
-            }
-            QLabel#HistoryMessageText {
-                color: #DCE7F3;
-                background: transparent;
-                border: none;
-                font-family: 'Segoe UI';
-                font-size: 12px;
-                font-weight: 500;
-            }
-            QPushButton#HistoryMessageOK {
-                background-color: #176B91;
-                color: #FFFFFF;
-                border: 1px solid #3C9CC4;
-                border-radius: 6px;
-                padding: 7px 24px;
-                min-width: 76px;
-                font-family: 'Segoe UI';
-                font-size: 11px;
-                font-weight: 700;
-            }
-            QPushButton#HistoryMessageOK:hover {
-                background-color: #2185AD;
-            }
-            QPushButton#HistoryMessageOK:pressed {
-                background-color: #105675;
-            }
-        """)
-
-        outer_layout = QVBoxLayout(overlay)
-        outer_layout.setContentsMargins(20, 20, 20, 20)
-        outer_layout.addStretch(1)
-
-        card = QFrame()
-        card.setObjectName("HistoryMessageCard")
-        card.setMaximumWidth(480)
-        card_layout = QVBoxLayout(card)
-        card_layout.setContentsMargins(22, 18, 22, 18)
-        card_layout.setSpacing(12)
-
-        title_label = QLabel(title)
-        title_label.setObjectName("HistoryMessageTitle")
-        card_layout.addWidget(title_label)
-
-        message_label = QLabel(message)
-        message_label.setObjectName("HistoryMessageText")
-        message_label.setWordWrap(True)
-        card_layout.addWidget(message_label)
-
-        button_row = QHBoxLayout()
-        button_row.addStretch(1)
-        ok_button = QPushButton("OK")
-        ok_button.setObjectName("HistoryMessageOK")
-        ok_button.setDefault(True)
-        button_row.addWidget(ok_button)
-        card_layout.addLayout(button_row)
-
-        outer_layout.addWidget(card, 0, Qt.AlignmentFlag.AlignHCenter)
-        outer_layout.addStretch(1)
-
-        def close_message():
-            overlay.hide()
-            overlay.deleteLater()
-            self._history_message_overlay = None
-
-        ok_button.clicked.connect(close_message)
-        self._history_message_overlay = overlay
-        overlay.show()
-        overlay.raise_()
-        ok_button.setFocus(Qt.FocusReason.OtherFocusReason)
+        """Use the same shared notification as dataset and dashboard messages."""
+        show_glass_notification(
+            self,
+            title,
+            message,
+            notification_type,
+        )
 
     # =========================================================
     # ANALYSIS STATE
@@ -409,7 +310,7 @@ class MainWindow(QMainWindow):
             self.history_panel.set_records(records or [])
         except Exception as error:
             self.dashboard.log_message(f"History loading failed: {error}", "ERROR")
-            self._show_solid_history_message("History Loading Error", str(error))
+            show_glass_notification(self, "History Loading Error", str(error), "error")
         finally:
             self.history_panel.stop_refresh_animation()
 
@@ -418,13 +319,15 @@ class MainWindow(QMainWindow):
             imported_count = import_prediction_records(records)
             self.refresh_history()
             self.dashboard.log_message(f"Imported {imported_count} prediction history record(s) into the database.")
-            self._show_solid_history_message(
+            show_glass_notification(
+                self,
                 "Import Complete",
                 f"Successfully imported {imported_count} prediction record(s) into the database.",
+                "success",
             )
         except Exception as error:
             self.dashboard.log_message(f"Prediction history import failed: {error}", "ERROR")
-            self._show_solid_history_message("Import Failed", str(error))
+            show_glass_notification(self, "Import Failed", str(error), "error")
 
     def _delete_history_records(self, record_ids):
         try:
@@ -432,22 +335,24 @@ class MainWindow(QMainWindow):
             self.refresh_history()
             if deleted_count:
                 self.dashboard.log_message(f"Deleted {deleted_count} prediction history record(s).")
-                self._show_solid_history_message("Records Deleted", f"Successfully deleted {deleted_count} selected record(s).")
+                show_glass_notification(self, "Records Deleted", f"Successfully deleted {deleted_count} selected record(s).", "success")
             else:
-                self._show_solid_history_message(
+                show_glass_notification(
+                    self,
                     "No Records Deleted",
                     "The selected records no longer exist in the database.",
+                    "warning",
                 )
         except Exception as error:
             self.dashboard.log_message(f"Prediction history deletion failed: {error}", "ERROR")
-            self._show_solid_history_message("Deletion Failed", str(error))
+            show_glass_notification(self, "Deletion Failed", str(error), "error")
 
     def _delete_all_history_records(self):
         try:
             deleted_count = delete_all_prediction_records()
             self.refresh_history()
             self.dashboard.log_message(f"Deleted all prediction history records ({deleted_count}).")
-            self._show_solid_history_message("Records Deleted Successfully", f"Successfully deleted all {deleted_count} prediction record(s).")
+            show_glass_notification(self, "Records Deleted Successfully", f"Successfully deleted all {deleted_count} prediction record(s).", "success")
         except Exception as error:
             self.dashboard.log_message(f"Deleting all prediction history failed: {error}", "ERROR")
-            self._show_solid_history_message("Deletion Failed", str(error))
+            show_glass_notification(self, "Deletion Failed", str(error), "error")
