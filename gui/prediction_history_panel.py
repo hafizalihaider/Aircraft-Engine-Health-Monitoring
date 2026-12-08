@@ -13,7 +13,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QFrame, QLabel,
     QPushButton, QLineEdit, QComboBox, QTableWidget, QTableWidgetItem,
-    QHeaderView, QFileDialog, QMessageBox,
+    QHeaderView, QFileDialog,
     QGraphicsOpacityEffect, QGraphicsDropShadowEffect,
     QStyle, QStyleOptionButton, QDialog, QAbstractItemView,
     QSizePolicy, QMenu,
@@ -3092,22 +3092,53 @@ class PredictionHistoryPanel(QWidget):
     # ---------------------------------------------------------
 
     def set_records(self, records):
-        """Replace the in-memory history snapshot without refresh animation."""
+        """Update the history snapshot and animate its counters.
+
+        Changed values animate from their currently displayed values. When a
+        refresh returns an identical snapshot, the counters deliberately count
+        up from zero so that pressing Refresh still gives visible feedback.
+        Only the table's row-fade animation is suppressed during a data reload.
+        """
         self.table_fade.stop()
         self.table_opacity.setOpacity(1.0)
 
         incoming_records = list(records or [])
-        if incoming_records == self.records:
-            self.delete_button.setEnabled(bool(self.records))
-            return
+        unchanged_snapshot = incoming_records == self.records
 
         self.records = incoming_records
         self.delete_button.setEnabled(bool(self.records))
         self.table.clearSelection()
-        self._update_statistics(animate=False)
+
+        if unchanged_snapshot:
+            # Restart the statistic cards from zero for an identical refresh.
+            self._update_statistics(
+                restart_from_zero=True,
+                animate=True,
+            )
+
+            # Reset the remaining numeric counters so their animations are
+            # visible even when the refreshed database values have not changed.
+            self.result_count_animation.stop()
+            self._displayed_result_count = 0
+            self.result_count.setText("0 MATCHING RECORDS")
+
+            self.page_size_animation.stop()
+            self._displayed_page_size = 0
+            self._page_size_animation_target = -1
+            self.page_size_label.setText("0 PER PAGE")
+
+            self.pagination_count_animation.stop()
+            self._displayed_range = (0, 0, 0)
+            self._pagination_animation_start = (0, 0, 0)
+            self._pagination_animation_end = (0, 0, 0)
+            self.entries_label.setText("SHOWING 0–0 OF 0 RECORDS")
+        else:
+            # For changed data, animate smoothly from the previous values.
+            self._update_statistics(animate=True)
+
         self.apply_filters(
             animate_table=False,
-            animate_counters=False,
+            animate_counters=True,
         )
 
 
@@ -3449,20 +3480,20 @@ class PredictionHistoryPanel(QWidget):
             try:
                 value = int(text) if integer_only else float(text)
             except ValueError:
-                QMessageBox.warning(
-                    self,
+                self.export_notification_requested.emit(
                     "Invalid Filter Value",
                     f"{label} must be a valid "
                     f"{'whole number' if integer_only else 'number'}.",
+                    "error",
                 )
                 field.setFocus()
                 return False
 
             if value < 0:
-                QMessageBox.warning(
-                    self,
+                self.export_notification_requested.emit(
                     "Invalid Filter Value",
                     f"{label} cannot be negative.",
+                    "error",
                 )
                 field.setFocus()
                 return False
@@ -3489,10 +3520,10 @@ class PredictionHistoryPanel(QWidget):
                 and maximum is not None
                 and minimum > maximum
             ):
-                QMessageBox.warning(
-                    self,
+                self.export_notification_requested.emit(
                     "Invalid Filter Range",
                     f"{label}: minimum cannot exceed maximum.",
+                    "error",
                 )
                 min_field.setFocus()
                 return False
@@ -3501,10 +3532,10 @@ class PredictionHistoryPanel(QWidget):
         end = self.to_datetime.value()
 
         if start and end and start > end:
-            QMessageBox.warning(
-                self,
+            self.export_notification_requested.emit(
                 "Invalid Date Range",
                 "The From date/time cannot be later than the To date/time.",
+                "error",
             )
             return False
 
