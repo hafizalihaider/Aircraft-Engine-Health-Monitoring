@@ -17,10 +17,17 @@ class Database:
     }
 
     def __init__(self, db_path=None):
+        project_dir = Path(__file__).resolve().parent.parent
+
         if db_path is None:
-            self.db_path = Path(__file__).resolve().parent / "database" / "prediction_history.db"
+            self.db_path = project_dir / "database" / "prediction_history.db"
         else:
-            self.db_path = Path(db_path).resolve()
+            supplied_path = Path(db_path)
+
+            if supplied_path.is_absolute():
+                self.db_path = supplied_path
+            else:
+                self.db_path = project_dir / supplied_path
 
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         self.create_table()
