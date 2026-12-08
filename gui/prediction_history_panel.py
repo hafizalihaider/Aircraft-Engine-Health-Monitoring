@@ -16,10 +16,10 @@ from PySide6.QtWidgets import (
     QHeaderView, QFileDialog, QMessageBox,
     QGraphicsOpacityEffect, QGraphicsDropShadowEffect,
     QStyle, QStyleOptionButton, QDialog, QAbstractItemView,
-    QSizePolicy,
+    QSizePolicy, QMenu,
 )
 from PySide6.QtCore import QByteArray
-from PySide6.QtGui import QPainter, QPixmap
+from PySide6.QtGui import QPainter, QPixmap, QTransform
 from PySide6.QtSvg import QSvgRenderer
 from gui.custom_icons import svg_icon
 
@@ -1548,6 +1548,128 @@ class DateTimeField(QWidget):
 
 
 # =============================================================
+# ROUNDED, SILENT DELETE CONFIRMATION
+# =============================================================
+
+class DeleteConfirmationDialog(QDialog):
+    """Application-styled confirmation dialog without native alert sounds."""
+
+    def __init__(self, title, message, details, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(title)
+        self.setModal(True)
+        self.setWindowFlags(
+            Qt.WindowType.Dialog | Qt.WindowType.FramelessWindowHint
+        )
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setMinimumWidth(390)
+
+        self.setStyleSheet("background: transparent; border: none;")
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+
+        surface = QFrame()
+        surface.setObjectName("deleteConfirmationSurface")
+        surface.setStyleSheet("""
+            QFrame#deleteConfirmationSurface {
+                background-color: #0B2035;
+                border: 1px solid #547F9C;
+                border-radius: 13px;
+            }
+            QLabel { background: transparent; border: 0; border-radius: 0; }
+        """)
+        outer.addWidget(surface)
+
+        layout = QVBoxLayout(surface)
+        layout.setContentsMargins(22, 20, 22, 18)
+        layout.setSpacing(12)
+
+        heading_row = QHBoxLayout()
+        icon_label = QLabel("!")
+        icon_label.setFixedSize(32, 32)
+        icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        icon_label.setStyleSheet("""
+            QLabel {
+                color: #FF8997;
+                background: rgba(255, 104, 122, 28);
+                border: 1px solid #FF687A;
+                border-radius: 16px;
+                font-size: 17px;
+                font-weight: 900;
+            }
+        """)
+        title_label = QLabel(title)
+        title_label.setWordWrap(True)
+        title_label.setStyleSheet("""
+            QLabel {
+                color: #F0F8FF;
+                font-size: 13px;
+                font-weight: 900;
+                letter-spacing: 0.5px;
+            }
+        """)
+        heading_row.addWidget(icon_label)
+        heading_row.addWidget(title_label, 1)
+        layout.addLayout(heading_row)
+
+        message_label = QLabel(message)
+        message_label.setWordWrap(True)
+        message_label.setStyleSheet("""
+            QLabel { color: #EAF7FF; font-size: 12px; font-weight: 700; }
+        """)
+        layout.addWidget(message_label)
+
+        details_label = QLabel(details)
+        details_label.setWordWrap(True)
+        details_label.setStyleSheet("""
+            QLabel { color: #A9C3D5; font-size: 10px; }
+        """)
+        layout.addWidget(details_label)
+
+        buttons = QHBoxLayout()
+        buttons.addStretch(1)
+
+        cancel_button = QPushButton("CANCEL")
+        cancel_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        cancel_button.setMinimumSize(92, 34)
+        cancel_button.setStyleSheet("""
+            QPushButton {
+                color: #C8DCE9;
+                background: rgba(45, 75, 98, 150);
+                border: 1px solid #66869C;
+                border-radius: 8px;
+                padding: 6px 14px;
+                font-size: 10px;
+                font-weight: 800;
+            }
+            QPushButton:hover { background: rgba(65, 105, 132, 190); }
+        """)
+
+        delete_button = QPushButton("DELETE")
+        delete_button.setCursor(Qt.CursorShape.PointingHandCursor)
+        delete_button.setMinimumSize(92, 34)
+        delete_button.setStyleSheet("""
+            QPushButton {
+                color: white;
+                background: rgba(145, 43, 62, 190);
+                border: 1px solid #FF687A;
+                border-radius: 8px;
+                padding: 6px 14px;
+                font-size: 10px;
+                font-weight: 900;
+            }
+            QPushButton:hover { background: rgba(180, 48, 70, 225); }
+        """)
+
+        cancel_button.clicked.connect(self.reject)
+        delete_button.clicked.connect(self.accept)
+        buttons.addWidget(cancel_button)
+        buttons.addWidget(delete_button)
+        layout.addLayout(buttons)
+
+
+# =============================================================
 # PREDICTION HISTORY PANEL
 # =============================================================
 
@@ -1555,6 +1677,10 @@ class DateTimeField(QWidget):
 class PredictionHistoryPanel(QWidget):
     refresh_requested = Signal()
     back_requested = Signal()
+    export_notification_requested = Signal(str, str, str)
+    import_records_requested = Signal(list)
+    delete_records_requested = Signal(list)
+    delete_all_requested = Signal()
     PAGE_SIZE = 10
     MIN_PAGE_SIZE = 10
     MAX_PAGE_SIZE = 14
@@ -1582,6 +1708,17 @@ class PredictionHistoryPanel(QWidget):
 
         self.page_size = self.PAGE_SIZE
         self._displayed_result_count = 0
+        self._displayed_page_size = self.PAGE_SIZE
+        self._page_size_animation_target = self.PAGE_SIZE
+
+        self.page_size_animation = QVariantAnimation(self)
+        self.page_size_animation.setDuration(450)
+        self.page_size_animation.setEasingCurve(
+            QEasingCurve.Type.OutCubic
+        )
+        self.page_size_animation.valueChanged.connect(
+            self._update_page_size_label
+        )
 
         self.result_count_animation = QVariantAnimation(self)
         self.result_count_animation.setDuration(450)
@@ -1910,9 +2047,77 @@ class PredictionHistoryPanel(QWidget):
         self.export_excel_button = FilterActionButton(
             *button_configs[2]
         )
+        self.import_button = FilterActionButton(
+            "refresh", "IMPORT", "#69D9FF"
+        )
+        import_svg = """
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+            <path d="M12 15V3m0 0L7.5 7.5M12 3l4.5 4.5M4 15v5h16v-5"
+                  fill="none" stroke="#69D9FF" stroke-width="1.8"
+                  stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        """
+        self.import_button.setIcon(
+            QIcon(self._svg_icon(import_svg, 20))
+        )
+        self.import_button.setIconSize(QSize(20, 20))
+        self.import_button.setToolTip(
+            "Import prediction history from CSV, Excel, or an application PDF report"
+        )
         self.refresh_button = FilterActionButton(
             *button_configs[3]
         )
+        self._refresh_icon = self.refresh_button.icon()
+        self._refresh_angle = 0
+        self._refresh_timer = QTimer(self)
+        self._refresh_timer.setInterval(35)
+        self._refresh_timer.timeout.connect(self._rotate_refresh_icon)
+        self._refresh_in_progress = False
+
+        self.delete_button = QPushButton("DELETE")
+        self.delete_button.setFixedSize(104, 36)
+        self.delete_button.setToolTip(
+            "Delete selected prediction records or delete all records"
+        )
+        self.delete_button.setCursor(
+            Qt.CursorShape.PointingHandCursor
+        )
+
+        trash_svg = '''
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+            <path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m4 4v7m6-7v7"
+                  fill="none" stroke="#FF687A" stroke-width="1.8"
+                  stroke-linecap="round" stroke-linejoin="round"/>
+        </svg>
+        '''
+        self.delete_button.setIcon(
+            QIcon(self._svg_icon(trash_svg, 20))
+        )
+        self.delete_button.setIconSize(QSize(20, 20))
+        self.delete_button.setStyleSheet("""
+            QPushButton {
+                color: #FF687A;
+                background: rgba(65, 22, 38, 125);
+                border: 1px solid #FF687A;
+                border-radius: 8px;
+                padding: 4px 10px;
+                font-size: 9px;
+                font-weight: 900;
+                letter-spacing: 0.4px;
+            }
+            QPushButton:hover {
+                background: rgba(125, 35, 58, 185);
+                border: 1px solid #FF9AA7;
+            }
+            QPushButton:pressed {
+                background: rgba(90, 25, 45, 220);
+            }
+            QPushButton:disabled {
+                background: rgba(30, 25, 35, 80);
+                border: 1px solid rgba(150, 120, 130, 65);
+            }
+        """)
+
         self.back_button = FilterActionButton(
             *button_configs[4]
         )
@@ -1921,7 +2126,9 @@ class PredictionHistoryPanel(QWidget):
             self.export_csv_button,
             self.export_pdf_button,
             self.export_excel_button,
+            self.import_button,
             self.refresh_button,
+            self.delete_button,
             self.back_button,
         ]
 
@@ -2557,7 +2764,7 @@ class PredictionHistoryPanel(QWidget):
             QTableWidget.SelectionBehavior.SelectRows
         )
         self.table.setSelectionMode(
-            QTableWidget.SelectionMode.SingleSelection
+            QTableWidget.SelectionMode.ExtendedSelection
         )
 
         # ROW CONFIGURATION
@@ -2805,9 +3012,13 @@ class PredictionHistoryPanel(QWidget):
         self.export_csv_button.clicked.connect(self.export_csv)
         self.export_pdf_button.clicked.connect(self.export_pdf)
         self.export_excel_button.clicked.connect(self.export_excel)
+        self.import_button.clicked.connect(self.import_records)
 
         self.refresh_button.clicked.connect(
-            self.refresh_requested.emit
+            self._request_refresh
+        )
+        self.delete_button.clicked.connect(
+            self._show_delete_menu
         )
         self.back_button.clicked.connect(
             self.back_requested.emit
@@ -2837,6 +3048,37 @@ class PredictionHistoryPanel(QWidget):
             self.next_page
         )
 
+    def _request_refresh(self):
+        """Reload history and animate only the refresh button icon."""
+        if self._refresh_in_progress:
+            return
+
+        self._refresh_in_progress = True
+        self.refresh_button.setEnabled(False)
+        self._refresh_timer.start()
+        # Give the icon a visible head start before the synchronous reload.
+        QTimer.singleShot(140, self.refresh_requested.emit)
+
+    def _rotate_refresh_icon(self):
+        if not self._refresh_in_progress:
+            self._refresh_timer.stop()
+            return
+
+        self._refresh_angle = (self._refresh_angle + 18) % 360
+        pixmap = self._refresh_icon.pixmap(QSize(19, 19))
+        rotated = pixmap.transformed(
+            QTransform().rotate(self._refresh_angle),
+            Qt.TransformationMode.SmoothTransformation,
+        )
+        self.refresh_button.setIcon(QIcon(rotated))
+
+    def stop_refresh_animation(self):
+        """Stop the refresh-button animation after the database reload."""
+        self._refresh_timer.stop()
+        self._refresh_in_progress = False
+        self.refresh_button.setIcon(self._refresh_icon)
+        self.refresh_button.setEnabled(True)
+
     def _update_search_placeholder(self, search_type):
         self.search_input.setPlaceholderText(
             "Enter engine ID..."
@@ -2850,12 +3092,151 @@ class PredictionHistoryPanel(QWidget):
     # ---------------------------------------------------------
 
     def set_records(self, records):
-        self.records = list(records or [])
-        self._update_statistics(restart_from_zero=True)
-        self.apply_filters()
+        """Replace the in-memory history snapshot without refresh animation."""
+        self.table_fade.stop()
+        self.table_opacity.setOpacity(1.0)
+
+        incoming_records = list(records or [])
+        if incoming_records == self.records:
+            self.delete_button.setEnabled(bool(self.records))
+            return
+
+        self.records = incoming_records
+        self.delete_button.setEnabled(bool(self.records))
+        self.table.clearSelection()
+        self._update_statistics(animate=False)
+        self.apply_filters(
+            animate_table=False,
+            animate_counters=False,
+        )
 
 
-    def _update_statistics(self, restart_from_zero=False):
+    def _selected_record_ids(self):
+        """Return database primary keys for all selected table rows."""
+        selected_ids = []
+
+        for model_index in self.table.selectionModel().selectedRows(0):
+            item = self.table.item(model_index.row(), 0)
+
+            if item is None:
+                continue
+
+            record_id = item.text().strip()
+
+            try:
+                record_id = int(record_id)
+            except (TypeError, ValueError):
+                continue
+
+            if record_id > 0:
+                selected_ids.append(record_id)
+
+        return list(dict.fromkeys(selected_ids))
+
+    def _show_delete_menu(self):
+        selected_ids = self._selected_record_ids()
+
+        menu = QMenu(self)
+        menu.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        menu.setWindowFlags(
+            menu.windowFlags() | Qt.WindowType.FramelessWindowHint
+        )
+        menu.setStyleSheet("""
+            QMenu {
+                color: #EAF7FF;
+                background-color: #0B243B;
+                border: 1px solid #397FA3;
+                border-radius: 11px;
+                padding: 6px;
+            }
+            QMenu::item {
+                padding: 9px 24px 9px 12px;
+                border-radius: 6px;
+                font-size: 10px;
+                font-weight: 800;
+            }
+            QMenu::item:selected {
+                color: white;
+                background: #7D2942;
+            }
+            QMenu::item:disabled {
+                color: #71889A;
+            }
+        """)
+
+        delete_selected_action = menu.addAction(
+            f"DELETE SELECTED ({len(selected_ids)})"
+        )
+        delete_selected_action.setEnabled(bool(selected_ids))
+
+        delete_all_action = menu.addAction(
+            "DELETE ALL RECORDS"
+        )
+        delete_all_action.setEnabled(bool(self.records))
+
+        chosen_action = menu.exec(
+            self.delete_button.mapToGlobal(
+                self.delete_button.rect().bottomLeft()
+            )
+        )
+
+        if chosen_action is delete_selected_action:
+            self._delete_selected_records(selected_ids)
+        elif chosen_action is delete_all_action:
+            self._delete_all_records()
+
+    def _confirm_delete(self, title, message, details):
+        dialog = DeleteConfirmationDialog(
+            title,
+            message,
+            details,
+            self,
+        )
+        return dialog.exec() == QDialog.DialogCode.Accepted
+
+    def _delete_selected_records(self, record_ids):
+        if not record_ids:
+            self.export_notification_requested.emit(
+                "No Records Selected",
+                "Select one or more prediction records before deleting.",
+                "warning",
+            )
+            return
+
+        confirmed = self._confirm_delete(
+            "DELETE SELECTED RECORDS",
+            f"Delete {len(record_ids)} selected prediction record(s)?",
+            "This permanently removes the selected records from the database.",
+        )
+
+        if confirmed:
+            self.delete_records_requested.emit(list(record_ids))
+
+    def _delete_all_records(self):
+        if not self.records:
+            self.export_notification_requested.emit(
+                "No Prediction Records",
+                "There are no loaded prediction records to delete.",
+                "warning",
+            )
+            return
+
+        confirmed = self._confirm_delete(
+            "DELETE ALL PREDICTION HISTORY",
+            "Delete every prediction record stored in the database?",
+            "This permanently clears the entire prediction history database, "
+            "including records not currently visible in the table. "
+            "This action cannot be undone.",
+        )
+
+        if confirmed:
+            self.delete_all_requested.emit()
+
+    def _update_statistics(
+        self,
+        restart_from_zero=False,
+        animate=True,
+    ):
         total = len(self.records)
 
         engines = {
@@ -2888,33 +3269,39 @@ class PredictionHistoryPanel(QWidget):
 
         self.total_stat.set_value(
             total,
+            animate=animate,
             from_zero=restart_from_zero
         )
 
         self.engines_stat.set_value(
             len(engines),
+            animate=animate,
             from_zero=restart_from_zero
         )
 
         self.critical_stat.set_value(
             critical,
+            animate=animate,
             from_zero=restart_from_zero
         )
 
         self.severe_stat.set_value(
             severe,
+            animate=animate,
             from_zero=restart_from_zero
         )
 
         self.normal_stat.set_value(
             normal,
+            animate=animate,
             from_zero=restart_from_zero
         )
 
 
     def showEvent(self, event):
         super().showEvent(event)
-        self._update_statistics(restart_from_zero=True)
+        # Showing the page must not replay the statistic animations.
+        self._update_statistics(animate=False)
 
     @staticmethod
     def _parse_optional_number(field):
@@ -3015,8 +3402,11 @@ class PredictionHistoryPanel(QWidget):
             previous_start_index // self.page_size
         ) + 1
 
-        self._update_pagination()
-        self._populate_current_page()
+        self._update_pagination(animate=False)
+        self._populate_current_page(
+            animate_table=False,
+            animate_pagination=False,
+        )
 
 
     @staticmethod
@@ -3145,7 +3535,39 @@ class PredictionHistoryPanel(QWidget):
         self.result_count_animation.setEndValue(target)
         self.result_count_animation.start()
 
-    def apply_filters(self):
+    def _update_page_size_label(self, value):
+        self._displayed_page_size = round(value)
+        self.page_size_label.setText(
+            f"{self._displayed_page_size:,} PER PAGE"
+        )
+
+    def _animate_page_size(self, target):
+        target = int(target)
+
+        if target == self._page_size_animation_target:
+            return
+
+        self._page_size_animation_target = target
+        self.page_size_animation.stop()
+        self.page_size_animation.setStartValue(
+            self._displayed_page_size
+        )
+        self.page_size_animation.setEndValue(target)
+        self.page_size_animation.start()
+
+    def _effective_page_size(self):
+        matching_records = len(self.filtered_records)
+
+        if matching_records == 0:
+            return 0
+
+        return min(self.page_size, matching_records)
+
+    def apply_filters(
+        self,
+        animate_table=True,
+        animate_counters=True,
+    ):
         if not self._validate_filters():
             return
 
@@ -3253,9 +3675,20 @@ class PredictionHistoryPanel(QWidget):
         self.filtered_records = filtered
         self.current_page = 1
 
-        self._animate_result_count(len(self.filtered_records))
-        self._update_pagination()
-        self._populate_current_page()
+        if animate_counters:
+            self._animate_result_count(len(self.filtered_records))
+        else:
+            self.result_count_animation.stop()
+            self._displayed_result_count = len(self.filtered_records)
+            self.result_count.setText(
+                f"{self._displayed_result_count:,} MATCHING RECORDS"
+            )
+
+        self._update_pagination(animate=animate_counters)
+        self._populate_current_page(
+            animate_table=animate_table,
+            animate_pagination=animate_counters,
+        )
 
     def reset_filters(self):
         combos = (
@@ -3328,13 +3761,24 @@ class PredictionHistoryPanel(QWidget):
             f"SHOWING {start:,}–{end:,} OF {total:,} RECORDS"
         )
 
-    def _update_pagination(self):
+    def _update_pagination(self, animate=True):
         total = len(self.filtered_records)
-        page_size = self.page_size
+        page_size = self._effective_page_size()
 
-        self.total_pages = max(
-            1,
-            (total + page_size - 1) // page_size
+        if animate:
+            self._animate_page_size(page_size)
+        else:
+            self.page_size_animation.stop()
+            self._displayed_page_size = page_size
+            self._page_size_animation_target = page_size
+            self.page_size_label.setText(
+                f"{page_size:,} PER PAGE"
+            )
+
+        self.total_pages = (
+            max(1, (total + page_size - 1) // page_size)
+            if page_size > 0
+            else 1
         )
 
         self.current_page = max(
@@ -3356,11 +3800,6 @@ class PredictionHistoryPanel(QWidget):
             f"PAGE {self.current_page} / {self.total_pages}"
         )
 
-        # Update the page-size indicator dynamically.
-        self.page_size_label.setText(
-            f"{page_size} PER PAGE"
-        )
-
         start = (
             (self.current_page - 1) * page_size + 1
             if total else 0
@@ -3371,11 +3810,20 @@ class PredictionHistoryPanel(QWidget):
             if total else 0
         )
 
-        self._animate_pagination_counts(
-            start,
-            end,
-            total
-        )
+        if animate:
+            self._animate_pagination_counts(
+                start,
+                end,
+                total
+            )
+        else:
+            self.pagination_count_animation.stop()
+            self._displayed_range = (start, end, total)
+            self._pagination_animation_start = self._displayed_range
+            self._pagination_animation_end = self._displayed_range
+            self.entries_label.setText(
+                f"SHOWING {start:,}–{end:,} OF {total:,} RECORDS"
+            )
 
     def previous_page(self):
         if self.current_page > 1:
@@ -3396,8 +3844,20 @@ class PredictionHistoryPanel(QWidget):
         self._populate_current_page()
 
 
-    def _populate_current_page(self):
-        page_size = self.page_size
+    def _populate_current_page(
+        self,
+        animate_table=True,
+        animate_pagination=True,
+    ):
+        page_size = self._effective_page_size()
+
+        if page_size <= 0:
+            self.table.setRowCount(0)
+            self.table.setVisible(False)
+            self.empty_label.setVisible(True)
+            self._update_pagination(animate=animate_pagination)
+            self.table_opacity.setOpacity(1.0)
+            return
 
         start = (
             (self.current_page - 1) * page_size
@@ -3412,7 +3872,9 @@ class PredictionHistoryPanel(QWidget):
         ]
 
         self.table_fade.stop()
-        self.table_opacity.setOpacity(0.35)
+        self.table_opacity.setOpacity(
+            0.35 if animate_table else 1.0
+        )
         self.table.setRowCount(0)
 
         for record in page_records:
@@ -3481,9 +3943,9 @@ class PredictionHistoryPanel(QWidget):
                         row_height
                     )
 
-        self._update_pagination()
+        self._update_pagination(animate=animate_pagination)
 
-        if has_records:
+        if has_records and animate_table:
             self.table_fade.start()
         else:
             self.table_opacity.setOpacity(1.0)
@@ -3500,6 +3962,29 @@ class PredictionHistoryPanel(QWidget):
             for record in self.filtered_records
             if len(record) >= 8
         ]
+
+    def _get_export_records_or_notify(self):
+        records = self._get_export_records()
+
+        if records:
+            return records
+
+        if not self.records:
+            self.export_notification_requested.emit(
+                "No Prediction History",
+                "No prediction history records found. "
+                "Run an engine analysis before exporting.",
+                "warning",
+            )
+        else:
+            self.export_notification_requested.emit(
+                "No Matching Records",
+                "No records match the current filters. "
+                "Reset the filters and try exporting again.",
+                "warning",
+            )
+
+        return None
 
     @staticmethod
     def _get_export_statistics(records):
@@ -3569,32 +4054,163 @@ class PredictionHistoryPanel(QWidget):
         return path
 
     def _show_export_success(self, file_format, path):
-        QMessageBox.information(
-            self,
+        self.export_notification_requested.emit(
             f"{file_format} Export Complete",
             f"{file_format} file exported successfully:\n{path}",
+            "success",
         )
 
     def _show_export_error(self, file_format, error):
-        QMessageBox.critical(
-            self,
+        self.export_notification_requested.emit(
             f"{file_format} Export Failed",
             str(error),
+            "error",
         )
+
+    # ---------------------------------------------------------
+    # IMPORT PREDICTION HISTORY
+    # ---------------------------------------------------------
+
+    @staticmethod
+    def _normalize_import_header(value):
+        return " ".join(str(value or "").strip().casefold().replace("_", " ").split())
+
+    @classmethod
+    def _map_import_headers(cls, headers):
+        aliases = {
+            "record id": {"record id", "id"},
+            "dataset": {"dataset", "subset"},
+            "engine id": {"engine id", "unit id", "unit"},
+            "cycle": {"cycle", "cycle number"},
+            "predicted rul": {"predicted rul", "rul", "predicted remaining useful life"},
+            "health status": {"health status", "status", "maintenance status"},
+            "recommendation": {"recommendation", "maintenance recommendation"},
+            "created at": {"created at", "timestamp", "date created"},
+        }
+        normalized = [cls._normalize_import_header(value) for value in headers]
+        mapping = {}
+        for canonical, accepted in aliases.items():
+            for index, header in enumerate(normalized):
+                if header in accepted:
+                    mapping[canonical] = index
+                    break
+        required = {
+            "dataset", "engine id", "cycle", "predicted rul",
+            "health status", "recommendation",
+        }
+        missing = sorted(required - set(mapping))
+        if missing:
+            raise ValueError(
+                "The file does not contain the required prediction-history columns: "
+                + ", ".join(missing)
+            )
+        return mapping
+
+    @classmethod
+    def _records_from_rows(cls, rows):
+        rows = [list(row) for row in rows if row and any(value not in (None, "") for value in row)]
+        if not rows:
+            raise ValueError("The selected file contains no prediction records.")
+
+        header_index = None
+        mapping = None
+        for index, row in enumerate(rows[:30]):
+            try:
+                candidate = cls._map_import_headers(row)
+                header_index, mapping = index, candidate
+                break
+            except ValueError:
+                continue
+        if mapping is None:
+            raise ValueError("Could not locate a valid prediction-history header row in the file.")
+
+        imported = []
+        for row_number, row in enumerate(rows[header_index + 1:], start=header_index + 2):
+            def cell(name, default=None):
+                position = mapping.get(name)
+                return row[position] if position is not None and position < len(row) else default
+
+            # Ignore repeated table headers, blank rows, and PDF page artifacts.
+            if cls._normalize_import_header(cell("dataset", "")) in {"dataset", "subset"}:
+                continue
+            if all(value in (None, "") for value in row):
+                continue
+            if len(row) <= max(mapping[name] for name in ("dataset", "engine id", "cycle", "predicted rul", "health status", "recommendation")):
+                continue
+
+            rul_value = str(cell("predicted rul", "")).strip()
+            rul_value = re.sub(r"\s*cycles?\s*$", "", rul_value, flags=re.IGNORECASE)
+            rul_value = rul_value.replace(",", "")
+            created_at = cell("created at")
+            imported.append({
+                "subset": str(cell("dataset", "")).strip().upper(),
+                "unit_id": cell("engine id"),
+                "cycle": cell("cycle"),
+                "predicted_rul": rul_value,
+                "status": str(cell("health status", "")).strip(),
+                "recommendation": str(cell("recommendation", "")).strip(),
+                "created_at": str(created_at).strip() if created_at not in (None, "") else None,
+            })
+
+        if not imported:
+            raise ValueError("The selected file contains no prediction records below its header.")
+        return imported
+
+    def import_records(self):
+        path, _ = QFileDialog.getOpenFileName(
+            self,
+            "Import Prediction History",
+            "",
+            "Supported Files (*.csv *.xlsx *.pdf);;CSV Files (*.csv);;Excel Workbooks (*.xlsx);;PDF Reports (*.pdf)",
+        )
+        if not path:
+            return
+
+        try:
+            suffix = path.lower().rsplit(".", 1)[-1]
+            if suffix == "csv":
+                with open(path, "r", newline="", encoding="utf-8-sig") as file:
+                    rows = list(csv.reader(file))
+                records = self._records_from_rows(rows)
+            elif suffix == "xlsx":
+                from openpyxl import load_workbook
+                workbook = load_workbook(path, read_only=True, data_only=True)
+                try:
+                    sheet = workbook["Prediction History"] if "Prediction History" in workbook.sheetnames else workbook.active
+                    records = self._records_from_rows(sheet.iter_rows(values_only=True))
+                finally:
+                    workbook.close()
+            elif suffix == "pdf":
+                try:
+                    import pdfplumber
+                except ImportError as error:
+                    raise ImportError(
+                        "PDF import requires pdfplumber. Install it using: pip install pdfplumber"
+                    ) from error
+                with pdfplumber.open(path) as pdf:
+                    rows = []
+                    for page in pdf.pages:
+                        for table in (page.extract_tables() or []):
+                            rows.extend(table)
+                records = self._records_from_rows(rows)
+            else:
+                raise ValueError("Unsupported file format. Choose CSV, XLSX, or an application PDF report.")
+
+            self.import_records_requested.emit(records)
+
+        except ImportError as error:
+            self.export_notification_requested.emit("Missing Dependency", str(error), "error")
+        except Exception as error:
+            self.export_notification_requested.emit("Import Failed", str(error), "error")
 
     # ---------------------------------------------------------
     # CSV EXPORT
     # ---------------------------------------------------------
 
     def export_csv(self):
-        records = self._get_export_records()
+        records = self._get_export_records_or_notify()
 
-        if not records:
-            QMessageBox.information(
-                self,
-                "No Records",
-                "There are no valid records to export.",
-            )
+        if records is None:
             return
 
         path = self._get_export_path(
@@ -3628,14 +4244,9 @@ class PredictionHistoryPanel(QWidget):
     # ---------------------------------------------------------
 
     def export_excel(self):
-        records = self._get_export_records()
+        records = self._get_export_records_or_notify()
 
-        if not records:
-            QMessageBox.information(
-                self,
-                "No Records",
-                "There are no valid records to export.",
-            )
+        if records is None:
             return
 
         path = self._get_export_path(
@@ -3825,11 +4436,10 @@ class PredictionHistoryPanel(QWidget):
             self._show_export_success("Excel", path)
 
         except ImportError:
-            QMessageBox.critical(
-                self,
+            self.export_notification_requested.emit(
                 "Missing Dependency",
-                "Excel export requires openpyxl.\n\n"
-                "Install it using:\npip install openpyxl",
+                "Excel export requires openpyxl. Install it using: pip install openpyxl",
+                "error",
             )
 
         except Exception as error:
@@ -3840,14 +4450,9 @@ class PredictionHistoryPanel(QWidget):
     # ---------------------------------------------------------
 
     def export_pdf(self):
-        records = self._get_export_records()
+        records = self._get_export_records_or_notify()
 
-        if not records:
-            QMessageBox.information(
-                self,
-                "No Records",
-                "There are no valid records to export.",
-            )
+        if records is None:
             return
 
         path = self._get_export_path(
@@ -4160,11 +4765,10 @@ class PredictionHistoryPanel(QWidget):
             self._show_export_success("PDF", path)
 
         except ImportError:
-            QMessageBox.critical(
-                self,
+            self.export_notification_requested.emit(
                 "Missing Dependency",
-                "PDF export requires ReportLab.\n\n"
-                "Install it using:\npip install reportlab",
+                "PDF export requires ReportLab. Install it using: pip install reportlab",
+                "error",
             )
 
         except Exception as error:
