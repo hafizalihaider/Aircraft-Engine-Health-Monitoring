@@ -1,4 +1,4 @@
-import csv
+import csv, re
 from datetime import datetime
 from html import escape
 
