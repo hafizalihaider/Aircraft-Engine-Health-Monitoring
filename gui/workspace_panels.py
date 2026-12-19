@@ -2,7 +2,7 @@
 from gui.custom_icons import svg_icon
 
 from PySide6.QtCore import (
-    Qt, QSize, Signal, QRectF, QEvent,
+    Qt, QSize, Signal, QRectF, QEvent, QPoint, QTimer,
     QPropertyAnimation, QEasingCurve, QParallelAnimationGroup
 )
 from PySide6.QtGui import (
@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
     QHeaderView, QSizePolicy, QGraphicsDropShadowEffect,
     QFrame, QAbstractItemView
 )
-
+from PySide6.QtWidgets import QStyle
 
 def apply_glass_combo_style(combo):
     """Apply the shared dark, rounded glass popup."""
@@ -472,8 +472,76 @@ class GlassPanel(QWidget):
         painter.end()
 
 
+
 class GlassNotification(QDialog):
-    """Solid custom application notification dialog."""
+    """Centered, non-modal notification using custom SVG icons."""
+
+    DIALOG_WIDTH = 440
+    CORNER_RADIUS = 18
+
+    LEVELS = {
+        "success": {
+            "heading": "Operation successful",
+            "subtitle": "Completed successfully",
+            "accent": "#55D6A3",
+            "icon_bg": "#153E38",
+            "button_text": "#071B18",
+        },
+        "warning": {
+            "heading": "Action required",
+            "subtitle": "Please review this action",
+            "accent": "#FFBE62",
+            "icon_bg": "#49351D",
+            "button_text": "#1B170D",
+        },
+        "error": {
+            "heading": "Operation unsuccessful",
+            "subtitle": "An error occurred",
+            "accent": "#FF788B",
+            "icon_bg": "#49232D",
+            "button_text": "#FFFFFF",
+        },
+        "info": {
+            "heading": "Information",
+            "subtitle": "For your information",
+            "accent": "#55C8F5",
+            "icon_bg": "#18374C",
+            "button_text": "#071B28",
+        },
+    }
+
+    # ---------------------------------------------------------
+    # CUSTOM SVG STATUS ICONS
+    # ---------------------------------------------------------
+
+    SVG_ICONS = {
+        "success": """
+            <circle cx="24" cy="24" r="19"/>
+            <path d="M14 24 L21 31 L35 16"/>
+        """,
+
+        "warning": """
+            <path d="M24 5 L46 43 H2 Z"/>
+            <path d="M24 17 V27"/>
+            <circle cx="24" cy="34" r="1.5"
+                    fill="#ACCENT"
+                    stroke="none"/>
+        """,
+
+        "error": """
+            <circle cx="24" cy="24" r="19"/>
+            <path d="M17 17 L31 31"/>
+            <path d="M31 17 L17 31"/>
+        """,
+
+        "info": """
+            <circle cx="24" cy="24" r="19"/>
+            <path d="M24 22 V33"/>
+            <circle cx="24" cy="15" r="1.5"
+                    fill="#ACCENT"
+                    stroke="none"/>
+        """,
+    }
 
     def __init__(
         self,
@@ -484,45 +552,165 @@ class GlassNotification(QDialog):
     ):
         super().__init__(parent)
 
-        self.setWindowTitle(title)
-        self.setModal(True)
+        from PySide6.QtCore import QTimer
+
+        self.parent_window = (
+            parent.window() if parent is not None else None
+        )
+
+        self.level = str(level).lower()
+
+        self.level_config = self.LEVELS.get(
+            self.level,
+            self.LEVELS["info"]
+        )
+
+        self._closing = False
+        self._fade_animation = None
+
+        self.setWindowTitle(str(title))
 
         self.setWindowFlags(
-            Qt.WindowType.Dialog |
+            Qt.WindowType.Tool |
             Qt.WindowType.FramelessWindowHint
         )
 
-        # Fully opaque notification window.
+        self.setWindowModality(
+            Qt.WindowModality.NonModal
+        )
+
+        self.setModal(False)
+
         self.setAttribute(
             Qt.WidgetAttribute.WA_TranslucentBackground,
-            False
+            True
         )
-        self.setAutoFillBackground(True)
 
-        self.setMinimumWidth(390)
-        self.setMaximumWidth(480)
-
-        accent_colors = {
-            "info": "#55C8F5",
-            "warning": "#FFBE62",
-            "error": "#FF6878",
-        }
-
-        accent = accent_colors.get(
-            level, "#55C8F5"
+        self.setAttribute(
+            Qt.WidgetAttribute.WA_DeleteOnClose,
+            True
         )
+
+        self.setFixedWidth(self.DIALOG_WIDTH)
 
         self.setStyleSheet("""
             QDialog {
-                background-color: #071525;
-                border: 1px solid #29435E;
+                background: transparent;
+                border: none;
             }
         """)
 
+        self._build_ui(title, message)
+
+        self.adjustSize()
+
+        # -----------------------------------------------------
+        # AUTO DISMISS TIMER
+        # -----------------------------------------------------
+
+        self.dismiss_timer = QTimer(self)
+        self.dismiss_timer.setSingleShot(True)
+
+        self.dismiss_timer.timeout.connect(
+            self._dismiss
+        )
+
+        if self.level != "error":
+
+            duration = (
+                6000 if self.level == "warning"
+                else 5000
+            )
+
+            self.dismiss_timer.start(duration)
+
+    # ---------------------------------------------------------
+    # CUSTOM SVG RENDERING
+    # ---------------------------------------------------------
+
+    def _create_svg_icon(self, level, color, size=27):
+        from PySide6.QtCore import QByteArray
+        from PySide6.QtGui import QPixmap, QPainter
+        from PySide6.QtSvg import QSvgRenderer
+
+        svg_content = self.SVG_ICONS.get(
+            level,
+            self.SVG_ICONS["info"]
+        )
+
+        svg_content = svg_content.replace(
+            "#ACCENT",
+            color
+        )
+
+        svg = f"""
+        <svg xmlns="http://www.w3.org/2000/svg"
+             width="48"
+             height="48"
+             viewBox="0 0 48 48">
+
+            <g
+                fill="none"
+                stroke="{color}"
+                stroke-width="3"
+                stroke-linecap="round"
+                stroke-linejoin="round">
+
+                {svg_content}
+
+            </g>
+        </svg>
+        """
+
+        renderer = QSvgRenderer(
+            QByteArray(svg.encode("utf-8"))
+        )
+
+        pixmap = QPixmap(size, size)
+
+        pixmap.fill(
+            Qt.GlobalColor.transparent
+        )
+
+        painter = QPainter(pixmap)
+
+        painter.setRenderHint(
+            QPainter.RenderHint.Antialiasing
+        )
+
+        renderer.render(painter)
+
+        painter.end()
+
+        return pixmap
+
+    # ---------------------------------------------------------
+    # BUILD INTERFACE
+    # ---------------------------------------------------------
+
+    def _build_ui(self, title, message):
+
+        config = self.level_config
+        accent = config["accent"]
+
+        # -----------------------------------------------------
+        # MAIN LAYOUT
+        # -----------------------------------------------------
+
         root_layout = QVBoxLayout(self)
-        root_layout.setContentsMargins(0, 0, 0, 0)
+
+        root_layout.setContentsMargins(
+            3, 3, 3, 3
+        )
+
+        root_layout.setSpacing(0)
+
+        # -----------------------------------------------------
+        # NOTIFICATION CONTAINER
+        # -----------------------------------------------------
 
         container = QFrame()
+
         container.setObjectName(
             "notificationContainer"
         )
@@ -530,130 +718,488 @@ class GlassNotification(QDialog):
         container.setStyleSheet("""
             QFrame#notificationContainer {
                 background-color: #0B1D30;
-                border: none;
-                border-radius: 12px;
+                border: 1px solid #29445E;
+                border-radius: 18px;
             }
         """)
+
+        shadow = QGraphicsDropShadowEffect(container)
+
+        shadow.setBlurRadius(28)
+        shadow.setOffset(0, 5)
+
+        shadow.setColor(
+            QColor(0, 0, 0, 150)
+        )
+
+        container.setGraphicsEffect(shadow)
 
         root_layout.addWidget(container)
 
         layout = QVBoxLayout(container)
+
         layout.setContentsMargins(
             24, 22, 24, 20
         )
-        layout.setSpacing(16)
 
-        # Notification heading.
-        heading_layout = QHBoxLayout()
-        heading_layout.setSpacing(10)
+        layout.setSpacing(15)
 
-        indicator = QLabel("●")
-        indicator.setStyleSheet(f"""
-            QLabel {{
-                color: {accent};
-                font-size: 13px;
-                background: transparent;
+        # -----------------------------------------------------
+        # HEADER
+        # -----------------------------------------------------
+
+        header_layout = QHBoxLayout()
+
+        header_layout.setSpacing(13)
+
+        # Custom SVG icon background.
+        icon_container = QFrame()
+
+        icon_container.setFixedSize(48, 48)
+
+        icon_container.setStyleSheet(f"""
+            QFrame {{
+                background-color: {config["icon_bg"]};
                 border: none;
+                border-radius: 12px;
             }}
         """)
 
-        heading = QLabel(title.upper())
-        heading.setWordWrap(True)
+        icon_layout = QVBoxLayout(icon_container)
 
-        heading.setStyleSheet(f"""
-            QLabel {{
-                color: {accent};
-                font-size: 14px;
+        icon_layout.setContentsMargins(
+            0, 0, 0, 0
+        )
+
+        icon_label = QLabel()
+
+        icon_label.setFixedSize(48, 48)
+
+        icon_label.setAlignment(
+            Qt.AlignmentFlag.AlignCenter
+        )
+
+        icon_label.setPixmap(
+            self._create_svg_icon(
+                self.level,
+                accent,
+                27
+            )
+        )
+
+        icon_label.setStyleSheet("""
+            QLabel {
+                background: transparent;
+                border: none;
+            }
+        """)
+
+        icon_layout.addWidget(icon_label)
+
+        header_layout.addWidget(icon_container)
+
+        # -----------------------------------------------------
+        # HEADER TEXT
+        # -----------------------------------------------------
+
+        heading_layout = QVBoxLayout()
+
+        heading_layout.setSpacing(4)
+
+        heading_label = QLabel(
+            config["heading"]
+        )
+
+        heading_label.setWordWrap(True)
+
+        heading_label.setStyleSheet("""
+            QLabel {
+                color: #FFFFFF;
+                font-size: 16px;
                 font-weight: bold;
                 background: transparent;
                 border: none;
+            }
+        """)
+
+        subtitle_label = QLabel(
+            config["subtitle"]
+        )
+
+        subtitle_label.setStyleSheet(f"""
+            QLabel {{
+                color: {accent};
+                font-size: 11px;
+                font-weight: 600;
+                background: transparent;
+                border: none;
             }}
         """)
 
-        heading_layout.addWidget(indicator)
-        heading_layout.addWidget(heading, 1)
+        heading_layout.addWidget(heading_label)
+        heading_layout.addWidget(subtitle_label)
 
-        layout.addLayout(heading_layout)
+        header_layout.addLayout(
+            heading_layout,
+            1
+        )
 
-        # Separator.
+        layout.addLayout(header_layout)
+
+        # -----------------------------------------------------
+        # SEPARATOR
+        # -----------------------------------------------------
+
         separator = QFrame()
+
         separator.setFixedHeight(1)
 
         separator.setStyleSheet("""
-            background-color: #29435E;
+            background-color: #29445E;
             border: none;
         """)
 
         layout.addWidget(separator)
 
-        # Notification message.
-        message_label = QLabel(str(message))
+        # -----------------------------------------------------
+        # MESSAGE
+        # -----------------------------------------------------
+
+        content_layout = QVBoxLayout()
+
+        content_layout.setSpacing(6)
+
+        content_title = QLabel(str(title))
+
+        content_title.setWordWrap(True)
+
+        content_title.setStyleSheet("""
+            QLabel {
+                color: #FFFFFF;
+                font-size: 14px;
+                font-weight: bold;
+                background: transparent;
+                border: none;
+            }
+        """)
+
+        content_layout.addWidget(content_title)
+
+        message_text = str(message)
+
+        saved_path = None
+
+        if (
+            self.level == "success"
+            and "export complete" in str(title).lower()
+            and "\n" in message_text
+        ):
+
+            message_lines = message_text.splitlines()
+
+            saved_path = message_lines[-1].strip()
+
+            message_text = "\n".join(
+                message_lines[:-1]
+            ).strip()
+
+        message_label = QLabel(message_text)
+
         message_label.setWordWrap(True)
 
         message_label.setTextInteractionFlags(
             Qt.TextInteractionFlag.TextSelectableByMouse
         )
 
-        message_label.setMinimumHeight(35)
-
         message_label.setStyleSheet("""
             QLabel {
-                color: #F0F4FA;
-                font-size: 13px;
+                color: #B2C4D5;
+                font-size: 12px;
                 background: transparent;
                 border: none;
-                padding: 3px 0;
+                padding: 1px 0;
             }
         """)
 
-        layout.addWidget(message_label)
+        content_layout.addWidget(message_label)
 
-        # Bottom button.
+        layout.addLayout(content_layout)
+
+        # -----------------------------------------------------
+        # SAVED FILE LOCATION
+        # -----------------------------------------------------
+
+        if saved_path:
+
+            path_container = QFrame()
+
+            path_container.setStyleSheet("""
+                QFrame {
+                    background-color: #122A40;
+                    border: 1px solid #25445D;
+                    border-radius: 9px;
+                }
+            """)
+
+            path_layout = QVBoxLayout(path_container)
+
+            path_layout.setContentsMargins(
+                12, 9, 12, 9
+            )
+
+            path_layout.setSpacing(5)
+
+            path_heading = QLabel(
+                "SAVED FILE LOCATION"
+            )
+
+            path_heading.setStyleSheet("""
+                QLabel {
+                    color: #55D6A3;
+                    font-size: 9px;
+                    font-weight: bold;
+                    background: transparent;
+                    border: none;
+                }
+            """)
+
+            path_label = QLabel(saved_path)
+
+            path_label.setWordWrap(True)
+
+            path_label.setTextInteractionFlags(
+                Qt.TextInteractionFlag.TextSelectableByMouse
+            )
+
+            path_label.setStyleSheet("""
+                QLabel {
+                    color: #D5E3EF;
+                    font-size: 11px;
+                    background: transparent;
+                    border: none;
+                }
+            """)
+
+            path_layout.addWidget(path_heading)
+            path_layout.addWidget(path_label)
+
+            layout.addWidget(path_container)
+
+        # -----------------------------------------------------
+        # BOTTOM SEPARATOR
+        # -----------------------------------------------------
+
+        bottom_separator = QFrame()
+
+        bottom_separator.setFixedHeight(1)
+
+        bottom_separator.setStyleSheet("""
+            background-color: #29445E;
+            border: none;
+        """)
+
+        layout.addWidget(bottom_separator)
+
+        # -----------------------------------------------------
+        # OK BUTTON
+        # -----------------------------------------------------
+
         button_layout = QHBoxLayout()
+
         button_layout.addStretch()
 
-        ok_button = QPushButton("OK")
-        ok_button.setFixedSize(95, 34)
+        self.ok_button = QPushButton("OK")
 
-        ok_button.setCursor(
+        self.ok_button.setFixedSize(
+            96, 36
+        )
+
+        self.ok_button.setCursor(
             Qt.CursorShape.PointingHandCursor
         )
-        ok_button.setDefault(True)
 
-        ok_button.setStyleSheet(f"""
+        self.ok_button.setDefault(True)
+
+        self.ok_button.setStyleSheet(f"""
             QPushButton {{
-                background-color: #15334F;
-                color: #FFFFFF;
-                border: 1px solid {accent};
-                border-radius: 6px;
+                background-color: {accent};
+                color: {config["button_text"]};
+                border: none;
+                border-radius: 8px;
                 font-size: 12px;
                 font-weight: bold;
             }}
 
             QPushButton:hover {{
-                background-color: #204765;
+                border: 1px solid #FFFFFF;
             }}
 
             QPushButton:pressed {{
-                background-color: #102A40;
+                background-color: #29445E;
+                color: #FFFFFF;
             }}
         """)
 
-        ok_button.clicked.connect(self.accept)
+        self.ok_button.clicked.connect(
+            self._dismiss
+        )
 
-        button_layout.addWidget(ok_button)
+        button_layout.addWidget(
+            self.ok_button
+        )
+
         layout.addLayout(button_layout)
 
-        self.adjustSize()
+    # ---------------------------------------------------------
+    # CENTER POSITIONING
+    # ---------------------------------------------------------
 
-        # Center over the parent window.
-        if parent is not None:
-            center = parent.frameGeometry().center()
+    def position_notification(self, y_offset=0):
 
-            self.move(
-                center.x() - self.width() // 2,
-                center.y() - self.height() // 2
-            )
+        if self.parent_window is None:
+            return
+
+        center = (
+            self.parent_window.frameGeometry().center()
+        )
+
+        x = center.x() - self.width() // 2
+
+        y = (
+            center.y()
+            - self.height() // 2
+            + y_offset
+        )
+
+        self.move(x, y)
+
+    # ---------------------------------------------------------
+    # FADE IN
+    # ---------------------------------------------------------
+
+    def showEvent(self, event):
+
+        super().showEvent(event)
+
+        self.setWindowOpacity(0.0)
+
+        self._fade_animation = QPropertyAnimation(
+            self,
+            b"windowOpacity",
+            self
+        )
+
+        self._fade_animation.setDuration(180)
+
+        self._fade_animation.setStartValue(0.0)
+        self._fade_animation.setEndValue(1.0)
+
+        self._fade_animation.setEasingCurve(
+            QEasingCurve.Type.OutCubic
+        )
+
+        self._fade_animation.start()
+
+    # ---------------------------------------------------------
+    # FADE OUT AND CLOSE
+    # ---------------------------------------------------------
+
+    def _dismiss(self):
+
+        if self._closing:
+            return
+
+        self._closing = True
+
+        self.dismiss_timer.stop()
+
+        if self._fade_animation is not None:
+            self._fade_animation.stop()
+
+        self._fade_animation = QPropertyAnimation(
+            self,
+            b"windowOpacity",
+            self
+        )
+
+        self._fade_animation.setDuration(180)
+
+        self._fade_animation.setStartValue(
+            self.windowOpacity()
+        )
+
+        self._fade_animation.setEndValue(0.0)
+
+        self._fade_animation.setEasingCurve(
+            QEasingCurve.Type.InCubic
+        )
+
+        self._fade_animation.finished.connect(
+            self.accept
+        )
+
+        self._fade_animation.start()
+
+
+# =============================================================
+# SHARED NOTIFICATION MANAGEMENT
+# =============================================================
+
+
+def _reposition_glass_notifications(parent):
+    if parent is None:
+        return
+
+    main_window = parent.window()
+
+    notifications = getattr(
+        parent, "_glass_notifications", []
+    )
+
+    active = [
+        notification
+        for notification in notifications
+        if notification.isVisible()
+    ]
+
+    if not active:
+        return
+
+    center = main_window.frameGeometry().center()
+
+    spacing = 12
+
+    total_height = (
+        sum(notification.height() for notification in active)
+        + spacing * (len(active) - 1)
+    )
+
+    y = center.y() - total_height // 2
+
+    for notification in active:
+        x = center.x() - notification.width() // 2
+
+        notification.move(x, y)
+
+        y += notification.height() + spacing
+
+
+
+def _remove_glass_notification(parent, notification):
+    if parent is None:
+        return
+
+    notifications = getattr(
+        parent, "_glass_notifications", []
+    )
+
+    if notification in notifications:
+        notifications.remove(notification)
+
+    QTimer.singleShot(
+        0,
+        lambda: _reposition_glass_notifications(parent)
+    )
 
 
 def show_glass_notification(
@@ -662,11 +1208,7 @@ def show_glass_notification(
     message,
     level="info"
 ):
-    """
-    Display the custom solid notification dialog.
-
-    Returns the dialog's execution result.
-    """
+    """Display a non-modal, reusable application toast."""
 
     notification = GlassNotification(
         parent,
@@ -675,7 +1217,25 @@ def show_glass_notification(
         level
     )
 
-    return notification.exec()
+    if parent is not None:
+        if not hasattr(parent, "_glass_notifications"):
+            parent._glass_notifications = []
+
+        parent._glass_notifications.append(notification)
+
+        notification.finished.connect(
+            lambda _result, item=notification:
+            _remove_glass_notification(parent, item)
+        )
+
+    notification.adjustSize()
+    notification.show()
+    notification.raise_()
+
+    if parent is not None:
+        _reposition_glass_notifications(parent)
+
+    return notification
 
 
 class EngineSelectionPanel(GlassPanel):

@@ -4158,15 +4158,29 @@ class PredictionHistoryPanel(QWidget):
     def _get_export_path(
         self, title, filename, file_filter, extension
     ):
+        timestamp = datetime.now().strftime("%Y-%m-%d_%I-%M-%p")
+
+        if extension.lower() == ".pdf":
+            default_filename = (
+                f"Engine_Health_Report_{timestamp}.pdf"
+            )
+        else:
+            default_filename = (
+                f"Engine_Health_Records_{timestamp}{extension.lower()}"
+            )
+
         path, _ = QFileDialog.getSaveFileName(
-            self, title, filename, file_filter
+            self,
+            title,
+            default_filename,
+            file_filter,
         )
 
         if not path:
             return None
 
-        if not path.lower().endswith(extension):
-            path += extension
+        if not path.lower().endswith(extension.lower()):
+            path += extension.lower()
 
         return path
 
