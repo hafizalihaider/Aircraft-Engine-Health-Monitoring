@@ -22,7 +22,7 @@ from PySide6.QtCore import QByteArray
 from PySide6.QtGui import QPainter, QPixmap, QTransform
 from PySide6.QtSvg import QSvgRenderer
 from gui.custom_icons import svg_icon
-
+import re
 
 # =============================================================
 # ICON / STYLE HELPERS
