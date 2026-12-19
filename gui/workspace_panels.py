@@ -323,6 +323,7 @@ class AnimatedActionButton(QPushButton):
         )
 
         self.setGraphicsEffect(self.shadow)
+        self.shadow.setEnabled(False)
 
         self.blur_animation = QPropertyAnimation(
             self.shadow,

@@ -1,4 +1,4 @@
-import csv, re
+import csv
 from datetime import datetime
 from html import escape
 
@@ -210,16 +210,11 @@ def style_line_edit(field, height=34):
 # ACTION BUTTONS
 # =============================================================
 
-
 class AnimatedActionButton(QPushButton):
-    """Custom-painted action button with animated accent glow."""
-
     def __init__(self, icon_name, label, tooltip, accent, parent=None):
         super().__init__(parent)
-
         self.accent = QColor(accent)
         self.button_icon = svg_icon(icon_name, accent, 25)
-
         self.setText(label)
         self.setIcon(self.button_icon)
         self.setIconSize(QSize(25, 25))
@@ -227,35 +222,33 @@ class AnimatedActionButton(QPushButton):
         font = QFont()
         font.setPointSize(10)
         font.setWeight(QFont.Weight.Black)
-        font.setLetterSpacing(
-            QFont.SpacingType.AbsoluteSpacing, 0.5
-        )
+        font.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 0.5)
         self.setFont(font)
 
-        width = (
-            QFontMetrics(font).horizontalAdvance(label)
-            + 25 + 7 + 24
-        )
-
+        width = QFontMetrics(font).horizontalAdvance(label) + 25 + 7 + 24
         self.setFixedSize(max(104, int(width)), 42)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setToolTip(tooltip)
         self.setAccessibleName(tooltip)
-
-        # This button paints its own surface.
-        self.setAttribute(
-            Qt.WidgetAttribute.WA_StyledBackground, False
-        )
-        self.setAutoFillBackground(False)
-
         self.setStyleSheet("""
             QPushButton {
                 color: rgba(235,247,255,245);
-                background: transparent;
-                border: none;
+                background: rgba(14,42,67,125);
+                border: 1px solid rgba(115,190,225,105);
+                border-radius: 10px;
                 padding: 4px 6px;
                 font-size: 10px;
                 font-weight: 900;
+            }
+            QPushButton:hover {
+                background: #1E5270;
+                border: 1px solid rgba(125,220,255,230);
+            }
+            QPushButton:pressed { background: #16415E; }
+            QPushButton:disabled {
+                color: rgba(170,190,205,120);
+                background: rgba(40,60,75,65);
+                border: 1px solid rgba(130,160,180,45);
             }
         """)
 
@@ -263,144 +256,78 @@ class AnimatedActionButton(QPushButton):
         self.shadow.setBlurRadius(3)
         self.shadow.setOffset(0, 0)
         self.shadow.setColor(QColor(
-            self.accent.red(),
-            self.accent.green(),
-            self.accent.blue(),
-            45
+            self.accent.red(), self.accent.green(), self.accent.blue(), 45
         ))
         self.setGraphicsEffect(self.shadow)
+        self.shadow.setEnabled(False)
 
-        self.blur_animation = QPropertyAnimation(
-            self.shadow, b"blurRadius", self
-        )
+        self.blur_animation = QPropertyAnimation(self.shadow, b"blurRadius", self)
         self.blur_animation.setDuration(220)
-        self.blur_animation.setEasingCurve(
-            QEasingCurve.Type.OutCubic
-        )
+        self.blur_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
 
-        self.color_animation = QPropertyAnimation(
-            self.shadow, b"color", self
-        )
+        self.color_animation = QPropertyAnimation(self.shadow, b"color", self)
         self.color_animation.setDuration(220)
-        self.color_animation.setEasingCurve(
-            QEasingCurve.Type.OutCubic
-        )
+        self.color_animation.setEasingCurve(QEasingCurve.Type.OutCubic)
 
     def paintEvent(self, event):
+        # Paint the button surface ourselves instead of asking the native
+        # platform style to draw its bevel. This avoids native hover painting
+        # leaking outside the rounded button on translucent dashboard panels.
         painter = QPainter(self)
-        painter.setRenderHint(
-            QPainter.RenderHint.Antialiasing
-        )
-        painter.setRenderHint(
-            QPainter.RenderHint.TextAntialiasing
-        )
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
 
-        # Determine the button's current visual state.
         if not self.isEnabled():
             background = QColor(40, 60, 75, 65)
             border = QColor(130, 160, 180, 45)
-
         elif self.isDown():
             background = QColor("#16415E")
             border = QColor(125, 220, 255, 230)
-
         elif self.underMouse():
             background = QColor("#1E5270")
             border = QColor(125, 220, 255, 230)
-
         else:
             background = QColor(14, 42, 67, 125)
             border = QColor(115, 190, 225, 105)
 
-        # Draw the rounded button surface.
         painter.setPen(QPen(border, 1))
         painter.setBrush(background)
+        painter.drawRoundedRect(self.rect().adjusted(1, 1, -1, -1), 10, 10)
 
-        painter.drawRoundedRect(
-            self.rect().adjusted(1, 1, -1, -1),
-            10,
-            10
-        )
-
-        # Calculate centered icon and text placement.
         font = self.font()
         metrics = QFontMetrics(font)
-
         text_width = metrics.horizontalAdvance(self.text())
+        icon_size, spacing = 25, 7
+        start_x = (self.width() - icon_size - spacing - text_width) / 2
 
-        icon_size = 25
-        spacing = 7
-
-        start_x = (
-            self.width()
-            - icon_size
-            - spacing
-            - text_width
-        ) / 2
-
-        icon_mode = (
-            QIcon.Mode.Normal
-            if self.isEnabled()
-            else QIcon.Mode.Disabled
-        )
-
-        pixmap = self.button_icon.pixmap(
-            QSize(icon_size, icon_size),
-            icon_mode
-        )
-
+        mode = QIcon.Mode.Normal if self.isEnabled() else QIcon.Mode.Disabled
+        pixmap = self.button_icon.pixmap(QSize(icon_size, icon_size), mode)
         painter.drawPixmap(
-            int(start_x),
-            int((self.height() - icon_size) / 2),
-            pixmap
+            int(start_x), int((self.height() - icon_size) / 2), pixmap
         )
-
-        # Draw button text.
         painter.setFont(font)
-
         painter.setPen(
             QColor(235, 247, 255, 245)
-            if self.isEnabled()
-            else QColor(170, 190, 205, 120)
+            if self.isEnabled() else QColor(170, 190, 205, 120)
         )
-
         painter.drawText(
-            QRectF(
-                start_x + icon_size + spacing,
-                0,
-                text_width + 2,
-                self.height()
-            ),
-            Qt.AlignmentFlag.AlignLeft
-            | Qt.AlignmentFlag.AlignVCenter,
-            self.text()
+            QRectF(start_x + icon_size + spacing, 0, text_width + 2, self.height()),
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            self.text(),
         )
-
         painter.end()
 
     def animate_glow(self, hovered):
         self.blur_animation.stop()
         self.color_animation.stop()
-
-        target_color = QColor(
-            self.accent.red(),
-            self.accent.green(),
-            self.accent.blue(),
-            135 if hovered else 45
+        target = QColor(
+            self.accent.red(), self.accent.green(), self.accent.blue(),
+            135 if hovered else 45,
         )
-
-        self.blur_animation.setStartValue(
-            self.shadow.blurRadius()
-        )
-        self.blur_animation.setEndValue(
-            15 if hovered else 3
-        )
-
-        self.color_animation.setStartValue(
-            self.shadow.color()
-        )
-        self.color_animation.setEndValue(target_color)
-
+        self.blur_animation.setStartValue(self.shadow.blurRadius())
+        self.blur_animation.setEndValue(15 if hovered else 3)
+        self.color_animation.setStartValue(self.shadow.color())
+        self.color_animation.setEndValue(target)
         self.blur_animation.start()
         self.color_animation.start()
 
@@ -414,27 +341,22 @@ class AnimatedActionButton(QPushButton):
 
 
 
-
 class FilterActionButton(QPushButton):
-    """Styled action button used by Prediction History."""
-
     def __init__(self, icon_name, text, accent, parent=None):
         super().__init__(text, parent)
 
         self.accent = accent
+        # Disabled by default. The Search button alone enables this flag for
+        # one controlled test of Qt's native stylesheet paint path.
+        self._manual_hover_test = False
 
+        # Use the project's custom SVG icon in the button's accent color.
         self.setIcon(svg_icon(icon_name, accent, 19))
         self.setIconSize(QSize(19, 19))
 
         self.setFixedHeight(36)
         self.setMinimumWidth(112)
-
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-
-        self.setAttribute(
-            Qt.WidgetAttribute.WA_StyledBackground, True
-        )
-        self.setAutoFillBackground(False)
 
         self.setStyleSheet(f"""
             QPushButton {{
@@ -455,7 +377,6 @@ class FilterActionButton(QPushButton):
             }}
 
             QPushButton:pressed {{
-                color: #FFFFFF;
                 background-color: #143C58;
                 border: 1px solid {accent};
             }}
@@ -466,6 +387,72 @@ class FilterActionButton(QPushButton):
                 border: 1px solid rgba(130, 155, 175, 65);
             }}
         """)
+
+    def paintEvent(self, event):
+        if not self._manual_hover_test:
+            super().paintEvent(event)
+            return
+
+        # Diagnostic-only paint path: bypass QSS/native button rendering for
+        # this one instance while preserving its size, icon, text and states.
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
+
+        if not self.isEnabled():
+            background = QColor(12, 25, 40, 65)
+            border = QColor(130, 155, 175, 65)
+            foreground = QColor(170, 190, 205, 120)
+        elif self.isDown():
+            background = QColor(20, 60, 88)
+            border = QColor(self.accent)
+            foreground = QColor(255, 255, 255)
+        elif self.underMouse():
+            background = QColor(35, 85, 115)
+            border = QColor(self.accent)
+            foreground = QColor(255, 255, 255)
+        else:
+            background = QColor(12, 38, 62, 105)
+            border = QColor(self.accent)
+            foreground = QColor(self.accent)
+
+        button_rect = self.rect().adjusted(1, 1, -1, -1)
+        painter.setPen(QPen(border, 1))
+        painter.setBrush(background)
+        painter.drawRoundedRect(QRectF(button_rect), 9, 9)
+
+        label = self.text()
+        font = self.font()
+        painter.setFont(font)
+        metrics = QFontMetrics(font)
+        text_width = metrics.horizontalAdvance(label)
+        icon_size = self.iconSize()
+        gap = 7 if not self.icon().isNull() and label else 0
+        content_width = icon_size.width() + gap + text_width
+        start_x = (self.width() - content_width) / 2
+
+        if not self.icon().isNull():
+            mode = QIcon.Mode.Normal if self.isEnabled() else QIcon.Mode.Disabled
+            icon_pixmap = self.icon().pixmap(icon_size, mode)
+            painter.drawPixmap(
+                int(start_x),
+                int((self.height() - icon_size.height()) / 2),
+                icon_pixmap,
+            )
+
+        painter.setPen(foreground)
+        text_rect = QRectF(
+            start_x + icon_size.width() + gap,
+            0,
+            text_width + 2,
+            self.height(),
+        )
+        painter.drawText(
+            text_rect,
+            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
+            label,
+        )
+        painter.end()
 
 
 
@@ -2169,11 +2156,6 @@ class PredictionHistoryPanel(QWidget):
         self._refresh_in_progress = False
 
         self.delete_button = QPushButton("DELETE")
-        self.delete_button.setAttribute(
-            Qt.WidgetAttribute.WA_StyledBackground, True
-        )
-        self.delete_button.setAutoFillBackground(False)
-
         self.delete_button.setFixedSize(104, 36)
         self.delete_button.setToolTip(
             "Delete selected prediction records or delete all records"
@@ -2570,6 +2552,11 @@ class PredictionHistoryPanel(QWidget):
         self.search_button.setToolTip(
             "Search records using the selected identifier"
         )
+
+        # TEMPORARY DIAGNOSTIC: only Search bypasses native/QSS painting.
+        # Remove this flag after the hover artifact has been identified.
+        self.search_button._manual_hover_test = True
+        self.search_button.update()
 
         search_row.addWidget(self.search_type)
         search_row.addWidget(self.search_input, 1)
