@@ -9,10 +9,9 @@ class HeaderPanel(GlassPanel):
     def __init__(self, parent=None):
         super().__init__(parent)
 
-        self.setFixedHeight(82)
-        self.online = False
+        self.online = True
         self.blink_visible = True
-        self.dot_color = "#FF4545"
+        self.dot_color = "#39E879"
 
         main_layout = QHBoxLayout(self)
         main_layout.setContentsMargins(18, 8, 18, 8)
@@ -104,6 +103,9 @@ class HeaderPanel(GlassPanel):
 
         self.update_clock()
         self.set_system_status(False)
+
+        self.update_clock()
+        self.set_system_status(True)
 
     @staticmethod
     def _svg_icon(svg, size):

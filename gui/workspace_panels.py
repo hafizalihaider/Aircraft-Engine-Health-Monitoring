@@ -1,21 +1,18 @@
-
 from gui.custom_icons import svg_icon
 
 from PySide6.QtCore import (
-    Qt, QSize, Signal, QRectF, QEvent, QTimer,
+    Qt, QSize, Signal, QEvent, QTimer,
     QPropertyAnimation, QEasingCurve, QParallelAnimationGroup
 )
 from PySide6.QtGui import (
-    QColor, QPainter, QPen, QLinearGradient,
-    QIntValidator, QPalette
+    QColor, QIntValidator, QPalette
 )
 from PySide6.QtWidgets import (
-    QWidget, QDialog, QVBoxLayout, QHBoxLayout, QLabel,
+    QVBoxLayout, QHBoxLayout, QLabel,
     QComboBox, QPushButton, QTableWidget, QTableWidgetItem,
     QHeaderView, QSizePolicy, QGraphicsDropShadowEffect,
     QFrame
 )
-from PySide6.QtWidgets import QStyle
 from gui.glass_effect import GlassPanel
 
 def apply_glass_combo_style(combo):
@@ -1624,7 +1621,6 @@ class EngineSelectionPanel(GlassPanel):
 
         # Disable Analyze.
         self._update_readiness()
-
 
 class PredictionHistoryPanel(GlassPanel):
     refresh_requested = Signal()
