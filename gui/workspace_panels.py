@@ -1323,7 +1323,19 @@ class EngineSelectionPanel(GlassPanel):
         )
 
         self.subset_combo = QComboBox()
-
+        self.subset_combo.setEditable(True)
+        self.subset_combo.lineEdit().setReadOnly(True)
+        self.subset_combo.lineEdit().setPlaceholderText("Select Dataset")
+        self.subset_combo.setCurrentIndex(-1)
+        self.subset_combo.lineEdit().setStyleSheet("""
+            QLineEdit {
+                color: white;
+                background: transparent;
+                border: none;
+                padding: 0;
+                font-size: 12px;
+            }
+        """)
         self.subset_combo.addItems([
             "FD001",
             "FD002",
