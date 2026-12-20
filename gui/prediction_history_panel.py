@@ -1854,6 +1854,26 @@ class ExportFormatDialog(QDialog):
                 background: transparent;
                 border: none;
             }
+
+            QPushButton#cancelButton {
+                color: #BBD0DF;
+                background: rgba(35, 55, 73, 150);
+                border: 1px solid #45647B;
+                border-radius: 8px;
+                padding: 8px 20px;
+                font-size: 10px;
+                font-weight: 900;
+            }
+
+            QPushButton#cancelButton:hover {
+                color: #FFFFFF;
+                background: #304D65;
+                border: 1px solid #7896AC;
+            }
+
+            QPushButton#cancelButton:pressed {
+                background: #203B52;
+            }
         """)
 
         outer_layout = QVBoxLayout(self)
@@ -1939,6 +1959,25 @@ class ExportFormatDialog(QDialog):
             )
 
             layout.addWidget(button)
+
+        # Cancel button
+        cancel_layout = QHBoxLayout()
+        cancel_layout.setContentsMargins(0, 5, 0, 0)
+        cancel_layout.addStretch(1)
+
+        self.cancel_button = QPushButton("CANCEL")
+        self.cancel_button.setObjectName("cancelButton")
+        self.cancel_button.setCursor(
+            Qt.CursorShape.PointingHandCursor
+        )
+        self.cancel_button.setFixedSize(105, 34)
+        self.cancel_button.setToolTip(
+            "Close without exporting prediction history"
+        )
+        self.cancel_button.clicked.connect(self.reject)
+
+        cancel_layout.addWidget(self.cancel_button)
+        layout.addLayout(cancel_layout)
 
         outer_layout.addWidget(popup)
 
