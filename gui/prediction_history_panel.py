@@ -6,14 +6,14 @@ from PySide6.QtCore import (
     QPropertyAnimation, QEasingCurve, QDate, QTime, QDateTime, QTimer
 )
 from PySide6.QtGui import (
-    QColor, QPen, QLinearGradient, QFont, QPalette,
+    QColor, QPen, QLinearGradient, QPalette,
     QFontMetrics, QIcon, QDoubleValidator, QIntValidator, QStandardItem,
 )
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QFrame, QLabel,
     QPushButton, QLineEdit, QComboBox, QTableWidget, QTableWidgetItem,
     QHeaderView, QFileDialog,
-    QGraphicsOpacityEffect, QGraphicsDropShadowEffect,
+    QGraphicsOpacityEffect,
     QDialog, QAbstractItemView,
     QSizePolicy, QMenu,
 )
@@ -244,68 +244,6 @@ class FilterActionButton(QPushButton):
                 border: 1px solid rgba(130, 155, 175, 65);
             }}
         """)
-
-        # Diagnostic-only paint path: bypass QSS/native button rendering for
-        # this one instance while preserving its size, icon, text and states.
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        painter.setRenderHint(QPainter.RenderHint.TextAntialiasing)
-
-        if not self.isEnabled():
-            background = QColor(12, 25, 40, 65)
-            border = QColor(130, 155, 175, 65)
-            foreground = QColor(170, 190, 205, 120)
-        elif self.isDown():
-            background = QColor(20, 60, 88)
-            border = QColor(self.accent)
-            foreground = QColor(255, 255, 255)
-        elif self.underMouse():
-            background = QColor(35, 85, 115)
-            border = QColor(self.accent)
-            foreground = QColor(255, 255, 255)
-        else:
-            background = QColor(12, 38, 62, 105)
-            border = QColor(self.accent)
-            foreground = QColor(self.accent)
-
-        button_rect = self.rect().adjusted(1, 1, -1, -1)
-        painter.setPen(QPen(border, 1))
-        painter.setBrush(background)
-        painter.drawRoundedRect(QRectF(button_rect), 9, 9)
-
-        label = self.text()
-        font = self.font()
-        painter.setFont(font)
-        metrics = QFontMetrics(font)
-        text_width = metrics.horizontalAdvance(label)
-        icon_size = self.iconSize()
-        gap = 7 if not self.icon().isNull() and label else 0
-        content_width = icon_size.width() + gap + text_width
-        start_x = (self.width() - content_width) / 2
-
-        if not self.icon().isNull():
-            mode = QIcon.Mode.Normal if self.isEnabled() else QIcon.Mode.Disabled
-            icon_pixmap = self.icon().pixmap(icon_size, mode)
-            painter.drawPixmap(
-                int(start_x),
-                int((self.height() - icon_size.height()) / 2),
-                icon_pixmap,
-            )
-
-        painter.setPen(foreground)
-        text_rect = QRectF(
-            start_x + icon_size.width() + gap,
-            0,
-            text_width + 2,
-            self.height(),
-        )
-        painter.drawText(
-            text_rect,
-            Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter,
-            label,
-        )
-        painter.end()
-
 
 
 # =============================================================
@@ -2130,7 +2068,7 @@ class PredictionHistoryPanel(QWidget):
         )
         self.import_button.setIconSize(QSize(20, 20))
         self.import_button.setToolTip(
-            "Import prediction history from CSV, Excel, or an application PDF report"
+            "Import prediction history from CSV, Excel, or JSON files"
         )
 
         self.refresh_button = FilterActionButton(
