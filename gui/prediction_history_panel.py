@@ -2032,6 +2032,9 @@ class PredictionHistoryPanel(QWidget):
         self._build_ui()
         self._connect_signals()
 
+        # Initialize controls for an empty prediction history.
+        self._update_empty_state_controls()
+
         # Recalculate the number of records that fit after resizing.
         self._page_size_timer = QTimer(self)
         self._page_size_timer.setSingleShot(True)
@@ -2303,7 +2306,7 @@ class PredictionHistoryPanel(QWidget):
         self.export_button = FilterActionButton(
             "history",
             "EXPORT",
-            "#B69CF",
+            "#F2BE59",
         )
         self.export_button.setToolTip(
             "Export filtered prediction history as PDF, Excel, CSV, or JSON"
@@ -3283,6 +3286,56 @@ class PredictionHistoryPanel(QWidget):
         parent_layout.addWidget(self.pagination_panel)
         self.pagination_panel.setVisible(False)
 
+    def _update_empty_state_controls(self):
+        """
+        Enable or disable history controls according to available records.
+
+        Search and filtering depend on the existence of history records.
+        Export additionally requires at least one matching record.
+        """
+
+        has_records = bool(self.records)
+        has_filtered_records = bool(self.filtered_records)
+
+        # ---------------------------------------------------------
+        # HEADER ACTIONS
+        # ---------------------------------------------------------
+
+        self.export_button.setEnabled(has_filtered_records)
+        self.delete_button.setEnabled(has_records)
+
+        # Import, Refresh, and Back must always remain available.
+        self.import_button.setEnabled(True)
+        self.refresh_button.setEnabled(not self._refresh_in_progress)
+        self.back_button.setEnabled(True)
+
+        # ---------------------------------------------------------
+        # SEARCH CONTROLS
+        # ---------------------------------------------------------
+
+        self.search_type.setEnabled(has_records)
+        self.search_input.setEnabled(has_records)
+        self.search_button.setEnabled(has_records)
+
+        # ---------------------------------------------------------
+        # FILTER CONTROLS
+        # ---------------------------------------------------------
+
+        self.dataset_filter.setEnabled(has_records)
+        self.status_filter.setEnabled(has_records)
+
+        self.cycle_min_input.setEnabled(has_records)
+        self.cycle_max_input.setEnabled(has_records)
+
+        self.rul_min_input.setEnabled(has_records)
+        self.rul_max_input.setEnabled(has_records)
+
+        self.from_datetime.setEnabled(has_records)
+        self.to_datetime.setEnabled(has_records)
+
+        self.apply_filters_button.setEnabled(has_records)
+        self.reset_filters_button.setEnabled(has_records)
+
     # ---------------------------------------------------------
     # SIGNAL CONNECTIONS
     # ---------------------------------------------------------
@@ -3382,13 +3435,8 @@ class PredictionHistoryPanel(QWidget):
     # ---------------------------------------------------------
 
     def set_records(self, records):
-        """Update the history snapshot and animate its counters.
+        """Update the history snapshot and animate its counters."""
 
-        Changed values animate from their currently displayed values. When a
-        refresh returns an identical snapshot, the counters deliberately count
-        up from zero so that pressing Refresh still gives visible feedback.
-        Only the table's row-fade animation is suppressed during a data reload.
-        """
         self.table_fade.stop()
         self.table_opacity.setOpacity(1.0)
 
@@ -3396,7 +3444,6 @@ class PredictionHistoryPanel(QWidget):
         unchanged_snapshot = incoming_records == self.records
 
         self.records = incoming_records
-        self.delete_button.setEnabled(bool(self.records))
         self.table.clearSelection()
 
         if unchanged_snapshot:
@@ -3406,8 +3453,7 @@ class PredictionHistoryPanel(QWidget):
                 animate=True,
             )
 
-            # Reset the remaining numeric counters so their animations are
-            # visible even when the refreshed database values have not changed.
+            # Reset the remaining numeric counters.
             self.result_count_animation.stop()
             self._displayed_result_count = 0
             self.result_count.setText("0 MATCHING RECORDS")
@@ -3422,14 +3468,19 @@ class PredictionHistoryPanel(QWidget):
             self._pagination_animation_start = (0, 0, 0)
             self._pagination_animation_end = (0, 0, 0)
             self.entries_label.setText("SHOWING 0–0 OF 0 RECORDS")
+
         else:
-            # For changed data, animate smoothly from the previous values.
+            # Animate smoothly when the database contents change.
             self._update_statistics(animate=True)
 
+        # Recalculate matching records and update the interface.
         self.apply_filters(
             animate_table=False,
             animate_counters=True,
         )
+
+        # Update all enabled/disabled controls.
+        self._update_empty_state_controls()
 
 
     def _selected_record_ids(self):
@@ -3884,6 +3935,7 @@ class PredictionHistoryPanel(QWidget):
 
         return min(self.page_size, matching_records)
 
+
     def apply_filters(
         self,
         animate_table=True,
@@ -3964,10 +4016,13 @@ class PredictionHistoryPanel(QWidget):
 
             if cycle_min is not None and cycle < cycle_min:
                 continue
+
             if cycle_max is not None and cycle > cycle_max:
                 continue
+
             if rul_min is not None and rul < rul_min:
                 continue
+
             if rul_max is not None and rul > rul_max:
                 continue
 
@@ -3976,8 +4031,10 @@ class PredictionHistoryPanel(QWidget):
 
                 if record_dt is None:
                     continue
+
                 if start_dt is not None and record_dt < start_dt:
                     continue
+
                 if end_dt is not None and record_dt > end_dt:
                     continue
 
@@ -3996,20 +4053,43 @@ class PredictionHistoryPanel(QWidget):
         self.filtered_records = filtered
         self.current_page = 1
 
+        # ---------------------------------------------------------
+        # RESULT COUNT
+        # ---------------------------------------------------------
+
         if animate_counters:
-            self._animate_result_count(len(self.filtered_records))
+            self._animate_result_count(
+                len(self.filtered_records)
+            )
         else:
             self.result_count_animation.stop()
-            self._displayed_result_count = len(self.filtered_records)
+            self._displayed_result_count = len(
+                self.filtered_records
+            )
             self.result_count.setText(
                 f"{self._displayed_result_count:,} MATCHING RECORDS"
             )
 
-        self._update_pagination(animate=animate_counters)
+        # ---------------------------------------------------------
+        # PAGINATION AND TABLE
+        # ---------------------------------------------------------
+
+        self._update_pagination(
+            animate=animate_counters
+        )
+
         self._populate_current_page(
             animate_table=animate_table,
             animate_pagination=animate_counters,
         )
+
+        # ---------------------------------------------------------
+        # EMPTY-STATE CONTROL MANAGEMENT
+        # ---------------------------------------------------------
+
+        self._update_empty_state_controls()
+
+
 
     def reset_filters(self):
         combos = (
@@ -4041,6 +4121,9 @@ class PredictionHistoryPanel(QWidget):
         self.to_datetime.clear()
 
         self.apply_filters()
+
+        self._update_empty_state_controls()
+
 
     # ---------------------------------------------------------
     # PAGINATION / TABLE
