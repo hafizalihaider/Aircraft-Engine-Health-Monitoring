@@ -254,59 +254,83 @@ def make_heading_icon():
 
 
 class AnimatedActionButton(QPushButton):
-    """Labeled action control with a solid SVG icon and restrained glow."""
+    """Labeled action control with distinct colors and a restrained glow."""
 
     def __init__(self, icon_name, tooltip, accent, parent=None):
         super().__init__(parent)
 
         self.accent = QColor(accent)
 
+        colors = {
+            "analyze": {
+                "background": "rgba(8, 91, 119, 190)",
+                "hover": "rgba(10, 125, 157, 225)",
+                "pressed": "rgba(5, 70, 96, 230)",
+                "border": "rgba(72, 217, 255, 150)",
+            },
+            "reset": {
+                "background": "rgba(112, 72, 25, 205)",
+                "hover": "rgba(145, 91, 28, 230)",
+                "pressed": "rgba(82, 51, 18, 235)",
+                "border": "rgba(255, 190, 98, 175)",
+            },
+            "history": {
+                "background": "rgba(83, 57, 130, 190)",
+                "hover": "rgba(112, 76, 170, 225)",
+                "pressed": "rgba(61, 40, 101, 230)",
+                "border": "rgba(185, 154, 255, 150)",
+            },
+        }
+
+        palette = colors.get(icon_name, colors["analyze"])
+
         self.setText({
             "analyze": "ANALYZE",
             "reset": "RESET",
-            "history": "HISTORY"
+            "history": "HISTORY",
         }.get(icon_name, tooltip.upper()))
 
-        self.setIcon(
-            svg_icon(icon_name, accent, 25)
-        )
+        self.setIcon(svg_icon(icon_name, accent, 25))
         self.setIconSize(QSize(25, 25))
-        self.setFixedSize(104, 42)
 
-        self.setCursor(
-            Qt.CursorShape.PointingHandCursor
+        self.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Fixed
         )
+        self.setMinimumWidth(0)
+        self.setFixedHeight(42)
+
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setToolTip(tooltip)
         self.setAccessibleName(tooltip)
 
-        self.setStyleSheet("""
-            QPushButton {
-                color: rgba(235,247,255,245);
-                background: rgba(14,42,67,125);
-                border: 1px solid rgba(115,190,225,105);
+        self.setStyleSheet(f"""
+            QPushButton {{
+                color: rgba(245, 250, 255, 245);
+                background: {palette["background"]};
+                border: 1px solid {palette["border"]};
                 border-radius: 10px;
-                padding: 5px 10px;
-                spacing: 7px;
+                padding: 5px 8px;
+                spacing: 5px;
                 font-size: 9px;
                 font-weight: 800;
                 letter-spacing: .5px;
-                text-align: left;
-            }
+            }}
 
-            QPushButton:hover {
-                background: rgba(30,82,112,155);
-                border: 1px solid rgba(125,220,255,210);
-            }
+            QPushButton:hover {{
+                background: {palette["hover"]};
+                border: 1px solid {accent};
+            }}
 
-            QPushButton:pressed {
-                background: rgba(22,65,94,190);
-            }
+            QPushButton:pressed {{
+                background: {palette["pressed"]};
+            }}
 
-            QPushButton:disabled {
-                color: rgba(170,190,205,120);
-                background: rgba(40,60,75,65);
-                border: 1px solid rgba(130,160,180,45);
-            }
+            QPushButton:disabled {{
+                color: rgba(170, 190, 205, 120);
+                background: rgba(40, 60, 75, 65);
+                border: 1px solid rgba(130, 160, 180, 45);
+            }}
         """)
 
         self.shadow = QGraphicsDropShadowEffect(self)
@@ -346,12 +370,8 @@ class AnimatedActionButton(QPushButton):
         )
 
         self.animation_group = QParallelAnimationGroup(self)
-        self.animation_group.addAnimation(
-            self.blur_animation
-        )
-        self.animation_group.addAnimation(
-            self.color_animation
-        )
+        self.animation_group.addAnimation(self.blur_animation)
+        self.animation_group.addAnimation(self.color_animation)
 
     def animate_glow(self, hovered):
         self.animation_group.stop()
@@ -384,7 +404,6 @@ class AnimatedActionButton(QPushButton):
     def leaveEvent(self, event):
         self.animate_glow(False)
         super().leaveEvent(event)
-
 
 class GlassPanel(QWidget):
     """Shared glass panel with an optional opaque notification mode."""
@@ -1313,6 +1332,7 @@ class EngineSelectionPanel(GlassPanel):
             "FD004"
         ])
 
+        self.subset_combo.setPlaceholderText("Select Dataset")
         self.subset_combo.setCurrentIndex(-1)
 
         layout.addWidget(self.subset_combo)
@@ -1324,6 +1344,7 @@ class EngineSelectionPanel(GlassPanel):
         self.engine_combo = QComboBox()
         self.engine_combo.setEditable(True)
         self.engine_combo.setMaxVisibleItems(8)
+        self.engine_combo.setEnabled(False)
 
         self.engine_combo.setFocusPolicy(
             Qt.FocusPolicy.StrongFocus
@@ -1366,10 +1387,8 @@ class EngineSelectionPanel(GlassPanel):
         layout.addWidget(self.engine_combo)
 
         button_row = QHBoxLayout()
-        button_row.setContentsMargins(
-            0, 2, 0, 0
-        )
-        button_row.setSpacing(9)
+        button_row.setContentsMargins(0, 2, 0, 0)
+        button_row.setSpacing(8)
 
         self.analyze_button = AnimatedActionButton(
             "analyze",
@@ -1380,7 +1399,7 @@ class EngineSelectionPanel(GlassPanel):
         self.reset_button = AnimatedActionButton(
             "reset",
             "Reset engine selection",
-            "#A9C7E8"
+            "#FFBE62"
         )
 
         self.history_button = AnimatedActionButton(
@@ -1399,11 +1418,9 @@ class EngineSelectionPanel(GlassPanel):
             "history"
         )
 
-        button_row.addStretch(1)
-        button_row.addWidget(self.analyze_button)
-        button_row.addWidget(self.reset_button)
-        button_row.addWidget(self.history_button)
-        button_row.addStretch(1)
+        button_row.addWidget(self.analyze_button, 1)
+        button_row.addWidget(self.reset_button, 1)
+        button_row.addWidget(self.history_button, 1)
 
         layout.addLayout(button_row)
 
@@ -1435,6 +1452,7 @@ class EngineSelectionPanel(GlassPanel):
             self.engine_combo
         )
 
+        self._apply_placeholder_colors()
         self._update_readiness()
 
     def eventFilter(self, watched, event):
@@ -1462,37 +1480,98 @@ class EngineSelectionPanel(GlassPanel):
 
         return label
 
+    def _apply_placeholder_colors(self):
+        placeholder_color = QColor("#8294AA")
+        normal_text_color = QColor("#EAF2FA")
+
+        for combo in (self.subset_combo, self.engine_combo):
+            palette = combo.palette()
+
+            palette.setColor(
+                QPalette.ColorRole.PlaceholderText,
+                placeholder_color
+            )
+
+            palette.setColor(
+                QPalette.ColorRole.Text,
+                normal_text_color
+            )
+
+            palette.setColor(
+                QPalette.ColorGroup.Disabled,
+                QPalette.ColorRole.Text,
+                placeholder_color
+            )
+
+            palette.setColor(
+                QPalette.ColorGroup.Disabled,
+                QPalette.ColorRole.PlaceholderText,
+                placeholder_color
+            )
+
+            combo.setPalette(palette)
+
+            if combo.isEditable():
+                line_edit = combo.lineEdit()
+                line_palette = line_edit.palette()
+
+                line_palette.setColor(
+                    QPalette.ColorRole.PlaceholderText,
+                    placeholder_color
+                )
+
+                line_palette.setColor(
+                    QPalette.ColorRole.Text,
+                    normal_text_color
+                )
+
+                line_palette.setColor(
+                    QPalette.ColorGroup.Disabled,
+                    QPalette.ColorRole.Text,
+                    placeholder_color
+                )
+
+                line_palette.setColor(
+                    QPalette.ColorGroup.Disabled,
+                    QPalette.ColorRole.PlaceholderText,
+                    placeholder_color
+                )
+
+                line_edit.setPalette(line_palette)
+
     def _on_subset_changed(self, subset):
         self.current_subset = subset
         self.dataset_loaded = False
         self.engine_ids.clear()
 
         self.engine_combo.blockSignals(True)
-
         self.engine_combo.clear()
         self.engine_combo.setCurrentIndex(-1)
         self.engine_combo.clearEditText()
-
         self.engine_combo.blockSignals(False)
+
+        self.engine_combo.setEnabled(False)
 
         self._update_readiness()
         self.subset_changed.emit(subset)
 
+
     def _on_engine_changed(self, engine_text):
         self._update_readiness()
+
 
     def _update_readiness(self):
         text = self.engine_combo.currentText().strip()
 
         valid = (
             self.dataset_loaded
+            and bool(self.current_subset)
             and text.isdigit()
             and int(text) in self.engine_ids
         )
 
-        self.analyze_button.setEnabled(
-            bool(valid)
-        )
+        self.analyze_button.setEnabled(bool(valid))
+
 
     def set_engine_ids(self, engine_ids):
         ids = sorted(
@@ -1520,25 +1599,16 @@ class EngineSelectionPanel(GlassPanel):
 
         self.engine_combo.blockSignals(False)
 
-        if not ids:
-            self._clear_dataset_selection()
+        self.engine_combo.setEnabled(bool(ids))
 
         self._update_readiness()
+
 
     def _clear_dataset_selection(self):
         self.dataset_loaded = False
         self.engine_ids.clear()
-        self.current_subset = ""
-
-        self.subset_combo.blockSignals(True)
-
-        self.subset_combo.clear()
-        self.subset_combo.setCurrentIndex(-1)
-
-        self.subset_combo.blockSignals(False)
 
         self.engine_combo.blockSignals(True)
-
         self.engine_combo.clear()
         self.engine_combo.setCurrentIndex(-1)
         self.engine_combo.clearEditText()
@@ -1549,7 +1619,10 @@ class EngineSelectionPanel(GlassPanel):
 
         self.engine_combo.blockSignals(False)
 
+        self.engine_combo.setEnabled(False)
+
         self._update_readiness()
+
 
     def set_dataset_error(
         self,
@@ -1588,9 +1661,31 @@ class EngineSelectionPanel(GlassPanel):
         )
 
     def reset_panel(self):
+        self.current_subset = ""
+        self.dataset_loaded = False
+        self.engine_ids.clear()
+
+        # Clear dataset selection without triggering dataset loading.
+        self.subset_combo.blockSignals(True)
+        self.subset_combo.setCurrentIndex(-1)
+        self.subset_combo.blockSignals(False)
+
+        # Clear engine selection.
+        self.engine_combo.blockSignals(True)
+        self.engine_combo.clear()
         self.engine_combo.setCurrentIndex(-1)
         self.engine_combo.clearEditText()
 
+        self.engine_combo.lineEdit().setPlaceholderText(
+            "Select or type engine ID"
+        )
+
+        self.engine_combo.blockSignals(False)
+
+        # Disable engine selection until a dataset is loaded.
+        self.engine_combo.setEnabled(False)
+
+        # Disable Analyze.
         self._update_readiness()
 
 

@@ -29,15 +29,18 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(1180, 700)
 
         self.engine_ids = set()
-        self.current_subset = "FD001"
+        self.current_subset = ""
         self.current_unit_id = None
         self.current_result = None
 
         self._build_application()
         self._connect_signals()
         self.application_stack.setCurrentWidget(self.dashboard_page)
-        self.dashboard.log_message("Aircraft Health Monitoring System initialized.")
-        self.load_engine_catalog("FD001")
+
+        self.dashboard.log_message(
+            "Aircraft Health Monitoring System initialized. "
+            "Select a dataset to begin."
+        )
 
     # =========================================================
     # APPLICATION ROOT AND SHARED BACKGROUND
@@ -284,10 +287,30 @@ class MainWindow(QMainWindow):
     # RESET ENGINE SELECTION
     # =========================================================
     def reset_selection(self):
+        # Clear the selection panel and its internal dataset state.
         self.selection_panel.reset_panel()
+
+        # Clear MainWindow dataset and engine state.
+        self.current_subset = ""
+        self.engine_ids.clear()
+        self.current_unit_id = None
+        self.current_result = None
+
+        # Clear the selected engine in the header.
         self.header.set_selected_engine("")
+
+        # Clear all displayed analysis and measurement data.
         self._clear_analysis()
-        self.dashboard.log_message("Engine selection and displayed measurements reset.")
+
+        # Keep the application on the dashboard.
+        self.application_stack.setCurrentWidget(
+            self.dashboard_page
+        )
+
+        self.dashboard.log_message(
+            "Dataset selection, engine ID, and analysis results reset. "
+            "Select a dataset to begin."
+        )
 
     # =========================================================
     # PAGE NAVIGATION
