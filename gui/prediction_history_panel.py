@@ -3094,6 +3094,8 @@ class PredictionHistoryPanel(QWidget):
             QHeaderView.ResizeMode.Fixed
         )
         vertical_header.setStretchLastSection(False)
+        vertical_header.setDefaultSectionSize(self.ROW_HEIGHT)
+        vertical_header.setMinimumSectionSize(self.ROW_HEIGHT)
 
         # COLUMN CONFIGURATION
         header = self.table.horizontalHeader()
@@ -3781,7 +3783,7 @@ class PredictionHistoryPanel(QWidget):
             self._page_size_timer.start(0)
 
     def _adjust_page_size(self):
-        """Fit as many complete prediction rows as possible in the viewport."""
+        """Calculate page capacity using the fixed prediction row height."""
 
         if not hasattr(self, "table"):
             return
@@ -3794,14 +3796,9 @@ class PredictionHistoryPanel(QWidget):
         if viewport_height <= 0:
             return
 
-        minimum_row_height = max(
-            self.ROW_HEIGHT,
-            self.table.fontMetrics().height() + 12,
-        )
-
         new_page_size = max(
             1,
-            viewport_height // minimum_row_height,
+            viewport_height // self.ROW_HEIGHT,
         )
 
         if new_page_size == self.page_size:
@@ -4295,7 +4292,6 @@ class PredictionHistoryPanel(QWidget):
         self._update_pagination()
         self._populate_current_page()
 
-
     def _populate_current_page(
         self,
         animate_table=True,
@@ -4371,20 +4367,21 @@ class PredictionHistoryPanel(QWidget):
         self.table.setVisible(has_records)
         self.empty_label.setVisible(not has_records)
 
-        # Distribute the available viewport height equally.
+        # Calculate row heights using the full page capacity.
+        # This keeps row heights consistent on full and partial pages.
         if has_records:
             self.table.doItemsLayout()
 
             available_height = self.table.viewport().height()
-            row_count = self.table.rowCount()
+            full_page_capacity = self.page_size
 
-            if row_count > 0 and available_height > 0:
+            if available_height > 0 and full_page_capacity > 0:
                 base_height, remainder = divmod(
                     available_height,
-                    row_count
+                    full_page_capacity
                 )
 
-                for row_index in range(row_count):
+                for row_index in range(self.table.rowCount()):
                     row_height = base_height
 
                     if row_index < remainder:
@@ -4401,8 +4398,6 @@ class PredictionHistoryPanel(QWidget):
             self.table_fade.start()
         else:
             self.table_opacity.setOpacity(1.0)
-
-
 
     # ---------------------------------------------------------
     # EXPORT HELPERS
