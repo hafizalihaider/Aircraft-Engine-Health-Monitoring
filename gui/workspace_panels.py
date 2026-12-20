@@ -1628,6 +1628,7 @@ class EngineSelectionPanel(GlassPanel):
         self,
         message="Dataset could not be loaded"
     ):
+        self.current_subset = ""
         self._clear_dataset_selection()
 
         show_glass_notification(
