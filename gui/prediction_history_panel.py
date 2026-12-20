@@ -4655,52 +4655,164 @@ class PredictionHistoryPanel(QWidget):
             raise ValueError("The selected file contains no prediction records below its header.")
         return imported
 
+
     def import_records(self):
+        """Import prediction history from CSV, Excel, JSON, or PDF."""
+
         path, _ = QFileDialog.getOpenFileName(
             self,
             "Import Prediction History",
             "",
-            "Supported Files (*.csv *.xlsx *.pdf);;CSV Files (*.csv);;Excel Workbooks (*.xlsx);;PDF Reports (*.pdf)",
+            (
+                "Supported Files (*.csv *.xlsx *.json *.pdf);;"
+                "CSV Files (*.csv);;"
+                "Excel Workbooks (*.xlsx);;"
+                "JSON Files (*.json);;"
+                "PDF Reports (*.pdf)"
+            ),
         )
+
         if not path:
             return
 
         try:
             suffix = path.lower().rsplit(".", 1)[-1]
+
             if suffix == "csv":
-                with open(path, "r", newline="", encoding="utf-8-sig") as file:
+                with open(
+                    path,
+                    "r",
+                    newline="",
+                    encoding="utf-8-sig",
+                ) as file:
                     rows = list(csv.reader(file))
+
                 records = self._records_from_rows(rows)
+
             elif suffix == "xlsx":
                 from openpyxl import load_workbook
-                workbook = load_workbook(path, read_only=True, data_only=True)
+
+                workbook = load_workbook(
+                    path,
+                    read_only=True,
+                    data_only=True,
+                )
+
                 try:
-                    sheet = workbook["Prediction History"] if "Prediction History" in workbook.sheetnames else workbook.active
-                    records = self._records_from_rows(sheet.iter_rows(values_only=True))
+                    sheet = (
+                        workbook["Prediction History"]
+                        if "Prediction History" in workbook.sheetnames
+                        else workbook.active
+                    )
+
+                    records = self._records_from_rows(
+                        sheet.iter_rows(values_only=True)
+                    )
                 finally:
                     workbook.close()
+
+            elif suffix == "json":
+                with open(
+                    path,
+                    "r",
+                    encoding="utf-8-sig",
+                ) as file:
+                    data = json.load(file)
+
+                if isinstance(data, dict):
+                    rows = data.get("records")
+
+                    if rows is None:
+                        raise ValueError(
+                            "The JSON file does not contain a 'records' collection."
+                        )
+
+                elif isinstance(data, list):
+                    rows = data
+
+                else:
+                    raise ValueError(
+                        "The JSON file must contain a records list."
+                    )
+
+                if not isinstance(rows, list) or not rows:
+                    raise ValueError(
+                        "The JSON file contains no prediction records."
+                    )
+
+                if not all(isinstance(record, dict) for record in rows):
+                    raise ValueError(
+                        "Every JSON prediction record must be an object."
+                    )
+
+                headers = list(rows[0].keys())
+
+                normalized_headers = {
+                    self._normalize_import_header(header)
+                    for header in headers
+                }
+
+                self._map_import_headers(headers)
+
+                if any(
+                    self._normalize_import_header(header)
+                    not in normalized_headers
+                    for header in headers
+                ):
+                    raise ValueError(
+                        "The JSON file contains inconsistent record fields."
+                    )
+
+                json_rows = [headers]
+
+                for record in rows:
+                    json_rows.append([
+                        record.get(header)
+                        for header in headers
+                    ])
+
+                records = self._records_from_rows(json_rows)
+
             elif suffix == "pdf":
                 try:
                     import pdfplumber
                 except ImportError as error:
                     raise ImportError(
-                        "PDF import requires pdfplumber. Install it using: pip install pdfplumber"
+                        "PDF import requires pdfplumber. "
+                        "Install it using: pip install pdfplumber"
                     ) from error
+
                 with pdfplumber.open(path) as pdf:
                     rows = []
+
                     for page in pdf.pages:
-                        for table in (page.extract_tables() or []):
+                        for table in page.extract_tables() or []:
                             rows.extend(table)
+
                 records = self._records_from_rows(rows)
+
             else:
-                raise ValueError("Unsupported file format. Choose CSV, XLSX, or an application PDF report.")
+                raise ValueError(
+                    "Unsupported file format. "
+                    "Choose CSV, XLSX, JSON, or PDF."
+                )
 
             self.import_records_requested.emit(records)
 
         except ImportError as error:
-            self.export_notification_requested.emit("Missing Dependency", str(error), "error")
+            self.export_notification_requested.emit(
+                "Missing Dependency",
+                str(error),
+                "error",
+            )
+
         except Exception as error:
-            self.export_notification_requested.emit("Import Failed", str(error), "error")
+            self.export_notification_requested.emit(
+                "Import Failed",
+                str(error),
+                "error",
+            )
+
 
     # ---------------------------------------------------------
     # CSV EXPORT
