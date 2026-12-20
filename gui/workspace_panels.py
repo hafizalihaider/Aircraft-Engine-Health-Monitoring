@@ -375,10 +375,12 @@ class AnimatedActionButton(QPushButton):
     def animate_glow(self, hovered):
         self.animation_group.stop()
 
+        blue = QColor(72, 217, 255)
+
         target = QColor(
-            self.accent.red(),
-            self.accent.green(),
-            self.accent.blue(),
+            blue.red(),
+            blue.green(),
+            blue.blue(),
             135 if hovered else 45
         )
 
@@ -397,11 +399,9 @@ class AnimatedActionButton(QPushButton):
         self.animation_group.start()
 
     def enterEvent(self, event):
-        self.animate_glow(True)
         super().enterEvent(event)
 
     def leaveEvent(self, event):
-        self.animate_glow(False)
         super().leaveEvent(event)
 
 class GlassPanel(QWidget):
@@ -1325,8 +1325,20 @@ class EngineSelectionPanel(GlassPanel):
         self.subset_combo = QComboBox()
         self.subset_combo.setEditable(True)
         self.subset_combo.lineEdit().setReadOnly(True)
-        self.subset_combo.lineEdit().setPlaceholderText("Select Dataset")
+
+        self.subset_combo.addItems([
+            "FD001",
+            "FD002",
+            "FD003",
+            "FD004"
+        ])
+
         self.subset_combo.setCurrentIndex(-1)
+
+        self.subset_combo.lineEdit().setPlaceholderText(
+            "Select dataset"
+        )
+
         self.subset_combo.lineEdit().setStyleSheet("""
             QLineEdit {
                 color: white;
@@ -1336,16 +1348,6 @@ class EngineSelectionPanel(GlassPanel):
                 font-size: 12px;
             }
         """)
-        self.subset_combo.addItems([
-            "FD001",
-            "FD002",
-            "FD003",
-            "FD004"
-        ])
-
-        self.engine_combo.lineEdit().setPlaceholderText(
-            "Select dataset"
-        )
 
         layout.addWidget(self.subset_combo)
 
@@ -1863,7 +1865,8 @@ class PredictionHistoryPanel(GlassPanel):
             }
 
             QPushButton:hover {
-                background: rgba(110,175,215,110);
+                background: {palette["hover"]};
+                border: 1px solid #48D9FF;
             }
         """)
 
