@@ -1,3 +1,4 @@
+
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QMainWindow,
@@ -315,7 +316,7 @@ class MainWindow(QMainWindow):
 
     def _connect_signals(self):
 
-        # Engine selection.
+        # Dataset and engine selection.
         self.selection_panel.subset_changed.connect(
             self.load_engine_catalog
         )
@@ -329,6 +330,7 @@ class MainWindow(QMainWindow):
             self.open_history
         )
 
+        # Engine indicator updates as the user types or selects.
         self.selection_panel.engine_combo.lineEdit().textChanged.connect(
             self.header.set_selected_engine
         )
@@ -408,14 +410,25 @@ class MainWindow(QMainWindow):
 
         self.rotary_cycle_panel.reset()
 
+        # The cycle indicator must not retain an old value.
+        self.header.set_selected_cycle(None)
+
         self.application_stack.setCurrentWidget(
             self.dashboard_page
         )
 
     def _apply_result(self, result):
-        """Update all dashboard visualizations with a prediction."""
+        """Update dashboard visualizations and header context."""
 
         self.current_result = result
+
+        # Synchronize the header with the active dataset and cycle.
+        self.header.set_selected_dataset(
+            self.current_subset
+        )
+        self.header.set_selected_cycle(
+            result.get("cycle")
+        )
 
         history = result.get(
             "sensor_history",
@@ -456,13 +469,17 @@ class MainWindow(QMainWindow):
 
         Previous dataset state is invalidated before loading so a
         failed load cannot leave an older dataset available for
-        analysis.
+        analysis or displayed in the header.
         """
 
         self.current_subset = ""
         self.engine_ids.clear()
 
-        self.header.set_selected_engine("")
+        # Clear previous header context before loading.
+        self.header.set_selected_dataset(None)
+        self.header.set_selected_engine(None)
+        self.header.set_selected_cycle(None)
+
         self._clear_analysis()
 
         try:
@@ -486,6 +503,9 @@ class MainWindow(QMainWindow):
                 engine_ids
             )
 
+            # Update the dataset indicator after successful loading.
+            self.header.set_selected_dataset(subset)
+
             self.dashboard.log_message(
                 f"Loaded dataset {subset}: "
                 f"{len(engine_ids)} engines available."
@@ -505,7 +525,8 @@ class MainWindow(QMainWindow):
                 f"Could not load {subset}:\n{error}"
             )
 
-            self.header.set_selected_engine("")
+            # Ensure failed loading leaves no stale context.
+            self.header.clear_context()
             self.header.set_system_status(False)
 
             self.dashboard.log_message(
@@ -686,6 +707,7 @@ class MainWindow(QMainWindow):
                 save=False,
             )
 
+            # _apply_result also updates the header cycle indicator.
             self._apply_result(result)
 
             self.dashboard.log_message(
@@ -713,6 +735,11 @@ class MainWindow(QMainWindow):
                     emit=False,
                 )
 
+                # Restore the header to the last valid cycle.
+                self.header.set_selected_cycle(
+                    self.current_result.get("cycle")
+                )
+
     # =========================================================
     # RESET ENGINE SELECTION
     # =========================================================
@@ -731,8 +758,8 @@ class MainWindow(QMainWindow):
         self.current_subset = ""
         self.engine_ids.clear()
 
-        # Clear the selected engine in the header.
-        self.header.set_selected_engine("")
+        # Clear all three header indicators.
+        self.header.clear_context()
 
         # Clear all analysis and measurement data.
         self._clear_analysis()

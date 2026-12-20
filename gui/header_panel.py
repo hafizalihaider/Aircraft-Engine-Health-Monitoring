@@ -1,4 +1,6 @@
 
+from pathlib import Path
+
 from PySide6.QtCore import (
     Qt,
     QTimer,
@@ -10,8 +12,6 @@ from PySide6.QtCore import (
 from PySide6.QtGui import (
     QPainter,
     QPixmap,
-    QColor,
-    QPainterPath,
 )
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
@@ -20,6 +20,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QGraphicsOpacityEffect,
     QSizePolicy,
+    QWidget,
 )
 
 from gui.glass_effect import GlassPanel
@@ -46,18 +47,42 @@ class HeaderPanel(GlassPanel):
         main_layout.setSpacing(16)
 
         # =====================================================
-        # AIRCRAFT BRAND ICON
+        # AIRCRAFT ENGINE BRAND ICON
+        # Load existing aircraft logo from project assets.
         # =====================================================
         self.brand_icon = QLabel()
         self.brand_icon.setFixedSize(48, 48)
         self.brand_icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.brand_icon.setPixmap(self._create_aircraft_icon(42))
+
+        logo_path = (
+            Path(__file__).resolve().parent.parent
+            / "assets"
+            / "logo"
+            / "aircraft_logo.jpg"
+        )
+
+        aircraft_pixmap = QPixmap(str(logo_path))
+
+        if aircraft_pixmap.isNull():
+            raise FileNotFoundError(
+                f"Aircraft logo not found or could not be loaded: "
+                f"{logo_path}"
+            )
+
+        self.brand_icon.setPixmap(
+            aircraft_pixmap.scaled(
+                44,
+                44,
+                Qt.AspectRatioMode.KeepAspectRatio,
+                Qt.TransformationMode.SmoothTransformation,
+            )
+        )
 
         self.brand_icon.setStyleSheet("""
             QLabel {
-                background: rgba(30, 105, 145, 55);
-                border: 1px solid rgba(110, 215, 250, 65);
-                border-radius: 11px;
+                background: transparent;
+                border: none;
+                padding:;
             }
         """)
 
@@ -167,12 +192,21 @@ class HeaderPanel(GlassPanel):
 
         # =====================================================
         # DATE AND TIME
-        # Both labels share one fixed-width container.
-        # This keeps the date centered directly over the time.
+        # Dedicated QWidget prevents QLabel layout geometry
+        # from interfering with the clock labels.
         # =====================================================
-        datetime_widget_layout = QVBoxLayout()
-        datetime_widget_layout.setContentsMargins(0, 0, 0, 0)
-        datetime_widget_layout.setSpacing(2)
+        datetime_container = QWidget()
+        datetime_container.setFixedSize(230, 58)
+        datetime_container.setStyleSheet("""
+            QWidget {
+                background: transparent;
+                border: none;
+            }
+        """)
+
+        datetime_widget_layout = QVBoxLayout(datetime_container)
+        datetime_widget_layout.setContentsMargins(4, 2, 4, 2)
+        datetime_widget_layout.setSpacing(1)
 
         self.date_label = QLabel()
         self.time_label = QLabel()
@@ -180,14 +214,20 @@ class HeaderPanel(GlassPanel):
         self.date_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.time_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
+        self.date_label.setMinimumSize(210, 17)
+        self.date_label.setMaximumHeight(19)
+
+        self.time_label.setMinimumSize(210, 32)
+        self.time_label.setMaximumHeight(34)
+
         self.date_label.setSizePolicy(
-            QSizePolicy.Policy.Expanding,
-            QSizePolicy.Policy.Preferred,
+            QSizePolicy.Policy.Fixed,
+            QSizePolicy.Policy.Fixed,
         )
 
         self.time_label.setSizePolicy(
-            QSizePolicy.Policy.Expanding,
-            QSizePolicy.Policy.Preferred,
+            QSizePolicy.Policy.Fixed,
+            QSizePolicy.Policy.Fixed,
         )
 
         self.date_label.setStyleSheet("""
@@ -196,9 +236,10 @@ class HeaderPanel(GlassPanel):
                 font-family: "Segoe UI";
                 font-size: 10px;
                 font-weight: 700;
-                letter-spacing: 0.2px;
+                letter-spacing: 0px;
                 background: transparent;
                 border: none;
+                padding: 0px;
             }
         """)
 
@@ -206,26 +247,24 @@ class HeaderPanel(GlassPanel):
             QLabel {
                 color: #F4FAFF;
                 font-family: "Segoe UI";
-                font-size: 17px;
+                font-size: 16px;
                 font-weight: 800;
-                letter-spacing: 0.4px;
+                letter-spacing: 0px;
                 background: transparent;
                 border: none;
+                padding: 2px 0px;
             }
         """)
 
-        datetime_widget_layout.addWidget(self.date_label)
-        datetime_widget_layout.addWidget(self.time_label)
+        datetime_widget_layout.addWidget(
+            self.date_label,
+            alignment=Qt.AlignmentFlag.AlignCenter,
+        )
 
-        datetime_container = QLabel()
-        datetime_container.setFixedWidth(190)
-        datetime_container.setLayout(datetime_widget_layout)
-        datetime_container.setStyleSheet("""
-            QLabel {
-                background: transparent;
-                border: none;
-            }
-        """)
+        datetime_widget_layout.addWidget(
+            self.time_label,
+            alignment=Qt.AlignmentFlag.AlignCenter,
+        )
 
         # =====================================================
         # SYSTEM STATUS
@@ -256,11 +295,10 @@ class HeaderPanel(GlassPanel):
 
         # =====================================================
         # RIGHT SIDE
-        # DATE/TIME AND STATUS SIDE BY SIDE
         # =====================================================
         right_layout = QHBoxLayout()
         right_layout.setContentsMargins(0, 0, 0, 0)
-        right_layout.setSpacing(13)
+        right_layout.setSpacing(8)
 
         right_layout.setAlignment(
             Qt.AlignmentFlag.AlignVCenter
@@ -300,116 +338,6 @@ class HeaderPanel(GlassPanel):
         # Preserve existing initial online behavior.
         self.update_clock()
         self.set_system_status(True)
-
-    # =============================================================
-    # CUSTOM AIRCRAFT ICON
-    # Entirely drawn from scratch using vector geometry.
-    # =============================================================
-    @staticmethod
-    def _create_aircraft_icon(size):
-
-        pixmap = QPixmap(size, size)
-        pixmap.fill(Qt.GlobalColor.transparent)
-
-        painter = QPainter(pixmap)
-        painter.setRenderHint(
-            QPainter.RenderHint.Antialiasing
-        )
-
-        painter.scale(size / 100.0, size / 100.0)
-        painter.setPen(Qt.PenStyle.NoPen)
-
-        aircraft_color = QColor("#55D9FF")
-        highlight_color = QColor("#DDF8FF")
-
-        # -----------------------------------------------------
-        # Main aircraft silhouette
-        # Nose at the top, tail at the bottom.
-        # -----------------------------------------------------
-        aircraft = QPainterPath()
-
-        aircraft.moveTo(50, 4)
-
-        # Nose and forward fuselage
-        aircraft.cubicTo(45, 4, 43, 12, 42, 23)
-        aircraft.lineTo(39, 43)
-
-        # Left wing leading edge
-        aircraft.lineTo(7, 57)
-        aircraft.cubicTo(3, 59, 3, 64, 8, 66)
-
-        # Left wing trailing edge
-        aircraft.lineTo(39, 56)
-
-        # Left rear fuselage
-        aircraft.lineTo(37, 76)
-
-        # Left horizontal stabilizer
-        aircraft.lineTo(23, 88)
-        aircraft.lineTo(25, 93)
-        aircraft.lineTo(49, 85)
-
-        # Right horizontal stabilizer
-        aircraft.lineTo(75, 93)
-        aircraft.lineTo(77, 88)
-        aircraft.lineTo(63, 76)
-
-        # Right rear fuselage
-        aircraft.lineTo(61, 56)
-
-        # Right wing trailing edge
-        aircraft.lineTo(92, 66)
-        aircraft.cubicTo(97, 64, 97, 59, 93, 57)
-
-        # Right wing leading edge
-        aircraft.lineTo(61, 43)
-
-        # Forward fuselage and nose
-        aircraft.lineTo(58, 23)
-        aircraft.cubicTo(57, 12, 55, 4, 50, 4)
-
-        aircraft.closeSubpath()
-
-        painter.setBrush(aircraft_color)
-        painter.drawPath(aircraft)
-
-        # -----------------------------------------------------
-        # Engine nacelles - symmetrical under the wings
-        # -----------------------------------------------------
-        painter.setBrush(QColor("#35BFEA"))
-
-        painter.drawRoundedRect(
-            23, 48, 7, 15, 3, 3
-        )
-
-        painter.drawRoundedRect(
-            70, 48, 7, 15, 3, 3
-        )
-
-        # -----------------------------------------------------
-        # Cockpit detail
-        # -----------------------------------------------------
-        cockpit = QPainterPath()
-        cockpit.moveTo(50, 12)
-        cockpit.cubicTo(46, 17, 46, 24, 50, 29)
-        cockpit.cubicTo(54, 24, 54, 17, 50, 12)
-        cockpit.closeSubpath()
-
-        painter.setBrush(highlight_color)
-        painter.drawPath(cockpit)
-
-        # -----------------------------------------------------
-        # Center fuselage highlight
-        # -----------------------------------------------------
-        painter.setBrush(QColor(221, 248, 255, 175))
-
-        painter.drawRoundedRect(
-            49, 34, 2, 37, 1, 1
-        )
-
-        painter.end()
-
-        return pixmap
 
     # =============================================================
     # CONTEXT ICON DEFINITIONS
@@ -609,7 +537,6 @@ class HeaderPanel(GlassPanel):
             else ""
         )
 
-        # Treat empty and unselected-state messages uniformly.
         empty_values = {
             "",
             "NONE",
