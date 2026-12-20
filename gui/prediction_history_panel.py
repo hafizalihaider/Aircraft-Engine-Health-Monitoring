@@ -2306,7 +2306,7 @@ class PredictionHistoryPanel(QWidget):
         self.export_button = FilterActionButton(
             "history",
             "EXPORT",
-            "#F2BE59",
+            "#2ECC71",
         )
         self.export_button.setToolTip(
             "Export filtered prediction history as PDF, Excel, CSV, or JSON"
