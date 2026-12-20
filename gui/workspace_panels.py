@@ -252,6 +252,7 @@ def make_heading_icon():
     return icon
 
 
+
 class AnimatedActionButton(QPushButton):
     """Labeled action control with distinct colors and a restrained glow."""
 
@@ -318,7 +319,7 @@ class AnimatedActionButton(QPushButton):
 
             QPushButton:hover {{
                 background: {palette["hover"]};
-                border: 1px solid {accent};
+                border: 1px solid rgba(72, 217, 255, 150);
             }}
 
             QPushButton:pressed {{
@@ -1349,6 +1350,8 @@ class EngineSelectionPanel(GlassPanel):
             }
         """)
 
+        self.subset_combo.lineEdit().installEventFilter(self)
+        
         layout.addWidget(self.subset_combo)
 
         layout.addWidget(
@@ -1470,15 +1473,15 @@ class EngineSelectionPanel(GlassPanel):
         self._update_readiness()
 
     def eventFilter(self, watched, event):
-        if (
-            watched is self.engine_combo.lineEdit()
-            and event.type() == QEvent.Type.MouseButtonPress
-        ):
-            self.engine_combo.showPopup()
+        if event.type() == QEvent.Type.MouseButtonPress:
 
-        return super().eventFilter(
-            watched, event
-        )
+            if watched is self.subset_combo.lineEdit():
+                self.subset_combo.showPopup()
+
+            elif watched is self.engine_combo.lineEdit():
+                self.engine_combo.showPopup()
+
+        return super().eventFilter(watched, event)
 
     @staticmethod
     def create_label(text):
