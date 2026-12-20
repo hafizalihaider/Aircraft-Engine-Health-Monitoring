@@ -268,16 +268,16 @@ class AnimatedActionButton(QPushButton):
                 "border": "rgba(72, 217, 255, 150)",
             },
             "reset": {
-                "background": "rgba(112, 72, 25, 205)",
-                "hover": "rgba(145, 91, 28, 230)",
-                "pressed": "rgba(82, 51, 18, 235)",
-                "border": "rgba(255, 190, 98, 175)",
+                "background": "rgba(14,42,67,125)",
+                "hover": "rgba(30,82,112,155)",
+                "pressed": "rgba(22,65,94,190)",
+                "border": "rgba(115,190,225,105)",
             },
             "history": {
-                "background": "rgba(83, 57, 130, 190)",
-                "hover": "rgba(112, 76, 170, 225)",
-                "pressed": "rgba(61, 40, 101, 230)",
-                "border": "rgba(185, 154, 255, 150)",
+                "background": "rgba(14,42,67,125)",
+                "hover": "rgba(30,82,112,155)",
+                "pressed": "rgba(22,65,94,190)",
+                "border": "rgba(115,190,225,105)",
             },
         }
 
@@ -1331,8 +1331,9 @@ class EngineSelectionPanel(GlassPanel):
             "FD004"
         ])
 
-        self.subset_combo.setPlaceholderText("Select Dataset")
-        self.subset_combo.setCurrentIndex(-1)
+        self.engine_combo.lineEdit().setPlaceholderText(
+            "Select dataset"
+        )
 
         layout.addWidget(self.subset_combo)
 
@@ -1375,6 +1376,7 @@ class EngineSelectionPanel(GlassPanel):
 
         self.engine_combo.lineEdit().setStyleSheet("""
             QLineEdit {
+                color: white;
                 background: transparent;
                 border: none;
                 padding: 0;
