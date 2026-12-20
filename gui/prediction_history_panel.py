@@ -7,7 +7,7 @@ from PySide6.QtCore import (
 )
 from PySide6.QtGui import (
     QColor, QPen, QLinearGradient, QPalette,
-    QFontMetrics, QIcon, QDoubleValidator, QIntValidator, QStandardItem,
+    QIcon, QDoubleValidator, QIntValidator, QStandardItem,
 )
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QGridLayout, QFrame, QLabel,
@@ -496,7 +496,6 @@ class CompactCalendarComboBox(QComboBox):
 
     ROW_HEIGHT = 30
     POPUP_BORDER = 2
-    BOTTOM_SAFE_SPACE = 0
 
     def add_bottom_spacer_row(self):
         """Append one visible, disabled blank row after the final option."""
@@ -2279,36 +2278,6 @@ class PredictionHistoryPanel(QWidget):
     # ---------------------------------------------------------
 
     @staticmethod
-    def _style_section_heading(label):
-        label.setStyleSheet("""
-            color: #EAF7FF;
-            font-size: 11px;
-            font-weight: 900;
-            letter-spacing: 1px;
-            background: transparent;
-        """)
-
-    @staticmethod
-    def _add_filter_group(grid, row, column, title, widget):
-        container = QWidget()
-        layout = QVBoxLayout(container)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(5)
-
-        label = QLabel(title)
-        label.setStyleSheet("""
-            color: #A9C5D9;
-            font-size: 8px;
-            font-weight: 900;
-            letter-spacing: .5px;
-            background: transparent;
-        """)
-
-        layout.addWidget(label)
-        layout.addWidget(widget)
-        grid.addWidget(container, row, column)
-
-    @staticmethod
     def _make_range_widget(minimum, maximum):
         widget = QWidget()
         layout = QHBoxLayout(widget)
@@ -3472,12 +3441,6 @@ class PredictionHistoryPanel(QWidget):
         if hasattr(self, "_page_size_timer"):
             self._page_size_timer.start(0)
 
-    def showEvent(self, event):
-        super().showEvent(event)
-
-        if hasattr(self, "_page_size_timer"):
-            self._page_size_timer.start(0)
-
     def _adjust_page_size(self):
         """Calculate page capacity using the fixed prediction row height."""
 
@@ -4324,7 +4287,7 @@ class PredictionHistoryPanel(QWidget):
             raise ValueError("Could not locate a valid prediction-history header row in the file.")
 
         imported = []
-        for row in enumerate(rows[header_index + 1:], start=header_index + 2):
+        for row in rows[header_index + 1:]:
             def cell(name, default=None):
                 position = mapping.get(name)
                 return row[position] if position is not None and position < len(row) else default
