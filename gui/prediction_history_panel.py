@@ -1993,8 +1993,6 @@ class PredictionHistoryPanel(QWidget):
     delete_records_requested = Signal(list)
     delete_all_requested = Signal()
     PAGE_SIZE = 10
-    MIN_PAGE_SIZE = 10
-    MAX_PAGE_SIZE = 14
     ROW_HEIGHT = 28
 
     STATUS_COLORS = {
@@ -3776,10 +3774,14 @@ class PredictionHistoryPanel(QWidget):
         if hasattr(self, "_page_size_timer"):
             self._page_size_timer.start(0)
 
+    def showEvent(self, event):
+        super().showEvent(event)
 
+        if hasattr(self, "_page_size_timer"):
+            self._page_size_timer.start(0)
 
     def _adjust_page_size(self):
-        """Fit between 10 and 14 records in the table viewport."""
+        """Fit as many complete prediction rows as possible in the viewport."""
 
         if not hasattr(self, "table"):
             return
@@ -3792,11 +3794,14 @@ class PredictionHistoryPanel(QWidget):
         if viewport_height <= 0:
             return
 
-        available_rows = viewport_height // self.ROW_HEIGHT
+        minimum_row_height = max(
+            self.ROW_HEIGHT,
+            self.table.fontMetrics().height() + 12,
+        )
 
         new_page_size = max(
-            self.MIN_PAGE_SIZE,
-            min(self.MAX_PAGE_SIZE, available_rows)
+            1,
+            viewport_height // minimum_row_height,
         )
 
         if new_page_size == self.page_size:
@@ -3814,6 +3819,7 @@ class PredictionHistoryPanel(QWidget):
         ) + 1
 
         self._update_pagination(animate=False)
+
         self._populate_current_page(
             animate_table=False,
             animate_pagination=False,
@@ -4121,6 +4127,9 @@ class PredictionHistoryPanel(QWidget):
             animate_table=animate_table,
             animate_pagination=animate_counters,
         )
+
+        if hasattr(self, "_page_size_timer"):
+            self._page_size_timer.start(0)
 
         # ---------------------------------------------------------
         # EMPTY-STATE CONTROL MANAGEMENT
@@ -4657,14 +4666,14 @@ class PredictionHistoryPanel(QWidget):
 
 
     def import_records(self):
-        """Import prediction history from CSV, Excel, JSON, or PDF."""
+        """Import prediction history from CSV, Excel, JSON."""
 
         path, _ = QFileDialog.getOpenFileName(
             self,
             "Import Prediction History",
             "",
             (
-                "Supported Files (*.csv *.xlsx *.json *.pdf);;"
+                "Supported Files (*.csv *.xlsx *.json);;"
                 "CSV Files (*.csv);;"
                 "Excel Workbooks (*.xlsx);;"
                 "JSON Files (*.json);;"
