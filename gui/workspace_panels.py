@@ -23,7 +23,6 @@ def apply_glass_combo_style(combo):
 
     combo.setStyleSheet("""
         QComboBox {
-            color: white;
             background: rgba(12,38,65,105);
             border: 1px solid rgba(170,225,255,125);
             border-radius: 8px;
@@ -1376,7 +1375,6 @@ class EngineSelectionPanel(GlassPanel):
 
         self.engine_combo.lineEdit().setStyleSheet("""
             QLineEdit {
-                color: white;
                 background: transparent;
                 border: none;
                 padding: 0;
@@ -1481,28 +1479,32 @@ class EngineSelectionPanel(GlassPanel):
         return label
 
     def _apply_placeholder_colors(self):
-        placeholder_color = QColor("#8294AA")
+        placeholder_color = QColor("#718096")
         normal_text_color = QColor("#EAF2FA")
 
         for combo in (self.subset_combo, self.engine_combo):
             palette = combo.palette()
 
-            palette.setColor(
-                QPalette.ColorRole.PlaceholderText,
-                placeholder_color
-            )
-
-            palette.setColor(
-                QPalette.ColorRole.Text,
-                normal_text_color
-            )
+            for color_group in (
+                QPalette.ColorGroup.Active,
+                QPalette.ColorGroup.Inactive,
+            ):
+                palette.setColor(
+                    color_group,
+                    QPalette.ColorRole.Text,
+                    normal_text_color
+                )
+                palette.setColor(
+                    color_group,
+                    QPalette.ColorRole.PlaceholderText,
+                    placeholder_color
+                )
 
             palette.setColor(
                 QPalette.ColorGroup.Disabled,
                 QPalette.ColorRole.Text,
                 placeholder_color
             )
-
             palette.setColor(
                 QPalette.ColorGroup.Disabled,
                 QPalette.ColorRole.PlaceholderText,
@@ -1515,22 +1517,26 @@ class EngineSelectionPanel(GlassPanel):
                 line_edit = combo.lineEdit()
                 line_palette = line_edit.palette()
 
-                line_palette.setColor(
-                    QPalette.ColorRole.PlaceholderText,
-                    placeholder_color
-                )
-
-                line_palette.setColor(
-                    QPalette.ColorRole.Text,
-                    normal_text_color
-                )
+                for color_group in (
+                    QPalette.ColorGroup.Active,
+                    QPalette.ColorGroup.Inactive,
+                ):
+                    line_palette.setColor(
+                        color_group,
+                        QPalette.ColorRole.Text,
+                        normal_text_color
+                    )
+                    line_palette.setColor(
+                        color_group,
+                        QPalette.ColorRole.PlaceholderText,
+                        placeholder_color
+                    )
 
                 line_palette.setColor(
                     QPalette.ColorGroup.Disabled,
                     QPalette.ColorRole.Text,
                     placeholder_color
                 )
-
                 line_palette.setColor(
                     QPalette.ColorGroup.Disabled,
                     QPalette.ColorRole.PlaceholderText,
