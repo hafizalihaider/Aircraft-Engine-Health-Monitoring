@@ -21,8 +21,8 @@ from PySide6.QtCore import QByteArray
 from PySide6.QtGui import QPainter, QPixmap, QTransform
 from PySide6.QtSvg import QSvgRenderer
 from gui.custom_icons import svg_icon
-from gui.workspace_panels import GlassPanel
 import re, json
+from gui.glass_effect import GlassPanel
 
 # =============================================================
 # ICON / STYLE HELPERS
@@ -251,14 +251,15 @@ class FilterActionButton(QPushButton):
 # GLASS SURFACES AND STATISTICS
 # =============================================================
 
-class GlassSurface(QFrame):
+class GlassSurface(GlassPanel):
+
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground, True)
+        self.setAttribute(
+            Qt.WidgetAttribute.WA_TranslucentBackground,
+            True
+        )
         self.setStyleSheet("background: transparent;")
-
-    def paintEvent(self, event):
-        GlassPanel.paintEvent(self, event)
 
 class HistoryStatistic(GlassSurface):
     """Glass statistic card with a left-aligned heading and right-aligned value."""
@@ -381,7 +382,7 @@ class HistoryStatistic(GlassSurface):
         )
 
     def paintEvent(self, event):
-        GlassSurface.paintEvent(self, event)
+        GlassPanel.paintEvent(self, event)
 
     def _update_animated_value(self, value):
         self.value_label.setText(f"{round(value):,}")
@@ -1621,7 +1622,7 @@ class ExportFormatDialog(QDialog):
         self.format_selected.emit(selected_format)
         self.close()
 
-class PredictionHistoryPanel(GlassPanel):
+class PredictionHistoryPanel(QWidget):
     refresh_requested = Signal()
     back_requested = Signal()
     export_notification_requested = Signal(str, str, str)

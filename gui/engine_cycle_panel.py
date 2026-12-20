@@ -2,8 +2,7 @@
 import math
 
 from gui.custom_icons import svg_icon
-from gui.workspace_panels import GlassPanel
-
+from gui.glass_effect import GlassPanel
 from PySide6.QtCore import (
     Qt,
     QTimer,

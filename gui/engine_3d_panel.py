@@ -5,8 +5,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QLabel, QVBoxLayout, QHBoxLayout
 
 from gui.custom_icons import svg_icon
-from gui.workspace_panels import GlassPanel
-
+from gui.glass_effect import GlassPanel
 
 def make_panel_heading(title, subtitle):
     """Create the standard dashboard panel heading."""

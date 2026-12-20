@@ -6,7 +6,7 @@ from PySide6.QtWidgets import (
     QSizePolicy, QWidget
 )
 
-from gui.workspace_panels import GlassPanel
+from gui.glass_effect import GlassPanel
 from gui.custom_icons import icon_pixmap
 
 
@@ -229,7 +229,7 @@ class EngineStatusPanel(GlassPanel):
             label.setText("--")
 
 
-class StatusIndicator(GlassPanel):
+class StatusIndicator(QWidget):
     def __init__(self, parent=None):
         super().__init__(parent)
         self.setFixedHeight(15)

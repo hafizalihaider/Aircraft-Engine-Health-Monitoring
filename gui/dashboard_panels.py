@@ -13,9 +13,8 @@ from PySide6.QtWidgets import (
     QPlainTextEdit, QSizePolicy, QPushButton, QScrollArea,
     QGraphicsOpacityEffect
 )
-
-from gui.custom_icons import svg_icon
 from gui.workspace_panels import GlassPanel
+from gui.custom_icons import svg_icon
 from gui.engine_3d_panel import Engine3DPanel
 
 

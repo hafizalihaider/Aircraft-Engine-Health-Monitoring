@@ -3,8 +3,7 @@ from PySide6.QtGui import QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QLabel
 
-from gui.workspace_panels import GlassPanel
-
+from gui.glass_effect import GlassPanel
 
 class HeaderPanel(GlassPanel):
     def __init__(self, parent=None):
