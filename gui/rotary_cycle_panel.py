@@ -18,16 +18,16 @@ from PySide6.QtGui import (
     QRadialGradient,
 )
 from PySide6.QtWidgets import (
-    QWidget,
     QLabel,
     QVBoxLayout,
     QHBoxLayout,
 )
 
 from gui.custom_icons import svg_icon
+from gui.workspace_panels import GlassPanel
 
 
-class RotaryCyclePanel(QWidget):
+class RotaryCyclePanel(GlassPanel):
     cycle_changed = Signal(int)
 
     START_ANGLE = 225.0
@@ -986,6 +986,10 @@ class RotaryCyclePanel(QWidget):
     # ==============================================================
 
     def paintEvent(self, event):
+        # Draw the shared GlassPanel background first.
+        super().paintEvent(event)
+
+        # Draw the rotary dial on top of the shared background.
         painter = QPainter(self)
 
         painter.setRenderHint(
@@ -999,17 +1003,6 @@ class RotaryCyclePanel(QWidget):
         rect = QRectF(
             self.rect()
         ).adjusted(1, 1, -1, -1)
-
-        # ----------------------------------------------------------
-        # Main glass surface: same visual language as GlassPanel
-        # ----------------------------------------------------------
-
-        self._draw_glass_surface(
-            painter,
-            rect,
-            radius=18,
-            strong=True
-        )
 
         # Ambient reflected light.
         ambient = QRadialGradient(

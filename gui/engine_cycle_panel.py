@@ -20,7 +20,6 @@ from PySide6.QtGui import (
     QPainter,
     QPen,
     QPainterPath,
-    QLinearGradient,
 )
 from PySide6.QtWidgets import (
     QWidget,
@@ -565,129 +564,7 @@ class EngineCyclePanel(GlassPanel):
     # ---------------------------------------------------------
 
     def paintEvent(self, event):
-        """Draw a stronger glass surface for this panel only."""
-
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-
-        rect = QRectF(self.rect()).adjusted(
-            1, 1, -1, -1
-        )
-
-        if rect.width() <= 0 or rect.height() <= 0:
-            painter.end()
-            return
-
-        # Main translucent blue glass gradient.
-        gradient = QLinearGradient(
-            0, 0,
-            self.width(), self.height(),
-        )
-
-        gradient.setColorAt(
-            0.0, QColor(175, 225, 255, 65)
-        )
-        gradient.setColorAt(
-            0.22, QColor(90, 165, 215, 48)
-        )
-        gradient.setColorAt(
-            0.50, QColor(35, 95, 145, 65)
-        )
-        gradient.setColorAt(
-            0.78, QColor(15, 52, 88, 105)
-        )
-        gradient.setColorAt(
-            1.0, QColor(5, 24, 48, 145)
-        )
-
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(gradient)
-        painter.drawRoundedRect(rect, 18, 18)
-
-        # Strong outer cyan glass border.
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(
-            QPen(
-                QColor(135, 220, 255, 175),
-                1.4,
-            )
-        )
-        painter.drawRoundedRect(rect, 18, 18)
-
-        # Inner reflective border.
-        inner_rect = rect.adjusted(
-            2, 2, -2, -2
-        )
-
-        painter.setPen(
-            QPen(
-                QColor(235, 250, 255, 65),
-                1,
-            )
-        )
-        painter.drawRoundedRect(
-            inner_rect,
-            16,
-            16,
-        )
-
-        # Broad upper glass reflection.
-        reflection = QLinearGradient(
-            0, 2,
-            0, 115,
-        )
-
-        reflection.setColorAt(
-            0.0, QColor(255, 255, 255, 65)
-        )
-        reflection.setColorAt(
-            0.35, QColor(180, 225, 255, 28)
-        )
-        reflection.setColorAt(
-            1.0, QColor(255, 255, 255, 0)
-        )
-
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(reflection)
-        painter.drawRoundedRect(
-            QRectF(
-                3,
-                2,
-                self.width() - 6,
-                115,
-            ),
-            16,
-            16,
-        )
-
-        # Subtle cyan reflection along the lower edge.
-        bottom_reflection = QLinearGradient(
-            0,
-            self.height() - 35,
-            0,
-            self.height(),
-        )
-
-        bottom_reflection.setColorAt(
-            0.0, QColor(65, 190, 255, 0)
-        )
-        bottom_reflection.setColorAt(
-            1.0, QColor(65, 190, 255, 32)
-        )
-
-        painter.setBrush(bottom_reflection)
-        painter.drawRoundedRect(
-            QRectF(
-                3,
-                self.height() - 35,
-                self.width() - 6,
-                32,
-            ),
-            14,
-            14,
-        )
-
-        painter.end()
+        super().paintEvent(event)
 
     # ---------------------------------------------------------
     # GLASS PANEL CONTENT

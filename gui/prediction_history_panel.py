@@ -21,6 +21,7 @@ from PySide6.QtCore import QByteArray
 from PySide6.QtGui import QPainter, QPixmap, QTransform
 from PySide6.QtSvg import QSvgRenderer
 from gui.custom_icons import svg_icon
+from gui.workspace_panels import GlassPanel
 import re, json
 
 # =============================================================
@@ -257,30 +258,7 @@ class GlassSurface(QFrame):
         self.setStyleSheet("background: transparent;")
 
     def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        gradient = QLinearGradient(0, 0, self.width(), self.height())
-        gradient.setColorAt(0.0, QColor(210, 240, 255, 38))
-        gradient.setColorAt(0.3, QColor(100, 160, 210, 22))
-        gradient.setColorAt(0.7, QColor(25, 65, 105, 62))
-        gradient.setColorAt(1.0, QColor(5, 20, 45, 100))
-        painter.setBrush(gradient)
-        painter.setPen(QPen(QColor(210, 240, 255, 100), 1.2))
-        painter.drawRoundedRect(rect, 18, 18)
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QPen(QColor(255, 255, 255, 28), 1))
-        painter.drawRoundedRect(rect.adjusted(2, 2, -2, -2), 16, 16)
-        reflection = QLinearGradient(0, 2, 0, 55)
-        reflection.setColorAt(0, QColor(255, 255, 255, 32))
-        reflection.setColorAt(1, QColor(255, 255, 255, 0))
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(reflection)
-        painter.drawRoundedRect(QRectF(3, 2, self.width() - 6, 52), 16, 16)
-        painter.end()
-
-
-
+        GlassPanel.paintEvent(self, event)
 
 class HistoryStatistic(GlassSurface):
     """Glass statistic card with a left-aligned heading and right-aligned value."""
@@ -403,48 +381,7 @@ class HistoryStatistic(GlassSurface):
         )
 
     def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setRenderHint(
-            QPainter.RenderHint.Antialiasing
-        )
-
-        rect = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-
-        base = QColor(self.accent)
-
-        top = QColor(base)
-        top.setAlpha(48)
-
-        middle = QColor(12, 35, 59, 238)
-        bottom = QColor(5, 19, 39, 248)
-
-        gradient = QLinearGradient(
-            0, 0, self.width(), self.height()
-        )
-        gradient.setColorAt(0.0, top)
-        gradient.setColorAt(0.42, middle)
-        gradient.setColorAt(1.0, bottom)
-
-        painter.setBrush(gradient)
-
-        border = QColor(base)
-        border.setAlpha(175)
-
-        painter.setPen(QPen(border, 1.35))
-        painter.drawRoundedRect(rect, 16, 16)
-
-        highlight = QColor(225, 245, 255, 30)
-
-        painter.setPen(QPen(highlight, 1))
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-
-        painter.drawRoundedRect(
-            rect.adjusted(2, 2, -2, -2),
-            14,
-            14
-        )
-
-        painter.end()
+        GlassSurface.paintEvent(self, event)
 
     def _update_animated_value(self, value):
         self.value_label.setText(f"{round(value):,}")
@@ -1684,7 +1621,7 @@ class ExportFormatDialog(QDialog):
         self.format_selected.emit(selected_format)
         self.close()
 
-class PredictionHistoryPanel(QWidget):
+class PredictionHistoryPanel(GlassPanel):
     refresh_requested = Signal()
     back_requested = Signal()
     export_notification_requested = Signal(str, str, str)

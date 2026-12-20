@@ -1,10 +1,12 @@
 from PySide6.QtCore import Qt, QTimer, QDateTime, QByteArray
-from PySide6.QtGui import QPainter, QColor, QPen, QLinearGradient, QPixmap
+from PySide6.QtGui import QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
-from PySide6.QtWidgets import QWidget, QHBoxLayout, QVBoxLayout, QLabel
+from PySide6.QtWidgets import QHBoxLayout, QVBoxLayout, QLabel
+
+from gui.workspace_panels import GlassPanel
 
 
-class HeaderPanel(QWidget):
+class HeaderPanel(GlassPanel):
     def __init__(self, parent=None):
         super().__init__(parent)
 
@@ -119,30 +121,7 @@ class HeaderPanel(QWidget):
         self.engine_label.setText(f"ENGINE {engine_id}" if engine_id else "NO ENGINE SELECTED")
 
     def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-        rect = self.rect().adjusted(1, 1, -1, -1)
-
-        gradient = QLinearGradient(0, 0, 0, self.height())
-        gradient.setColorAt(0, QColor(170, 220, 250, 38))
-        gradient.setColorAt(0.22, QColor(85, 145, 190, 30))
-        gradient.setColorAt(0.62, QColor(22, 59, 94, 78))
-        gradient.setColorAt(1, QColor(5, 20, 40, 125))
-        painter.setBrush(gradient)
-        painter.setPen(QPen(QColor(130, 205, 240, 92), 1))
-        painter.drawRoundedRect(rect, 15, 15)
-
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QPen(QColor(255, 255, 255, 27), 1))
-        painter.drawRoundedRect(rect.adjusted(2, 2, -2, -2), 13, 13)
-
-        reflection = QLinearGradient(0, 2, 0, 34)
-        reflection.setColorAt(0, QColor(235, 250, 255, 34))
-        reflection.setColorAt(1, QColor(235, 250, 255, 0))
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(reflection)
-        painter.drawRoundedRect(rect.adjusted(2, 1, -2, -48), 13, 13)
-        painter.end()
+        super().paintEvent(event)
 
     def update_clock(self):
         now = QDateTime.currentDateTime()
