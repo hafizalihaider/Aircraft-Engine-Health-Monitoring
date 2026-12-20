@@ -57,26 +57,39 @@ _PATHS = {
     """,
 
     # =========================================================
-    # PREDICTION HISTORY ICONS
+    # PREDICTION HISTORY EXPORT ICONS
     # =========================================================
 
     "csv": """
         <path d="M13 4h17l9 9v29a4 4 0 0 1-4 4H13a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4zm15 4v8h8z"/>
-        <path d="M15 24h20v3H15zm0 7h20v3H15zm0 7h14v3H15z" fill="#071D31"/>
-        <path d="M17 19h16v3H17z"/>
+        <path d="M15 23h20v3H15zm0 7h20v3H15zm0 7h20v3H15z" fill="#071D31"/>
+        <path d="M19 21v21m8-21v21" stroke="#071D31" stroke-width="2.5" fill="none"/>
     """,
 
     "pdf": """
         <path d="M13 4h17l9 9v29a4 4 0 0 1-4 4H13a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4zm15 4v8h8z"/>
         <path d="M15 25h20v3H15zm0 6h20v3H15zm0 6h14v3H15z" fill="#071D31"/>
-        <path d="M16 18h18v3H16z"/>
+        <path d="M17 19c4-5 6 5 10 0s6 5 9 0" stroke="#071D31" stroke-width="2.5" fill="none"/>
     """,
 
     "excel": """
         <path d="M13 4h17l9 9v29a4 4 0 0 1-4 4H13a4 4 0 0 1-4-4V8a4 4 0 0 1 4-4zm15 4v8h8z"/>
-        <path d="M15 24h20v3H15zm0 7h20v3H15zm0 7h20v3H15z" fill="#071D31"/>
-        <path d="m17 17 6 7m0-7-6 7" stroke="#071D31" stroke-width="3" fill="none"/>
+        <path d="M15 25h20v3H15zm0 6h20v3H15zm0 6h20v3H15z" fill="#071D31"/>
+        <path d="M17 17h17v7H17z" fill="#071D31"/>
+        <path d="m19 18 8 8m0-8-8 8" stroke="#071D31" stroke-width="2.5" fill="none"/>
     """,
+
+    "json": """
+        <path d="M19 7h-3a6 6 0 0 0-6 6v4a5 5 0 0 1-5 5v4a5 5 0 0 1 5 5v4a6 6 0 0 0 6 6h3v-4h-3a2 2 0 0 1-2-2v-5a8 8 0 0 0-3-6 8 8 0 0 0 3-6v-5a2 2 0 0 1 2-2h3z"/>
+        <path d="M31 7h3a6 6 0 0 1 6 6v4a5 5 0 0 0 5 5v4a5 5 0 0 0-5 5v4a6 6 0 0 1-6 6h-3v-4h3a2 2 0 0 0 2-2v-5a8 8 0 0 1 3-6 8 8 0 0 1-3-6v-5a2 2 0 0 0-2-2h-3z"/>
+        <circle cx="25" cy="17" r="2.5" fill="#071D31"/>
+        <circle cx="25" cy="25" r="2.5" fill="#071D31"/>
+        <circle cx="25" cy="33" r="2.5" fill="#071D31"/>
+    """,
+
+    # =========================================================
+    # GENERAL ACTION ICONS
+    # =========================================================
 
     "refresh": """
         <path d="M25 5a20 20 0 0 1 17.6 10.5l-4.1 2.2A15.3 15.3 0 0 0 11 14H18v4.5H5V5.5h4.5v5.2A20 20 0 0 1 25 5z"/>

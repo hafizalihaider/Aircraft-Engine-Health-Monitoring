@@ -22,7 +22,7 @@ from PySide6.QtCore import QByteArray
 from PySide6.QtGui import QPainter, QPixmap, QTransform
 from PySide6.QtSvg import QSvgRenderer
 from gui.custom_icons import svg_icon
-import re
+import re, json
 
 # =============================================================
 # ICON / STYLE HELPERS
@@ -1755,6 +1755,197 @@ class DeleteConfirmationDialog(QDialog):
 # =============================================================
 
 
+class ExportFormatDialog(QDialog):
+    """Compact popup for selecting a prediction-history export format."""
+
+    format_selected = Signal(str)
+
+    FORMATS = [
+        (
+            "PDF",
+            "pdf",
+            "Professional report with summary and statistics",
+            "#FF8295",
+        ),
+        (
+            "EXCEL",
+            "excel",
+            "Spreadsheet workbook for further analysis",
+            "#68D6A4",
+        ),
+        (
+            "CSV",
+            "csv",
+            "Comma-separated prediction records",
+            "#55D9FF",
+        ),
+        (
+            "JSON",
+            "json",
+            "Structured data for applications and processing",
+            "#B69CFF",
+        ),
+    ]
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+
+        self.setWindowFlags(
+            Qt.WindowType.Popup
+            | Qt.WindowType.FramelessWindowHint
+        )
+        self.setAttribute(
+            Qt.WidgetAttribute.WA_TranslucentBackground
+        )
+
+        self.setFixedWidth(390)
+
+        self.setStyleSheet("""
+            QDialog {
+                background: transparent;
+            }
+
+            QFrame#exportPopup {
+                background-color: #091D30;
+                border: 1px solid #29465F;
+                border-radius: 16px;
+            }
+
+            QLabel#popupHeading {
+                color: #FFFFFF;
+                font-size: 15px;
+                font-weight: 900;
+                background: transparent;
+                border: none;
+            }
+
+            QLabel#popupSubtitle {
+                color: #8FA9BD;
+                font-size: 10px;
+                font-weight: 500;
+                background: transparent;
+                border: none;
+            }
+
+            QPushButton#formatButton {
+                text-align: left;
+                color: #FFFFFF;
+                background: rgba(18, 43, 65, 180);
+                border: 1px solid rgba(92, 132, 160, 75);
+                border-radius: 10px;
+                padding: 9px 12px;
+                font-size: 11px;
+                font-weight: 800;
+            }
+
+            QPushButton#formatButton:hover {
+                background: rgba(35, 68, 96, 220);
+                border: 1px solid #69D9FF;
+            }
+
+            QPushButton#formatButton:pressed {
+                background: rgba(15, 35, 54, 240);
+            }
+
+            QLabel#formatDescription {
+                color: #91A8BA;
+                font-size: 9px;
+                font-weight: 500;
+                background: transparent;
+                border: none;
+            }
+        """)
+
+        outer_layout = QVBoxLayout(self)
+        outer_layout.setContentsMargins(0, 0, 0, 0)
+
+        popup = QFrame()
+        popup.setObjectName("exportPopup")
+
+        layout = QVBoxLayout(popup)
+        layout.setContentsMargins(18, 17, 18, 17)
+        layout.setSpacing(11)
+
+        heading = QLabel("EXPORT PREDICTION HISTORY")
+        heading.setObjectName("popupHeading")
+
+        subtitle = QLabel(
+            "Choose the file format you want to generate."
+        )
+        subtitle.setObjectName("popupSubtitle")
+
+        layout.addWidget(heading)
+        layout.addWidget(subtitle)
+
+        separator = QFrame()
+        separator.setFixedHeight(1)
+        separator.setStyleSheet("""
+            background: rgba(110, 150, 180, 65);
+            border: none;
+        """)
+        layout.addWidget(separator)
+
+        for label, icon_name, description, accent in self.FORMATS:
+            button = QPushButton()
+            button.setObjectName("formatButton")
+            button.setCursor(
+                Qt.CursorShape.PointingHandCursor
+            )
+            button.setMinimumHeight(65)
+
+            button_layout = QHBoxLayout(button)
+            button_layout.setContentsMargins(10, 5, 10, 5)
+            button_layout.setSpacing(12)
+
+            icon_label = QLabel()
+            icon_label.setFixedSize(34, 34)
+            icon_label.setAlignment(
+                Qt.AlignmentFlag.AlignCenter
+            )
+            icon_label.setStyleSheet(
+                "background: transparent; border: none;"
+            )
+            icon_label.setPixmap(
+                svg_icon(icon_name, accent, 30).pixmap(30, 30)
+            )
+
+            text_layout = QVBoxLayout()
+            text_layout.setContentsMargins(0, 0, 0, 0)
+            text_layout.setSpacing(4)
+
+            format_label = QLabel(label)
+            format_label.setStyleSheet("""
+                color: #FFFFFF;
+                font-size: 11px;
+                font-weight: 900;
+                background: transparent;
+                border: none;
+            """)
+
+            description_label = QLabel(description)
+            description_label.setObjectName(
+                "formatDescription"
+            )
+
+            text_layout.addWidget(format_label)
+            text_layout.addWidget(description_label)
+
+            button_layout.addWidget(icon_label)
+            button_layout.addLayout(text_layout, 1)
+
+            button.clicked.connect(
+                lambda checked=False, selected=icon_name:
+                    self._select_format(selected)
+            )
+
+            layout.addWidget(button)
+
+        outer_layout.addWidget(popup)
+
+    def _select_format(self, selected_format):
+        self.format_selected.emit(selected_format)
+        self.close()
+
 class PredictionHistoryPanel(QWidget):
     refresh_requested = Signal()
     back_requested = Signal()
@@ -2088,9 +2279,7 @@ class PredictionHistoryPanel(QWidget):
     # ---------------------------------------------------------
     # HEADER
     # ---------------------------------------------------------
-
-
-
+        
     def _build_header(self, root):
         header = GlassSurface()
 
@@ -2111,33 +2300,29 @@ class PredictionHistoryPanel(QWidget):
         )
 
         # RIGHT: Action buttons
-        button_configs = [
-            ("csv", "EXPORT CSV", "#55D9FF"),
-            ("pdf", "EXPORT PDF", "#FF8295"),
-            ("excel", "EXPORT EXCEL", "#68D6A4"),
-            ("refresh", "REFRESH", "#B69CFF"),
-            ("back", "BACK TO DASHBOARD", "#FFC078"),
-        ]
+        self.export_button = FilterActionButton(
+            "history",
+            "EXPORT",
+            "#B69CF",
+        )
+        self.export_button.setToolTip(
+            "Export filtered prediction history as PDF, Excel, CSV, or JSON"
+        )
 
-        self.export_csv_button = FilterActionButton(
-            *button_configs[0]
-        )
-        self.export_pdf_button = FilterActionButton(
-            *button_configs[1]
-        )
-        self.export_excel_button = FilterActionButton(
-            *button_configs[2]
-        )
         self.import_button = FilterActionButton(
-            "refresh", "IMPORT", "#69D9FF"
+            "refresh",
+            "IMPORT",
+            "#69D9FF"
         )
+
         import_svg = """
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
             <path d="M12 15V3m0 0L7.5 7.5M12 3l4.5 4.5M4 15v5h16v-5"
-                  fill="none" stroke="#69D9FF" stroke-width="1.8"
-                  stroke-linecap="round" stroke-linejoin="round"/>
+                fill="none" stroke="#69D9FF" stroke-width="1.8"
+                stroke-linecap="round" stroke-linejoin="round"/>
         </svg>
         """
+
         self.import_button.setIcon(
             QIcon(self._svg_icon(import_svg, 20))
         )
@@ -2145,14 +2330,22 @@ class PredictionHistoryPanel(QWidget):
         self.import_button.setToolTip(
             "Import prediction history from CSV, Excel, or an application PDF report"
         )
+
         self.refresh_button = FilterActionButton(
-            *button_configs[3]
+            "refresh",
+            "REFRESH",
+            "#B69CFF",
         )
+
         self._refresh_icon = self.refresh_button.icon()
         self._refresh_angle = 0
+
         self._refresh_timer = QTimer(self)
         self._refresh_timer.setInterval(35)
-        self._refresh_timer.timeout.connect(self._rotate_refresh_icon)
+        self._refresh_timer.timeout.connect(
+            self._rotate_refresh_icon
+        )
+
         self._refresh_in_progress = False
 
         self.delete_button = QPushButton("DELETE")
@@ -2167,10 +2360,11 @@ class PredictionHistoryPanel(QWidget):
         trash_svg = '''
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
             <path d="M3 6h18M8 6V4h8v2m3 0-1 14H6L5 6m4 4v7m6-7v7"
-                  fill="none" stroke="#FF687A" stroke-width="1.8"
-                  stroke-linecap="round" stroke-linejoin="round"/>
+                fill="none" stroke="#FF687A" stroke-width="1.8"
+                stroke-linecap="round" stroke-linejoin="round"/>
         </svg>
         '''
+
         self.delete_button.setIcon(
             QIcon(self._svg_icon(trash_svg, 20))
         )
@@ -2200,13 +2394,13 @@ class PredictionHistoryPanel(QWidget):
         """)
 
         self.back_button = FilterActionButton(
-            *button_configs[4]
+            "back",
+            "BACK TO DASHBOARD",
+            "#FFC078",
         )
 
         buttons = [
-            self.export_csv_button,
-            self.export_pdf_button,
-            self.export_excel_button,
+            self.export_button,
             self.import_button,
             self.refresh_button,
             self.delete_button,
@@ -2223,7 +2417,6 @@ class PredictionHistoryPanel(QWidget):
         layout.addLayout(actions_layout)
 
         root.addWidget(header)
-
 
 
 
@@ -3094,18 +3287,24 @@ class PredictionHistoryPanel(QWidget):
     # SIGNAL CONNECTIONS
     # ---------------------------------------------------------
 
+        
     def _connect_signals(self):
-        self.export_csv_button.clicked.connect(self.export_csv)
-        self.export_pdf_button.clicked.connect(self.export_pdf)
-        self.export_excel_button.clicked.connect(self.export_excel)
-        self.import_button.clicked.connect(self.import_records)
+        self.export_button.clicked.connect(
+            self._show_export_format_dialog
+        )
+
+        self.import_button.clicked.connect(
+            self.import_records
+        )
 
         self.refresh_button.clicked.connect(
             self._request_refresh
         )
+
         self.delete_button.clicked.connect(
             self._show_delete_menu
         )
+
         self.back_button.clicked.connect(
             self.back_requested.emit
         )
@@ -3113,12 +3312,15 @@ class PredictionHistoryPanel(QWidget):
         self.apply_filters_button.clicked.connect(
             self.apply_filters
         )
+
         self.reset_filters_button.clicked.connect(
             self.reset_filters
         )
+
         self.search_button.clicked.connect(
             self.apply_filters
         )
+
         self.search_input.returnPressed.connect(
             self.apply_filters
         )
@@ -3130,9 +3332,11 @@ class PredictionHistoryPanel(QWidget):
         self.previous_button.clicked.connect(
             self.previous_page
         )
+
         self.next_button.clicked.connect(
             self.next_page
         )
+
 
     def _request_refresh(self):
         """Reload history and animate only the refresh button icon."""
@@ -4155,6 +4359,48 @@ class PredictionHistoryPanel(QWidget):
 
         return result
 
+
+    def _show_export_format_dialog(self):
+        """Display the export format popup centered over the main window."""
+
+        self.export_format_dialog = ExportFormatDialog(
+            self.window()
+        )
+
+        self.export_format_dialog.format_selected.connect(
+            self._handle_export_format_selected
+        )
+
+        self.export_format_dialog.adjustSize()
+
+        parent_window = self.window()
+        center = parent_window.frameGeometry().center()
+
+        popup_geometry = self.export_format_dialog.frameGeometry()
+        popup_geometry.moveCenter(center)
+
+        self.export_format_dialog.move(
+            popup_geometry.topLeft()
+        )
+
+        self.export_format_dialog.show()
+
+
+    def _handle_export_format_selected(self, selected_format):
+        """Dispatch the selected format to its existing exporter."""
+
+        exporters = {
+            "csv": self.export_csv,
+            "excel": self.export_excel,
+            "pdf": self.export_pdf,
+            "json": self.export_json,
+        }
+
+        exporter = exporters.get(selected_format)
+
+        if exporter is not None:
+            QTimer.singleShot(0, exporter)
+
     def _get_export_path(
         self, title, filename, file_filter, extension
     ):
@@ -4575,6 +4821,68 @@ class PredictionHistoryPanel(QWidget):
 
         except Exception as error:
             self._show_export_error("Excel", error)
+
+
+    # ---------------------------------------------------------
+    # JSON EXPORT
+    # ---------------------------------------------------------
+
+    def export_json(self):
+        records = self._get_export_records_or_notify()
+
+        if records is None:
+            return
+
+        path = self._get_export_path(
+            "Export Prediction History as JSON",
+            "prediction_history.json",
+            "JSON Files (*.json)",
+            ".json",
+        )
+
+        if not path:
+            return
+
+        try:
+            exported_records = []
+
+            for record in records:
+                safe_record = self._safe_export_record(record)
+
+                exported_records.append({
+                    header: value
+                    for header, value in zip(
+                        self.HEADERS,
+                        safe_record,
+                    )
+                })
+
+            export_data = {
+                "report": "Aircraft Engine Health Monitoring System",
+                "export_type": "Prediction History",
+                "generated_at": datetime.now().isoformat(
+                    timespec="seconds"
+                ),
+                "record_count": len(exported_records),
+                "records": exported_records,
+            }
+
+            with open(
+                path,
+                "w",
+                encoding="utf-8",
+            ) as file:
+                json.dump(
+                    export_data,
+                    file,
+                    indent=4,
+                    ensure_ascii=False,
+                )
+
+            self._show_export_success("JSON", path)
+
+        except Exception as error:
+            self._show_export_error("JSON", error)
 
     # ---------------------------------------------------------
     # PDF EXPORT
