@@ -10,7 +10,51 @@ from PySide6.QtWidgets import QWidget
 
 
 class GlassPanel(QWidget):
-    """Shared glass panel with an optional opaque notification mode."""
+    """Shared glass panel and reusable inner glass surfaces."""
+
+    @staticmethod
+    def draw_surface(
+        painter,
+        rect,
+        radius=9,
+    ):
+        """
+        Draw a subtle inner glass surface.
+
+        The appearance matches the inner cards used by
+        SensorValuesPanel.
+        """
+
+        rect = QRectF(rect)
+
+        if rect.width() <= 0 or rect.height() <= 0:
+            return
+
+        painter.save()
+
+        painter.setRenderHint(
+            QPainter.RenderHint.Antialiasing,
+            True,
+        )
+
+        painter.setBrush(
+            QColor(255, 255, 255, 5)
+        )
+
+        painter.setPen(
+            QPen(
+                QColor(150, 195, 225, 55),
+                1.0,
+            )
+        )
+
+        painter.drawRoundedRect(
+            rect,
+            radius,
+            radius,
+        )
+
+        painter.restore()
 
     def paintEvent(self, event):
         painter = QPainter(self)

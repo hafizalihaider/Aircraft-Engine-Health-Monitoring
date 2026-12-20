@@ -1,19 +1,72 @@
+
 from gui.custom_icons import svg_icon
 
 from PySide6.QtCore import (
-    Qt, QSize, Signal, QEvent, QTimer,
+    Qt, QSize, Signal, QEvent, QTimer, QByteArray,
     QPropertyAnimation, QEasingCurve, QParallelAnimationGroup
 )
 from PySide6.QtGui import (
-    QColor, QIntValidator, QPalette
+    QColor, QIntValidator, QPalette, QIcon, QPixmap,
+    QPainter, QPen
 )
 from PySide6.QtWidgets import (
     QVBoxLayout, QHBoxLayout, QLabel,
     QComboBox, QPushButton, QTableWidget, QTableWidgetItem,
     QHeaderView, QSizePolicy, QGraphicsDropShadowEffect,
-    QFrame
+    QFrame, QToolButton
 )
 from gui.glass_effect import GlassPanel
+
+
+def _create_white_clear_icon(size=16):
+    """Create a crisp white X icon for editable combo-box clear buttons."""
+    pixmap = QPixmap(size, size)
+    pixmap.fill(Qt.GlobalColor.transparent)
+
+    painter = QPainter(pixmap)
+    painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+    pen = QPen(QColor("#FFFFFF"))
+    pen.setWidthF(1.8)
+    pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+    painter.setPen(pen)
+
+    margin = 4
+    painter.drawLine(margin, margin, size - margin, size - margin)
+    painter.drawLine(size - margin, margin, margin, size - margin)
+
+    painter.end()
+    return QIcon(pixmap)
+
+
+def _style_clear_button(line_edit):
+    """Force the QLineEdit clear button to use a white X."""
+    clear_button = line_edit.findChild(QToolButton)
+
+    if clear_button is None:
+        return
+
+    clear_button.setIcon(_create_white_clear_icon(16))
+    clear_button.setIconSize(QSize(14, 14))
+    clear_button.setCursor(Qt.CursorShape.PointingHandCursor)
+    clear_button.setStyleSheet("""
+        QToolButton {
+            background: transparent;
+            border: none;
+            padding: 2px;
+        }
+
+        QToolButton:hover {
+            background: rgba(255, 255, 255, 18);
+            border-radius: 4px;
+        }
+
+        QToolButton:pressed {
+            background: rgba(255, 255, 255, 35);
+            border-radius: 4px;
+        }
+    """)
+
 
 def apply_glass_combo_style(combo):
     """Apply the shared dark, rounded glass popup."""
@@ -22,6 +75,7 @@ def apply_glass_combo_style(combo):
     combo.setStyleSheet("""
         QComboBox {
             background: rgba(12,38,65,105);
+            color: #FFFFFF;
             border: 1px solid rgba(170,225,255,125);
             border-radius: 8px;
             padding: 7px 10px;
@@ -249,6 +303,7 @@ def make_heading_icon():
 
     return icon
 
+
 class AnimatedActionButton(QPushButton):
     """Labeled action control with distinct colors and a restrained glow."""
 
@@ -400,6 +455,8 @@ class AnimatedActionButton(QPushButton):
 
     def leaveEvent(self, event):
         super().leaveEvent(event)
+
+
 class GlassNotification(GlassPanel):
     """Centered, non-modal notification using custom SVG icons."""
 
@@ -436,10 +493,6 @@ class GlassNotification(GlassPanel):
             "button_text": "#071B28",
         },
     }
-
-    # ---------------------------------------------------------
-    # CUSTOM SVG STATUS ICONS
-    # ---------------------------------------------------------
 
     SVG_ICONS = {
         "success": """
@@ -531,10 +584,6 @@ class GlassNotification(GlassPanel):
 
         self.adjustSize()
 
-        # -----------------------------------------------------
-        # AUTO DISMISS TIMER
-        # -----------------------------------------------------
-
         self.dismiss_timer = QTimer(self)
         self.dismiss_timer.setSingleShot(True)
 
@@ -551,12 +600,7 @@ class GlassNotification(GlassPanel):
 
             self.dismiss_timer.start(duration)
 
-    # ---------------------------------------------------------
-    # CUSTOM SVG RENDERING
-    # ---------------------------------------------------------
-
     def _create_svg_icon(self, level, color, size=27):
-        from PySide6.QtCore import QByteArray
         from PySide6.QtGui import QPixmap, QPainter
         from PySide6.QtSvg import QSvgRenderer
 
@@ -611,18 +655,10 @@ class GlassNotification(GlassPanel):
 
         return pixmap
 
-    # ---------------------------------------------------------
-    # BUILD INTERFACE
-    # ---------------------------------------------------------
-
     def _build_ui(self, title, message):
 
         config = self.level_config
         accent = config["accent"]
-
-        # -----------------------------------------------------
-        # MAIN LAYOUT
-        # -----------------------------------------------------
 
         root_layout = QVBoxLayout(self)
 
@@ -631,10 +667,6 @@ class GlassNotification(GlassPanel):
         )
 
         root_layout.setSpacing(0)
-
-        # -----------------------------------------------------
-        # NOTIFICATION CONTAINER
-        # -----------------------------------------------------
 
         container = QFrame()
 
@@ -671,17 +703,10 @@ class GlassNotification(GlassPanel):
 
         layout.setSpacing(15)
 
-        # -----------------------------------------------------
-        # HEADER
-        # -----------------------------------------------------
-
         header_layout = QHBoxLayout()
-
         header_layout.setSpacing(13)
 
-        # Custom SVG icon background.
         icon_container = QFrame()
-
         icon_container.setFixedSize(48, 48)
 
         icon_container.setStyleSheet(f"""
@@ -699,7 +724,6 @@ class GlassNotification(GlassPanel):
         )
 
         icon_label = QLabel()
-
         icon_label.setFixedSize(48, 48)
 
         icon_label.setAlignment(
@@ -722,15 +746,9 @@ class GlassNotification(GlassPanel):
         """)
 
         icon_layout.addWidget(icon_label)
-
         header_layout.addWidget(icon_container)
 
-        # -----------------------------------------------------
-        # HEADER TEXT
-        # -----------------------------------------------------
-
         heading_layout = QVBoxLayout()
-
         heading_layout.setSpacing(4)
 
         heading_label = QLabel(
@@ -773,12 +791,7 @@ class GlassNotification(GlassPanel):
 
         layout.addLayout(header_layout)
 
-        # -----------------------------------------------------
-        # SEPARATOR
-        # -----------------------------------------------------
-
         separator = QFrame()
-
         separator.setFixedHeight(1)
 
         separator.setStyleSheet("""
@@ -788,16 +801,10 @@ class GlassNotification(GlassPanel):
 
         layout.addWidget(separator)
 
-        # -----------------------------------------------------
-        # MESSAGE
-        # -----------------------------------------------------
-
         content_layout = QVBoxLayout()
-
         content_layout.setSpacing(6)
 
         content_title = QLabel(str(title))
-
         content_title.setWordWrap(True)
 
         content_title.setStyleSheet("""
@@ -813,7 +820,6 @@ class GlassNotification(GlassPanel):
         content_layout.addWidget(content_title)
 
         message_text = str(message)
-
         saved_path = None
 
         if (
@@ -831,7 +837,6 @@ class GlassNotification(GlassPanel):
             ).strip()
 
         message_label = QLabel(message_text)
-
         message_label.setWordWrap(True)
 
         message_label.setTextInteractionFlags(
@@ -849,12 +854,7 @@ class GlassNotification(GlassPanel):
         """)
 
         content_layout.addWidget(message_label)
-
         layout.addLayout(content_layout)
-
-        # -----------------------------------------------------
-        # SAVED FILE LOCATION
-        # -----------------------------------------------------
 
         if saved_path:
 
@@ -891,7 +891,6 @@ class GlassNotification(GlassPanel):
             """)
 
             path_label = QLabel(saved_path)
-
             path_label.setWordWrap(True)
 
             path_label.setTextInteractionFlags(
@@ -912,12 +911,7 @@ class GlassNotification(GlassPanel):
 
             layout.addWidget(path_container)
 
-        # -----------------------------------------------------
-        # BOTTOM SEPARATOR
-        # -----------------------------------------------------
-
         bottom_separator = QFrame()
-
         bottom_separator.setFixedHeight(1)
 
         bottom_separator.setStyleSheet("""
@@ -927,19 +921,11 @@ class GlassNotification(GlassPanel):
 
         layout.addWidget(bottom_separator)
 
-        # -----------------------------------------------------
-        # OK BUTTON
-        # -----------------------------------------------------
-
         button_layout = QHBoxLayout()
-
         button_layout.addStretch()
 
         self.ok_button = QPushButton("OK")
-
-        self.ok_button.setFixedSize(
-            96, 36
-        )
+        self.ok_button.setFixedSize(96, 36)
 
         self.ok_button.setCursor(
             Qt.CursorShape.PointingHandCursor
@@ -971,15 +957,8 @@ class GlassNotification(GlassPanel):
             self._dismiss
         )
 
-        button_layout.addWidget(
-            self.ok_button
-        )
-
+        button_layout.addWidget(self.ok_button)
         layout.addLayout(button_layout)
-
-    # ---------------------------------------------------------
-    # CENTER POSITIONING
-    # ---------------------------------------------------------
 
     def position_notification(self, y_offset=0):
 
@@ -1000,10 +979,6 @@ class GlassNotification(GlassPanel):
 
         self.move(x, y)
 
-    # ---------------------------------------------------------
-    # FADE IN
-    # ---------------------------------------------------------
-
     def showEvent(self, event):
 
         super().showEvent(event)
@@ -1017,7 +992,6 @@ class GlassNotification(GlassPanel):
         )
 
         self._fade_animation.setDuration(180)
-
         self._fade_animation.setStartValue(0.0)
         self._fade_animation.setEndValue(1.0)
 
@@ -1027,17 +1001,12 @@ class GlassNotification(GlassPanel):
 
         self._fade_animation.start()
 
-    # ---------------------------------------------------------
-    # FADE OUT AND CLOSE
-    # ---------------------------------------------------------
-
     def _dismiss(self):
 
         if self._closing:
             return
 
         self._closing = True
-
         self.dismiss_timer.stop()
 
         if self._fade_animation is not None:
@@ -1068,11 +1037,6 @@ class GlassNotification(GlassPanel):
         self._fade_animation.start()
 
 
-# =============================================================
-# SHARED NOTIFICATION MANAGEMENT
-# =============================================================
-
-
 def _reposition_glass_notifications(parent):
     if parent is None:
         return
@@ -1093,7 +1057,6 @@ def _reposition_glass_notifications(parent):
         return
 
     center = main_window.frameGeometry().center()
-
     spacing = 12
 
     total_height = (
@@ -1105,11 +1068,8 @@ def _reposition_glass_notifications(parent):
 
     for notification in active:
         x = center.x() - notification.width() // 2
-
         notification.move(x, y)
-
         y += notification.height() + spacing
-
 
 
 def _remove_glass_notification(parent, notification):
@@ -1186,9 +1146,7 @@ class EngineSelectionPanel(GlassPanel):
         self.current_subset = ""
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(
-            14, 12, 14, 12
-        )
+        layout.setContentsMargins(14, 12, 14, 12)
         layout.setSpacing(6)
 
         header = QHBoxLayout()
@@ -1259,7 +1217,7 @@ class EngineSelectionPanel(GlassPanel):
         """)
 
         self.subset_combo.lineEdit().installEventFilter(self)
-        
+
         layout.addWidget(self.subset_combo)
 
         layout.addWidget(
@@ -1283,7 +1241,10 @@ class EngineSelectionPanel(GlassPanel):
             QComboBox.InsertPolicy.NoInsert
         )
 
-        self.engine_combo.setPlaceholderText(
+        # Set the placeholder on the actual editable QLineEdit.
+        # QComboBox.setPlaceholderText() alone does not reliably
+        # display it in an editable combo box at startup.
+        self.engine_combo.lineEdit().setPlaceholderText(
             "Select or type engine ID"
         )
 
@@ -1301,13 +1262,24 @@ class EngineSelectionPanel(GlassPanel):
 
         self.engine_combo.lineEdit().setStyleSheet("""
             QLineEdit {
-                color: white;
+                color: #FFFFFF;
                 background: transparent;
                 border: none;
                 padding: 0;
                 font-size: 12px;
+                selection-background-color: #24658A;
+                selection-color: #FFFFFF;
+            }
+
+            QLineEdit:disabled {
+                color: #718096;
+                background: transparent;
             }
         """)
+
+        _style_clear_button(
+            self.engine_combo.lineEdit()
+        )
 
         layout.addWidget(self.engine_combo)
 
@@ -1333,15 +1305,9 @@ class EngineSelectionPanel(GlassPanel):
             "#B99AFF"
         )
 
-        self.analyze_button.setObjectName(
-            "analyze"
-        )
-        self.reset_button.setObjectName(
-            "reset"
-        )
-        self.history_button.setObjectName(
-            "history"
-        )
+        self.analyze_button.setObjectName("analyze")
+        self.reset_button.setObjectName("reset")
+        self.history_button.setObjectName("history")
 
         button_row.addWidget(self.analyze_button, 1)
         button_row.addWidget(self.reset_button, 1)
@@ -1369,13 +1335,8 @@ class EngineSelectionPanel(GlassPanel):
             self.history_requested.emit
         )
 
-        apply_glass_combo_style(
-            self.subset_combo
-        )
-
-        apply_glass_combo_style(
-            self.engine_combo
-        )
+        apply_glass_combo_style(self.subset_combo)
+        apply_glass_combo_style(self.engine_combo)
 
         self._apply_placeholder_colors()
         self._update_readiness()
@@ -1407,7 +1368,7 @@ class EngineSelectionPanel(GlassPanel):
 
     def _apply_placeholder_colors(self):
         placeholder_color = QColor("#718096")
-        normal_text_color = QColor("#EAF2FA")
+        normal_text_color = QColor("#FFFFFF")
 
         for combo in (self.subset_combo, self.engine_combo):
             palette = combo.palette()
@@ -1481,17 +1442,19 @@ class EngineSelectionPanel(GlassPanel):
         self.engine_combo.clear()
         self.engine_combo.setCurrentIndex(-1)
         self.engine_combo.clearEditText()
-        self.engine_combo.blockSignals(False)
 
+        self.engine_combo.lineEdit().setPlaceholderText(
+            "Select or type engine ID"
+        )
+
+        self.engine_combo.blockSignals(False)
         self.engine_combo.setEnabled(False)
 
         self._update_readiness()
         self.subset_changed.emit(subset)
 
-
     def _on_engine_changed(self, engine_text):
         self._update_readiness()
-
 
     def _update_readiness(self):
         text = self.engine_combo.currentText().strip()
@@ -1505,7 +1468,6 @@ class EngineSelectionPanel(GlassPanel):
 
         self.analyze_button.setEnabled(bool(valid))
 
-
     def set_engine_ids(self, engine_ids):
         ids = sorted(
             set(int(value) for value in engine_ids)
@@ -1515,7 +1477,6 @@ class EngineSelectionPanel(GlassPanel):
         self.dataset_loaded = bool(ids)
 
         self.engine_combo.blockSignals(True)
-
         self.engine_combo.clear()
 
         if ids:
@@ -1534,8 +1495,10 @@ class EngineSelectionPanel(GlassPanel):
 
         self.engine_combo.setEnabled(bool(ids))
 
-        self._update_readiness()
+        self._apply_placeholder_colors()
+        _style_clear_button(self.engine_combo.lineEdit())
 
+        self._update_readiness()
 
     def _clear_dataset_selection(self):
         self.dataset_loaded = False
@@ -1554,8 +1517,10 @@ class EngineSelectionPanel(GlassPanel):
 
         self.engine_combo.setEnabled(False)
 
-        self._update_readiness()
+        self._apply_placeholder_colors()
+        _style_clear_button(self.engine_combo.lineEdit())
 
+        self._update_readiness()
 
     def set_dataset_error(
         self,
@@ -1599,12 +1564,10 @@ class EngineSelectionPanel(GlassPanel):
         self.dataset_loaded = False
         self.engine_ids.clear()
 
-        # Clear dataset selection without triggering dataset loading.
         self.subset_combo.blockSignals(True)
         self.subset_combo.setCurrentIndex(-1)
         self.subset_combo.blockSignals(False)
 
-        # Clear engine selection.
         self.engine_combo.blockSignals(True)
         self.engine_combo.clear()
         self.engine_combo.setCurrentIndex(-1)
@@ -1616,11 +1579,13 @@ class EngineSelectionPanel(GlassPanel):
 
         self.engine_combo.blockSignals(False)
 
-        # Disable engine selection until a dataset is loaded.
         self.engine_combo.setEnabled(False)
 
-        # Disable Analyze.
+        self._apply_placeholder_colors()
+        _style_clear_button(self.engine_combo.lineEdit())
+
         self._update_readiness()
+
 
 class PredictionHistoryPanel(GlassPanel):
     refresh_requested = Signal()
@@ -1630,16 +1595,12 @@ class PredictionHistoryPanel(GlassPanel):
         super().__init__(parent)
 
         layout = QVBoxLayout(self)
-        layout.setContentsMargins(
-            20, 18, 20, 18
-        )
+        layout.setContentsMargins(20, 18, 20, 18)
         layout.setSpacing(12)
 
         top = QHBoxLayout()
 
-        heading = QLabel(
-            "PREDICTION HISTORY"
-        )
+        heading = QLabel("PREDICTION HISTORY")
 
         heading.setStyleSheet("""
             color: white;
@@ -1653,13 +1614,8 @@ class PredictionHistoryPanel(GlassPanel):
         top.addWidget(heading)
         top.addStretch()
 
-        self.refresh_button = QPushButton(
-            "REFRESH"
-        )
-
-        self.back_button = QPushButton(
-            "BACK"
-        )
+        self.refresh_button = QPushButton("REFRESH")
+        self.back_button = QPushButton("BACK")
 
         top.addWidget(self.refresh_button)
         top.addWidget(self.back_button)
@@ -1775,7 +1731,7 @@ class PredictionHistoryPanel(GlassPanel):
             }
 
             QPushButton:hover {
-                background: {palette["hover"]};
+                background: rgba(30,82,112,155);
                 border: 1px solid #48D9FF;
             }
         """)

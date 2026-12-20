@@ -38,6 +38,7 @@ class RotaryCyclePanel(GlassPanel):
         super().__init__(parent)
 
         self._has_dataset = False
+        self._resetting = False
 
         self.minimum_cycle = 1
         self.maximum_cycle = 1
@@ -46,6 +47,8 @@ class RotaryCyclePanel(GlassPanel):
         self._display_fraction = 0.0
         self._display_cycle = 1.0
         self._display_total = 0.0
+        self._display_minimum = 1.0
+        self._display_maximum = 1.0
 
         self._dragging = False
         self._pending_cycle = None
@@ -144,6 +147,27 @@ class RotaryCyclePanel(GlassPanel):
             self._on_total_animation
         )
 
+        self._minimum_animation = QVariantAnimation(self)
+        self._minimum_animation.setDuration(450)
+        self._minimum_animation.setEasingCurve(
+            QEasingCurve.Type.OutCubic
+        )
+        self._minimum_animation.valueChanged.connect(
+            self._on_minimum_animation
+        )
+        self._minimum_animation.finished.connect(
+            self._finish_reset_animation
+        )
+
+        self._maximum_animation = QVariantAnimation(self)
+        self._maximum_animation.setDuration(450)
+        self._maximum_animation.setEasingCurve(
+            QEasingCurve.Type.OutCubic
+        )
+        self._maximum_animation.valueChanged.connect(
+            self._on_maximum_animation
+        )
+
     # ==============================================================
     # PUBLIC API
     # ==============================================================
@@ -166,23 +190,53 @@ class RotaryCyclePanel(GlassPanel):
         if isinstance(current, bool) or not isinstance(current, int):
             raise TypeError("Selected cycle must be an integer.")
 
-        self._has_dataset = True
+        # A newly loaded dataset cancels any in-progress reset animation.
+        self._resetting = False
+        self._emit_timer.stop()
+        self._pending_cycle = None
+        for animation in (
+            self._fraction_animation,
+            self._number_animation,
+            self._total_animation,
+            self._minimum_animation,
+            self._maximum_animation,
+        ):
+            animation.stop()
 
+        self._has_dataset = True
         self.minimum_cycle = minimum
         self.maximum_cycle = maximum
 
-        self._total_animation.stop()
+        self._total_animation.setDuration(450)
         self._total_animation.setStartValue(self._display_total)
         self._total_animation.setEndValue(float(maximum))
         self._total_animation.start()
 
-        self.set_cycle(
-            current,
-            emit=False,
-            animate=False
-        )
+        self._minimum_animation.setDuration(450)
+        self._minimum_animation.setStartValue(self._display_minimum)
+        self._minimum_animation.setEndValue(float(minimum))
+        self._minimum_animation.start()
+
+        self._maximum_animation.setDuration(450)
+        self._maximum_animation.setStartValue(self._display_maximum)
+        self._maximum_animation.setEndValue(float(maximum))
+        self._maximum_animation.start()
+
+        self.current_cycle = max(minimum, min(maximum, current))
+        target_fraction = self._cycle_fraction(self.current_cycle)
+
+        self._fraction_animation.setDuration(450)
+        self._fraction_animation.setStartValue(self._display_fraction)
+        self._fraction_animation.setEndValue(target_fraction)
+        self._fraction_animation.start()
+
+        self._number_animation.setDuration(450)
+        self._number_animation.setStartValue(self._display_cycle)
+        self._number_animation.setEndValue(float(self.current_cycle))
+        self._number_animation.start()
 
         self._last_emitted_cycle = self.current_cycle
+        self.setCursor(Qt.CursorShape.OpenHandCursor)
         self.update()
 
     def set_cycle(self, cycle, emit=False, animate=True):
@@ -204,6 +258,8 @@ class RotaryCyclePanel(GlassPanel):
 
         self._fraction_animation.stop()
         self._number_animation.stop()
+        self._fraction_animation.setDuration(280)
+        self._number_animation.setDuration(280)
 
         if animate and changed and not self._dragging:
             self._fraction_animation.setStartValue(
@@ -227,28 +283,75 @@ class RotaryCyclePanel(GlassPanel):
             self._last_emitted_cycle = cycle
 
     def reset(self):
-        """Return this selector to its no-dataset state."""
+        """Animate the selector back to its empty, default state."""
 
         self._emit_timer.stop()
-        self._fraction_animation.stop()
-        self._number_animation.stop()
-        self._total_animation.stop()
-
         self._pending_cycle = None
         self._dragging = False
+        self.setCursor(Qt.CursorShape.ArrowCursor)
+
+        if not self._has_dataset and not self._resetting:
+            self.minimum_cycle = 1
+            self.maximum_cycle = 1
+            self.current_cycle = 1
+            self._display_fraction = 0.0
+            self._display_cycle = 1.0
+            self._display_total = 0.0
+            self._display_minimum = 1.0
+            self._display_maximum = 1.0
+            self._last_emitted_cycle = 1
+            self.update()
+            return
+
+        # Stop any selection/loading animation but retain its current visual
+        # values. Those values become the starting points of the reverse.
+        for animation in (
+            self._fraction_animation,
+            self._number_animation,
+            self._total_animation,
+            self._minimum_animation,
+            self._maximum_animation,
+        ):
+            animation.stop()
+
+        self._resetting = True
         self._has_dataset = False
 
-        self.minimum_cycle = 1
-        self.maximum_cycle = 1
+        # Keep the old logical limits until the visual transition finishes.
+        # The displayed labels use animated values, not these logical limits.
         self.current_cycle = 1
-
-        self._display_fraction = 0.0
-        self._display_cycle = 1.0
-        self._display_total = 0.0
-
         self._last_emitted_cycle = 1
 
-        self.setCursor(Qt.CursorShape.ArrowCursor)
+        duration = 420
+        for animation in (
+            self._fraction_animation,
+            self._number_animation,
+            self._total_animation,
+            self._minimum_animation,
+            self._maximum_animation,
+        ):
+            animation.setDuration(duration)
+
+        self._fraction_animation.setStartValue(self._display_fraction)
+        self._fraction_animation.setEndValue(0.0)
+        self._fraction_animation.start()
+
+        self._number_animation.setStartValue(self._display_cycle)
+        self._number_animation.setEndValue(1.0)
+        self._number_animation.start()
+
+        self._total_animation.setStartValue(self._display_total)
+        self._total_animation.setEndValue(0.0)
+        self._total_animation.start()
+
+        self._minimum_animation.setStartValue(self._display_minimum)
+        self._minimum_animation.setEndValue(1.0)
+        self._minimum_animation.start()
+
+        self._maximum_animation.setStartValue(self._display_maximum)
+        self._maximum_animation.setEndValue(1.0)
+        self._maximum_animation.start()
+
         self.update()
 
     # ==============================================================
@@ -277,6 +380,32 @@ class RotaryCyclePanel(GlassPanel):
 
     def _on_total_animation(self, value):
         self._display_total = float(value)
+        self.update()
+
+    def _on_minimum_animation(self, value):
+        self._display_minimum = float(value)
+        self.update()
+
+    def _on_maximum_animation(self, value):
+        self._display_maximum = float(value)
+        self.update()
+
+    def _finish_reset_animation(self):
+        if not self._resetting:
+            return
+
+        # The minimum animation is the reset completion signal. Snap every
+        # animated value to its exact baseline before hiding the readouts.
+        self._display_fraction = 0.0
+        self._display_cycle = 1.0
+        self._display_total = 0.0
+        self._display_minimum = 1.0
+        self._display_maximum = 1.0
+
+        self.minimum_cycle = 1
+        self.maximum_cycle = 1
+        self.current_cycle = 1
+        self._resetting = False
         self.update()
 
     def _animate_drag_number(self, target):
@@ -563,67 +692,22 @@ class RotaryCyclePanel(GlassPanel):
         self,
         painter,
         rect,
-        radius=12,
+        radius=9,
         strong=False
     ):
+        """
+        Delegate inner-surface rendering to the shared glass component.
+
+        `strong` remains in the signature for compatibility with the
+        existing call site; the shared treatment is intentionally uniform.
+        """
         if rect.width() <= 0 or rect.height() <= 0:
             return
 
-        gradient = QLinearGradient(
-            rect.topLeft(),
-            rect.bottomRight()
-        )
-
-        if strong:
-            gradient.setColorAt(0.0, QColor(210, 240, 255, 38))
-            gradient.setColorAt(0.3, QColor(100, 160, 210, 22))
-            gradient.setColorAt(0.7, QColor(25, 65, 105, 62))
-            gradient.setColorAt(1.0, QColor(5, 20, 45, 100))
-        else:
-            gradient.setColorAt(0.0, QColor(170, 220, 245, 27))
-            gradient.setColorAt(0.45, QColor(65, 125, 170, 35))
-            gradient.setColorAt(1.0, QColor(8, 28, 52, 90))
-
-        painter.setBrush(gradient)
-        painter.setPen(QPen(QColor(210, 240, 255, 100), 1.2))
-        painter.drawRoundedRect(rect, radius, radius)
-
-        painter.setBrush(Qt.BrushStyle.NoBrush)
-        painter.setPen(QPen(QColor(255, 255, 255, 28), 1))
-
-        painter.drawRoundedRect(
-            rect.adjusted(2, 2, -2, -2),
-            max(1, radius - 2),
-            max(1, radius - 2)
-        )
-
-        reflection_height = min(
-            52.0,
-            max(1.0, rect.height() - 4)
-        )
-
-        reflection = QLinearGradient(
-            rect.left(),
-            rect.top(),
-            rect.left(),
-            rect.top() + reflection_height
-        )
-
-        reflection.setColorAt(0.0, QColor(255, 255, 255, 32))
-        reflection.setColorAt(1.0, QColor(255, 255, 255, 0))
-
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(reflection)
-
-        painter.drawRoundedRect(
-            QRectF(
-                rect.left() + 2,
-                rect.top() + 2,
-                max(1.0, rect.width() - 4),
-                reflection_height
-            ),
-            max(1, radius - 2),
-            max(1, radius - 2)
+        GlassPanel.draw_surface(
+            painter,
+            rect,
+            radius=radius
         )
 
     # ==============================================================
@@ -637,8 +721,7 @@ class RotaryCyclePanel(GlassPanel):
         self._draw_glass_surface(
             painter,
             rect,
-            radius=16,
-            strong=False
+            radius=9
         )
 
         left = rect.left() + 15
@@ -681,7 +764,7 @@ class RotaryCyclePanel(GlassPanel):
 
         total_text = (
             f"{round(self._display_total):,}"
-            if self._has_dataset
+            if (self._has_dataset or self._resetting)
             else "--"
         )
 
@@ -735,7 +818,7 @@ class RotaryCyclePanel(GlassPanel):
 
         percentage_text = (
             f"{self._display_fraction * 100.0:.1f}%"
-            if self._has_dataset
+            if (self._has_dataset or self._resetting)
             else "--"
         )
 
@@ -768,7 +851,7 @@ class RotaryCyclePanel(GlassPanel):
         painter.setBrush(QColor(7, 21, 35, 110))
         painter.drawRoundedRect(bar_rect, 3, 3)
 
-        if self._has_dataset:
+        if self._has_dataset or self._resetting:
             fill_width = bar_rect.width() * self._display_fraction
 
             if fill_width > 0:
@@ -938,7 +1021,7 @@ class RotaryCyclePanel(GlassPanel):
                 y2 = center_y - inner_radius * math.sin(angle)
 
                 tick_active = (
-                    self._has_dataset
+                    (self._has_dataset or self._resetting)
                     and fraction <= self._display_fraction
                 )
 
@@ -961,7 +1044,7 @@ class RotaryCyclePanel(GlassPanel):
                 )
 
             # ACTIVE ARC
-            if self._has_dataset:
+            if self._has_dataset or self._resetting:
                 progress_gradient = QLinearGradient(
                     arc_rect.topLeft(),
                     arc_rect.bottomRight()
@@ -1079,7 +1162,7 @@ class RotaryCyclePanel(GlassPanel):
 
             cycle_text = (
                 f"{round(self._display_cycle):,}"
-                if self._has_dataset
+                if (self._has_dataset or self._resetting)
                 else "--"
             )
 
@@ -1101,14 +1184,14 @@ class RotaryCyclePanel(GlassPanel):
             )
 
             minimum_text = (
-                str(self.minimum_cycle)
-                if self._has_dataset
+                f"{round(self._display_minimum):,}"
+                if (self._has_dataset or self._resetting)
                 else "--"
             )
 
             maximum_text = (
-                str(self.maximum_cycle)
-                if self._has_dataset
+                f"{round(self._display_maximum):,}"
+                if (self._has_dataset or self._resetting)
                 else "--"
             )
 
