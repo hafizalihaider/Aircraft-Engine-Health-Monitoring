@@ -6,7 +6,7 @@ from PySide6.QtCore import (
     QPropertyAnimation, QEasingCurve, QVariantAnimation
 )
 from PySide6.QtGui import (
-    QColor, QPainter, QPen, QPainterPath, QFont
+    QColor, QPainter, QPen, QPainterPath, QFont, QTextCharFormat, QTextCursor
 )
 from PySide6.QtWidgets import (
     QWidget, QFrame, QVBoxLayout, QHBoxLayout, QLabel, QGridLayout,
@@ -2171,7 +2171,15 @@ class SensorValuesPanel(GlassPanel):
 
 
 class PythonConsolePanel(GlassPanel):
-    """Read-only diagnostic event log, not a Python REPL."""
+    """Read-only, color-coded runtime console."""
+
+    LEVEL_COLORS = {
+        "INFO": "#65D9FF",
+        "SUCCESS": "#65D6A3",
+        "WARNING": "#F4BD65",
+        "ERROR": "#FF788B",
+        "DEBUG": "#8294AA",
+    }
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -2180,38 +2188,138 @@ class PythonConsolePanel(GlassPanel):
         layout.setContentsMargins(12, 10, 12, 10)
         layout.setSpacing(7)
 
-        layout.addLayout(
+        header_row = QHBoxLayout()
+        header_row.setContentsMargins(0, 0, 0, 0)
+        header_row.setSpacing(8)
+
+        header_row.addLayout(
             make_panel_heading(
-                "SYSTEM EVENT LOG",
-                "SYSTEM ACTIVITY & DIAGNOSTICS"
-            )
+                "PYTHON CONSOLE",
+                "RUNTIME OUTPUT & DIAGNOSTICS"
+            ),
+            1
         )
+
+        self.clear_button = QPushButton("CLEAR")
+        self.clear_button.setCursor(
+            Qt.CursorShape.PointingHandCursor
+        )
+        self.clear_button.setFixedSize(54, 23)
+        self.clear_button.setToolTip("Clear console output")
+        self.clear_button.setStyleSheet(
+            "QPushButton{"
+            "color:#BBD3E2;"
+            "background:rgba(35,72,96,90);"
+            "border:1px solid rgba(125,185,215,75);"
+            "border-radius:6px;"
+            "padding:2px 7px;"
+            "font-size:8px;"
+            "font-weight:800;"
+            "letter-spacing:.4px;"
+            "}"
+            "QPushButton:hover{"
+            "color:#F2FAFF;"
+            "background:rgba(48,112,143,145);"
+            "border-color:rgba(105,210,240,145);"
+            "}"
+            "QPushButton:pressed{"
+            "background:rgba(25,82,112,180);"
+            "}"
+        )
+        self.clear_button.clicked.connect(self.clear_output)
+
+        header_row.addWidget(
+            self.clear_button,
+            0,
+            Qt.AlignmentFlag.AlignTop
+        )
+
+        layout.addLayout(header_row)
 
         self.output = QPlainTextEdit()
         self.output.setReadOnly(True)
-        self.output.setMaximumBlockCount(180)
+        self.output.setUndoRedoEnabled(False)
+        self.output.setMaximumBlockCount(500)
+        self.output.setLineWrapMode(
+            QPlainTextEdit.LineWrapMode.WidgetWidth
+        )
         self.output.setPlaceholderText(
-            "System events appear here."
+            "Waiting for application output..."
         )
         self.output.setStyleSheet(
             "QPlainTextEdit{"
-            "color:#B9E7C8;"
-            "background:rgba(2,12,23,170);"
+            "color:#D5E5EF;"
+            "background:rgba(2,12,23,155);"
             "border:1px solid rgba(130,190,220,65);"
-            "border-radius:7px;"
-            "padding:7px;"
-            "font:10px Consolas;"
+            "border-radius:8px;"
+            "padding:8px;"
+            "selection-background-color:rgba(65,155,190,130);"
+            "font:10px 'Consolas';"
+            "}"
+            "QScrollBar:vertical{"
+            "width:6px;"
+            "background:transparent;"
+            "margin:3px 1px 3px 1px;"
+            "}"
+            "QScrollBar::handle:vertical{"
+            "background:rgba(105,175,205,115);"
+            "border-radius:3px;"
+            "min-height:22px;"
+            "}"
+            "QScrollBar::handle:vertical:hover{"
+            "background:rgba(105,205,230,180);"
+            "}"
+            "QScrollBar::add-line:vertical,"
+            "QScrollBar::sub-line:vertical{"
+            "height:0px;"
             "}"
         )
 
         layout.addWidget(self.output, 1)
         self.setMinimumHeight(170)
 
+    def clear_output(self):
+        self.output.clear()
+
     def append_output(self, message, level="INFO"):
-        stamp = QDateTime.currentDateTime().toString("HH:mm:ss")
-        self.output.appendPlainText(
-            f"[{stamp}] [{str(level).upper()}] {message}"
+        level_text = str(level).strip().upper() or "INFO"
+
+        if level_text == "WARN":
+            level_text = "WARNING"
+        elif level_text in ("FATAL", "CRITICAL"):
+            level_text = "ERROR"
+
+        color = self.LEVEL_COLORS.get(
+            level_text, "#AFC3D5"
         )
+
+        stamp = QDateTime.currentDateTime().toString("HH:mm:ss")
+
+        cursor = self.output.textCursor()
+        cursor.movePosition(QTextCursor.MoveOperation.End)
+
+        if self.output.document().blockCount() > 0:
+            cursor.insertBlock()
+
+        timestamp_format = QTextCharFormat()
+        timestamp_format.setForeground(QColor("#71899D"))
+
+        level_format = QTextCharFormat()
+        level_format.setForeground(QColor(color))
+        level_format.setFontWeight(QFont.Weight.Bold)
+
+        message_format = QTextCharFormat()
+        message_format.setForeground(QColor("#D5E5EF"))
+
+        cursor.insertText(f"[{stamp}] ", timestamp_format)
+        cursor.insertText(
+            f"[{level_text:<7}] ",
+            level_format
+        )
+        cursor.insertText(str(message), message_format)
+
+        self.output.setTextCursor(cursor)
+        self.output.ensureCursorVisible()
 
 
 class DashboardPanel(QWidget):
