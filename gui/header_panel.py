@@ -9,7 +9,7 @@ from PySide6.QtCore import (
     QEasingCurve,
     QByteArray,
 )
-from PySide6.QtGui import QPainter, QPixmap
+from PySide6.QtGui import QPainter, QPixmap, QPen, QColor
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QHBoxLayout,
@@ -17,10 +17,56 @@ from PySide6.QtWidgets import (
     QLabel,
     QGraphicsOpacityEffect,
     QSizePolicy,
+    QWidget,
 )
 
 from gui.glass_effect import GlassPanel
 
+
+class CircularLoadingIndicator(QWidget):
+    """Compact animated circular indicator for startup diagnostics."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+
+        self.setFixedSize(16, 16)
+        self.angle = 0
+        self.running = False
+
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self._rotate)
+
+    def start(self):
+        self.running = True
+        self.timer.start(45)
+        self.show()
+        self.update()
+
+    def stop(self):
+        self.running = False
+        self.timer.stop()
+        self.hide()
+        self.update()
+
+    def _rotate(self):
+        self.angle = (self.angle + 18) % 360
+        self.update()
+
+    def paintEvent(self, event):
+        if not self.running:
+            return
+
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+
+        pen = QPen(QColor("#55D9FF"))
+        pen.setWidth(2)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+
+        painter.setPen(pen)
+        painter.drawArc(2, 2, 12, 12, self.angle * 16, 245 * 16)
+
+        painter.end()
 
 class HeaderPanel(GlassPanel):
     """Application header with context indicators and system status."""
@@ -226,27 +272,33 @@ class HeaderPanel(GlassPanel):
             alignment=Qt.AlignmentFlag.AlignCenter,
         )
 
+
         # =====================================================
-        # SYSTEM STATUS
+        # SYSTEM STATUS AND DIAGNOSTICS
         # =====================================================
         status_layout = QHBoxLayout()
         status_layout.setContentsMargins(0, 0, 0, 0)
         status_layout.setSpacing(7)
         status_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
+        self.loading_indicator = CircularLoadingIndicator(self)
+
         self.dot = QLabel("●")
-        self.dot.setFixedWidth(15)
+        self.dot.setFixedWidth(13)
         self.dot.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
-        self.status_label = QLabel("SYSTEM OFFLINE")
+        self.status_label = QLabel("SYSTEM CHECKING")
         self.status_label.setAlignment(Qt.AlignmentFlag.AlignVCenter)
 
         self.status_label.setStyleSheet(
-            self._status_stylesheet("#FF8585")
+            self._status_stylesheet("#55D9FF")
         )
 
+        status_layout.addWidget(self.loading_indicator)
         status_layout.addWidget(self.dot)
         status_layout.addWidget(self.status_label)
+
+        self.component_status_labels = {}
 
         # =====================================================
         # RIGHT SIDE
@@ -284,7 +336,7 @@ class HeaderPanel(GlassPanel):
         # Initial state remains OFFLINE until MainWindow
         # explicitly confirms application health.
         self.update_clock()
-        self.set_system_status(False)
+        self.set_system_checking()
 
     # =====================================================
     # BRAND ICON WITH FALLBACK
@@ -595,17 +647,38 @@ class HeaderPanel(GlassPanel):
             }}
         """
 
+
+    # =====================================================
+    # SYSTEM CHECKING
+    # =====================================================
+    def set_system_checking(self):
+        """Show startup checking state with an animated spinner."""
+
+        self.online = False
+        self.dot_color = "#55D9FF"
+
+        self.status_label.setText("SYSTEM CHECKING")
+        self.status_label.setStyleSheet(
+            self._status_stylesheet("#55D9FF")
+        )
+
+        self.loading_indicator.start()
+
+        self.blink_visible = True
+        self.blink_status()
+
     # =====================================================
     # SYSTEM STATUS
     # =====================================================
     def set_system_status(self, online):
         """
-        Update the status indicator.
+        Set the overall system state.
 
-        The caller must determine actual subsystem health.
-        This method does not independently assume the system is healthy.
+        The caller must determine actual application health.
         """
+
         self.online = bool(online)
+        self.loading_indicator.stop()
 
         if self.online:
             self.status_label.setText("SYSTEM ONLINE")
@@ -613,13 +686,32 @@ class HeaderPanel(GlassPanel):
                 self._status_stylesheet("#65E5A7")
             )
             self.dot_color = "#39E879"
-        else:
-            self.status_label.setText("SYSTEM OFFLINE")
-            self.status_label.setStyleSheet(
-                self._status_stylesheet("#FF8585")
-            )
-            self.dot_color = "#FF4545"
 
+        else:
+            self.status_label.setText("SYSTEM ERROR")
+            self.status_label.setStyleSheet(
+                self._status_stylesheet("#FF5555")
+            )
+            self.dot_color = "#FF3030"
+
+        self.blink_visible = True
+        self.blink_status()
+
+    # =====================================================
+    # SYSTEM ERROR
+    # =====================================================
+    def set_system_error(self):
+        """Show an explicit red system error state."""
+
+        self.online = False
+        self.loading_indicator.stop()
+
+        self.status_label.setText("✕ SYSTEM ERROR")
+        self.status_label.setStyleSheet(
+            self._status_stylesheet("#FF4545")
+        )
+
+        self.dot_color = "#FF3030"
         self.blink_visible = True
         self.blink_status()
 
@@ -645,6 +737,7 @@ class HeaderPanel(GlassPanel):
                 border: none;
             }}
         """)
+
 
     # =====================================================
     # PAINT EVENT
