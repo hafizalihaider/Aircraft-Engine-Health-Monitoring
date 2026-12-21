@@ -2170,6 +2170,7 @@ class SensorValuesPanel(GlassPanel):
                 label.set_animated_value(None)
 
 
+
 class PythonConsolePanel(GlassPanel):
     """Read-only, color-coded runtime console."""
 
@@ -2246,6 +2247,7 @@ class PythonConsolePanel(GlassPanel):
         self.output.setPlaceholderText(
             "Waiting for application output..."
         )
+
         self.output.setStyleSheet(
             "QPlainTextEdit{"
             "color:#D5E5EF;"
@@ -2256,29 +2258,61 @@ class PythonConsolePanel(GlassPanel):
             "selection-background-color:rgba(65,155,190,130);"
             "font:10px 'Consolas';"
             "}"
+
             "QScrollBar:vertical{"
-            "width:6px;"
-            "background:transparent;"
-            "margin:3px 1px 3px 1px;"
+            "width:10px;"
+            "background:rgba(8,25,39,90);"
+            "border:none;"
+            "border-radius:5px;"
+            "margin:5px 3px 5px 3px;"
             "}"
+
             "QScrollBar::handle:vertical{"
-            "background:rgba(105,175,205,115);"
-            "border-radius:3px;"
-            "min-height:22px;"
+            "background:rgba(91,166,199,155);"
+            "border:1px solid rgba(130,205,230,65);"
+            "border-radius:4px;"
+            "min-height:32px;"
+            "margin:1px;"
             "}"
+
             "QScrollBar::handle:vertical:hover{"
-            "background:rgba(105,205,230,180);"
+            "background:rgba(85,205,235,220);"
+            "border-color:rgba(145,230,250,150);"
             "}"
+
+            "QScrollBar::handle:vertical:pressed{"
+            "background:rgba(65,175,215,245);"
+            "}"
+
             "QScrollBar::add-line:vertical,"
             "QScrollBar::sub-line:vertical{"
             "height:0px;"
+            "border:none;"
+            "background:none;"
             "}"
+
+            "QScrollBar::add-page:vertical,"
+            "QScrollBar::sub-page:vertical{"
+            "background:transparent;"
+            "}"
+        )
+
+        # Smooth automatic scrolling animation.
+        self._scroll_animation = QPropertyAnimation(
+            self.output.verticalScrollBar(),
+            b"value",
+            self
+        )
+        self._scroll_animation.setDuration(220)
+        self._scroll_animation.setEasingCurve(
+            QEasingCurve.Type.OutCubic
         )
 
         layout.addWidget(self.output, 1)
         self.setMinimumHeight(170)
 
     def clear_output(self):
+        self._scroll_animation.stop()
         self.output.clear()
 
     def append_output(self, message, level="INFO"):
@@ -2319,7 +2353,18 @@ class PythonConsolePanel(GlassPanel):
         cursor.insertText(str(message), message_format)
 
         self.output.setTextCursor(cursor)
-        self.output.ensureCursorVisible()
+
+        # Animate movement to the latest console entry.
+        scrollbar = self.output.verticalScrollBar()
+
+        self._scroll_animation.stop()
+        self._scroll_animation.setStartValue(
+            scrollbar.value()
+        )
+        self._scroll_animation.setEndValue(
+            scrollbar.maximum()
+        )
+        self._scroll_animation.start()
 
 
 class DashboardPanel(QWidget):
