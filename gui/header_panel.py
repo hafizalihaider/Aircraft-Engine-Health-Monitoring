@@ -1039,16 +1039,41 @@ class HeaderPanel(GlassPanel):
     # OVERALL STATUS SYNCHRONIZATION
     # =====================================================
     def _update_overall_status(self):
+        """
+        Overall status represents application availability.
+
+        ERROR:
+            At least one subsystem has a confirmed failure.
+
+        CHECKING:
+            Every subsystem is still unchecked.
+
+        ONLINE:
+            No subsystem has a confirmed failure.
+            Individual subsystems may still be CHECKING.
+        """
+
         states = list(self.component_statuses.values())
 
         if self._forced_error or "error" in states:
             self._show_error_status()
 
-        elif all(state == "ready" for state in states):
-            self._show_online_status()
+        elif all(state == "checking" for state in states):
+            self._show_checking_status()
 
         else:
-            self._show_checking_status()
+            self._show_online_status()
+
+
+    def set_system_status(self, online=None):
+        """
+        Compatibility method.
+
+        The overall state is derived from component states.
+        The supplied Boolean must never overwrite those states.
+        """
+
+        self._update_overall_status()
 
     # =====================================================
     # SHOW CHECKING
