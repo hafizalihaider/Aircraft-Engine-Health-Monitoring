@@ -35,6 +35,7 @@ from main import (
     drain_startup_issues,
     is_database_available,
     get_database_error,
+    get_runtime_health_report,
 )
 
 
@@ -42,13 +43,9 @@ class MainWindow(QMainWindow):
     """
     Main application window.
 
-    Startup failures are reported through the existing glass
-    notification system. A missing database, dataset, or model
-    must not be mistaken for a healthy application.
-
-    Prediction display and database persistence are treated as
-    separate operations: a valid prediction remains visible even
-    when saving its history record fails.
+    Dataset, analysis, and prediction history are monitored
+    independently. A failure in one subsystem does not
+    automatically mark the other subsystems as failed.
     """
 
     def __init__(self):
@@ -69,23 +66,54 @@ class MainWindow(QMainWindow):
         try:
             self.startup_issues = drain_startup_issues() or []
         except Exception as error:
-            self.startup_issues.append(
-                f"Could not retrieve startup diagnostics: {error}"
-            )
+            self.startup_issues.append({
+                "component": "Startup diagnostics",
+                "message": str(error),
+            })
+
+        try:
+            self.runtime_health = get_runtime_health_report()
+        except Exception as error:
+            self.runtime_health = {
+                "database": False,
+                "datasets": False,
+                "models": False,
+                "analysis": False,
+                "history": False,
+                "online": False,
+                "datasets_by_subset": {},
+                "models_by_subset": {},
+                "analysis_by_subset": {},
+            }
+
+            self.startup_issues.append({
+                "component": "Runtime health",
+                "message": str(error),
+            })
 
         try:
             self.database_available = bool(
                 is_database_available()
             )
-        except Exception as error:
+        except Exception:
             self.database_available = False
-            self.startup_issues.append(
-                f"Database availability check failed: {error}"
-            )
 
-        self.runtime_online = (
-            self.database_available
-            and not self.startup_issues
+        self.dataset_state = (
+            "ready"
+            if self.runtime_health.get("datasets", False)
+            else "error"
+        )
+
+        self.analysis_state = (
+            "ready"
+            if self.runtime_health.get("analysis", False)
+            else "error"
+        )
+
+        self.history_state = (
+            "ready"
+            if self.database_available
+            else "error"
         )
 
         # -----------------------------------------------------
@@ -108,21 +136,105 @@ class MainWindow(QMainWindow):
             self.dashboard_page
         )
 
-        self.header.set_system_status(
-            self.runtime_online
-        )
+        self._synchronize_header_health()
 
         self.dashboard.log_message(
             "Aircraft Health Monitoring System initialized. "
             "Select a dataset to begin."
         )
 
-        # Notifications are scheduled only after the complete
-        # window and its notification host have been constructed.
         QTimer.singleShot(
             0,
             self._display_startup_notifications,
         )
+
+    # =========================================================
+    # HEALTH MANAGEMENT
+    # =========================================================
+
+    def _set_component_health(
+        self,
+        component,
+        state,
+        detail=None,
+    ):
+        """Update one component and recalculate overall status."""
+
+        state = str(state).lower()
+
+        if component == "dataset":
+            self.dataset_state = state
+
+        elif component == "analysis":
+            self.analysis_state = state
+
+        elif component == "history":
+            self.history_state = state
+
+        else:
+            raise ValueError(
+                f"Unknown health component: {component}"
+            )
+
+        self.header.set_component_status(
+            component,
+            state,
+            detail,
+        )
+
+        self._update_overall_system_status()
+
+    def _update_overall_system_status(self):
+        """
+        Overall status is online only when all three
+        operational subsystems are ready.
+        """
+
+        all_ready = (
+            self.dataset_state == "ready"
+            and self.analysis_state == "ready"
+            and self.history_state == "ready"
+        )
+
+        self.header.set_system_status(all_ready)
+
+    def _synchronize_header_health(self):
+        """Apply the initial runtime health report to the header."""
+
+        self.header.set_component_status(
+            "dataset",
+            self.dataset_state,
+        )
+
+        self.header.set_component_status(
+            "analysis",
+            self.analysis_state,
+        )
+
+        self.header.set_component_status(
+            "history",
+            self.history_state,
+        )
+
+        self._update_overall_system_status()
+
+    def _get_subset_health(self, component, subset):
+        """Read the actual startup result for a specific subset."""
+
+        mapping_key = {
+            "dataset": "datasets_by_subset",
+            "analysis": "analysis_by_subset",
+        }.get(component)
+
+        if mapping_key is None:
+            return None
+
+        results = self.runtime_health.get(
+            mapping_key,
+            {},
+        )
+
+        return results.get(subset)
 
     # =========================================================
     # STARTUP DIAGNOSTICS
@@ -131,11 +243,21 @@ class MainWindow(QMainWindow):
     def _display_startup_notifications(self):
         """Display startup issues after the GUI event loop starts."""
 
-        if not self.startup_issues:
-            return
-
         for issue in self.startup_issues:
-            message = str(issue).strip()
+            if isinstance(issue, dict):
+                component = issue.get(
+                    "component",
+                    "Startup",
+                )
+                detail = issue.get(
+                    "message",
+                    str(issue),
+                )
+                message = f"{component}: {detail}"
+            else:
+                message = str(issue)
+
+            message = message.strip()
 
             if not message:
                 continue
@@ -188,8 +310,6 @@ class MainWindow(QMainWindow):
         message,
         notification_type="warning",
     ):
-        """Central notification entry point."""
-
         show_glass_notification(
             self,
             title,
@@ -398,6 +518,7 @@ class MainWindow(QMainWindow):
             1,
             2,
         )
+
         content_grid.addWidget(
             self.console_panel,
             1,
@@ -415,16 +536,18 @@ class MainWindow(QMainWindow):
     # =========================================================
 
     def _connect_signals(self):
-
         self.selection_panel.subset_changed.connect(
             self.load_engine_catalog
         )
+
         self.selection_panel.analyze_requested.connect(
             self.analyze_engine
         )
+
         self.selection_panel.reset_requested.connect(
             self.reset_selection
         )
+
         self.selection_panel.history_requested.connect(
             self.open_history
         )
@@ -436,18 +559,23 @@ class MainWindow(QMainWindow):
         self.history_panel.refresh_requested.connect(
             self.refresh_history
         )
+
         self.history_panel.back_requested.connect(
             self.open_dashboard
         )
+
         self.history_panel.export_notification_requested.connect(
             self._show_history_export_notification
         )
+
         self.history_panel.import_records_requested.connect(
             self._import_history_records
         )
+
         self.history_panel.delete_records_requested.connect(
             self._delete_history_records
         )
+
         self.history_panel.delete_all_requested.connect(
             self._delete_all_history_records
         )
@@ -513,6 +641,7 @@ class MainWindow(QMainWindow):
         self.header.set_selected_dataset(
             self.current_subset
         )
+
         self.header.set_selected_cycle(
             result.get("cycle")
         )
@@ -552,10 +681,9 @@ class MainWindow(QMainWindow):
 
     def load_engine_catalog(self, subset):
         """
-        Load the selected dataset and populate its engine catalog.
+        Load and validate the selected dataset.
 
-        Previous dataset state is invalidated before loading. A
-        failed load must not leave an older dataset selectable.
+        A failed dataset load does not change history health.
         """
 
         self.current_subset = ""
@@ -566,6 +694,18 @@ class MainWindow(QMainWindow):
         self.header.set_selected_cycle(None)
 
         self._clear_analysis()
+
+        self._set_component_health(
+            "dataset",
+            "checking",
+            f"Validating {subset} dataset.",
+        )
+
+        self._set_component_health(
+            "analysis",
+            "idle",
+            "Analysis has not been run for the selected dataset.",
+        )
 
         try:
             dataframe = load_dataset(subset)
@@ -589,15 +729,41 @@ class MainWindow(QMainWindow):
 
             self.header.set_selected_dataset(subset)
 
+            self._set_component_health(
+                "dataset",
+                "ready",
+                f"{subset}: {len(engine_ids)} engines loaded.",
+            )
+
+            # Startup validation already deserialized the model
+            # and executed a sample prediction for each valid subset.
+            analysis_ready = self._get_subset_health(
+                "analysis",
+                subset,
+            )
+
+            if analysis_ready is True:
+                self._set_component_health(
+                    "analysis",
+                    "ready",
+                    f"{subset} model passed startup inference validation.",
+                )
+            elif analysis_ready is False:
+                self._set_component_health(
+                    "analysis",
+                    "error",
+                    f"{subset} model failed startup inference validation.",
+                )
+            else:
+                self._set_component_health(
+                    "analysis",
+                    "idle",
+                    "No successful inference validation is available.",
+                )
+
             self.dashboard.log_message(
                 f"Loaded dataset {subset}: "
                 f"{len(engine_ids)} engines available."
-            )
-
-            # Dataset loading does not prove that the complete
-            # application is healthy. Keep aggregate startup status.
-            self.header.set_system_status(
-                self.runtime_online
             )
 
         except Exception as error:
@@ -611,7 +777,18 @@ class MainWindow(QMainWindow):
             )
 
             self.header.clear_context()
-            self.header.set_system_status(False)
+
+            self._set_component_health(
+                "dataset",
+                "error",
+                str(error),
+            )
+
+            self._set_component_health(
+                "analysis",
+                "error",
+                "Analysis cannot run because the selected dataset failed to load.",
+            )
 
             self.dashboard.log_message(
                 f"Dataset {subset} could not be loaded: {error}",
@@ -634,10 +811,9 @@ class MainWindow(QMainWindow):
         engine_id_text,
     ):
         """
-        Validate the requested engine and run its prediction.
+        Run engine prediction and update analysis health.
 
-        A prediction is displayed even if saving its history record
-        fails. Persistence failure is reported separately.
+        History persistence is evaluated independently.
         """
 
         if (
@@ -698,6 +874,12 @@ class MainWindow(QMainWindow):
             )
             return
 
+        self._set_component_health(
+            "analysis",
+            "checking",
+            f"Running prediction for engine {unit_id}.",
+        )
+
         try:
             self.dashboard.log_message(
                 f"Starting analysis for {subset}, "
@@ -713,15 +895,16 @@ class MainWindow(QMainWindow):
             self.current_subset = subset
             self.current_unit_id = unit_id
 
-            # Render the prediction before handling persistence.
             self._apply_result(result)
 
             self.application_stack.setCurrentWidget(
                 self.dashboard_page
             )
 
-            self.header.set_system_status(
-                self.runtime_online
+            self._set_component_health(
+                "analysis",
+                "ready",
+                f"Prediction completed for engine {unit_id}.",
             )
 
             self.dashboard.log_message(
@@ -740,7 +923,15 @@ class MainWindow(QMainWindow):
                     "automatically saved to the database."
                 )
 
+                self.refresh_history()
+
             elif persistence_error:
+                self._set_component_health(
+                    "history",
+                    "error",
+                    persistence_error,
+                )
+
                 self.dashboard.log_message(
                     "Prediction generated successfully, "
                     f"but history could not be saved: {persistence_error}",
@@ -755,18 +946,20 @@ class MainWindow(QMainWindow):
                     "warning",
                 )
 
-            elif not self.database_available:
-                self._notify_database_unavailable()
-
-            self.refresh_history()
+            else:
+                self.refresh_history()
 
         except Exception as error:
+            self._set_component_health(
+                "analysis",
+                "error",
+                str(error),
+            )
+
             self.dashboard.log_message(
                 f"Analysis failed: {error}",
                 "ERROR",
             )
-
-            self.header.set_system_status(False)
 
             self._show_notification(
                 "Analysis Failed",
@@ -782,7 +975,7 @@ class MainWindow(QMainWindow):
         """
         Recalculate the current engine at a different cycle.
 
-        Cycle updates do not create new prediction-history records.
+        Cycle updates do not create new history records.
         """
 
         if (
@@ -791,6 +984,12 @@ class MainWindow(QMainWindow):
             or not self.current_subset
         ):
             return
+
+        self._set_component_health(
+            "analysis",
+            "checking",
+            f"Recalculating prediction at cycle {cycle}.",
+        )
 
         try:
             result = predict_engine(
@@ -802,12 +1001,24 @@ class MainWindow(QMainWindow):
 
             self._apply_result(result)
 
+            self._set_component_health(
+                "analysis",
+                "ready",
+                f"Prediction updated at cycle {cycle}.",
+            )
+
             self.dashboard.log_message(
                 f"Updated engine {self.current_unit_id} "
                 f"to cycle {cycle}."
             )
 
         except Exception as error:
+            self._set_component_health(
+                "analysis",
+                "error",
+                str(error),
+            )
+
             self.dashboard.log_message(
                 f"Cycle update failed: {error}",
                 "ERROR",
@@ -835,9 +1046,9 @@ class MainWindow(QMainWindow):
 
     def reset_selection(self):
         """
-        Reset dataset selection, engine selection, and analysis.
+        Reset selected dataset and analysis.
 
-        Prediction history is not deleted by this operation.
+        Prediction history is not deleted.
         """
 
         self.selection_panel.reset_panel()
@@ -848,6 +1059,18 @@ class MainWindow(QMainWindow):
         self.header.clear_context()
 
         self._clear_analysis()
+
+        self._set_component_health(
+            "dataset",
+            "idle",
+            "No dataset is currently selected.",
+        )
+
+        self._set_component_health(
+            "analysis",
+            "idle",
+            "No engine analysis is currently active.",
+        )
 
         self.application_stack.setCurrentWidget(
             self.dashboard_page
@@ -884,17 +1107,21 @@ class MainWindow(QMainWindow):
 
     def refresh_history(self):
         """
-        Reload prediction history.
+        Query prediction history and update history health.
 
-        Database failures do not terminate the application or
-        overwrite the existing database.
+        A successful database health check alone is not enough:
+        the actual history query must also succeed.
         """
 
         try:
+            self.database_available = bool(
+                is_database_available()
+            )
+
             if not self.database_available:
-                self.history_panel.set_records([])
-                self._notify_database_unavailable()
-                return
+                raise RuntimeError(
+                    "The prediction history database is unavailable."
+                )
 
             records = get_prediction_history(limit=100)
 
@@ -903,8 +1130,25 @@ class MainWindow(QMainWindow):
             )
 
             self._history_error_notified = False
+            self._database_error_notified = False
+
+            self._set_component_health(
+                "history",
+                "ready",
+                "Prediction history query completed successfully.",
+            )
 
         except Exception as error:
+            self.database_available = False
+
+            self.history_panel.set_records([])
+
+            self._set_component_health(
+                "history",
+                "error",
+                str(error),
+            )
+
             self.dashboard.log_message(
                 f"History loading failed: {error}",
                 "ERROR",
@@ -927,15 +1171,17 @@ class MainWindow(QMainWindow):
     # =========================================================
 
     def _import_history_records(self, records):
-        if not self.database_available:
-            self._notify_database_unavailable()
-            return
-
         try:
+            if not is_database_available():
+                raise RuntimeError(
+                    "Prediction history database is unavailable."
+                )
+
             imported_count = import_prediction_records(
                 records
             )
 
+            self.database_available = True
             self.refresh_history()
 
             self.dashboard.log_message(
@@ -951,6 +1197,14 @@ class MainWindow(QMainWindow):
             )
 
         except Exception as error:
+            self.database_available = False
+
+            self._set_component_health(
+                "history",
+                "error",
+                str(error),
+            )
+
             self.dashboard.log_message(
                 f"Prediction history import failed: {error}",
                 "ERROR",
@@ -967,15 +1221,17 @@ class MainWindow(QMainWindow):
     # =========================================================
 
     def _delete_history_records(self, record_ids):
-        if not self.database_available:
-            self._notify_database_unavailable()
-            return
-
         try:
+            if not is_database_available():
+                raise RuntimeError(
+                    "Prediction history database is unavailable."
+                )
+
             deleted_count = delete_prediction_records(
                 record_ids
             )
 
+            self.database_available = True
             self.refresh_history()
 
             if deleted_count:
@@ -1000,6 +1256,14 @@ class MainWindow(QMainWindow):
                 )
 
         except Exception as error:
+            self.database_available = False
+
+            self._set_component_health(
+                "history",
+                "error",
+                str(error),
+            )
+
             self.dashboard.log_message(
                 f"Prediction history deletion failed: {error}",
                 "ERROR",
@@ -1016,13 +1280,15 @@ class MainWindow(QMainWindow):
     # =========================================================
 
     def _delete_all_history_records(self):
-        if not self.database_available:
-            self._notify_database_unavailable()
-            return
-
         try:
+            if not is_database_available():
+                raise RuntimeError(
+                    "Prediction history database is unavailable."
+                )
+
             deleted_count = delete_all_prediction_records()
 
+            self.database_available = True
             self.refresh_history()
 
             self.dashboard.log_message(
@@ -1038,6 +1304,14 @@ class MainWindow(QMainWindow):
             )
 
         except Exception as error:
+            self.database_available = False
+
+            self._set_component_health(
+                "history",
+                "error",
+                str(error),
+            )
+
             self.dashboard.log_message(
                 f"Deleting all prediction history failed: {error}",
                 "ERROR",

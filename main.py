@@ -35,12 +35,22 @@ database_path = project_dir / "database" / "prediction_history.db"
 
 maintenance_manager = MaintenanceManager()
 
-# Database is deliberately NOT initialized during module import.
 database = None
 database_error = None
 
-# Startup problems are retained until the GUI is ready to display them.
 startup_issues = []
+
+runtime_health_report = {
+    "database": False,
+    "datasets": False,
+    "models": False,
+    "analysis": False,
+    "history": False,
+    "online": False,
+    "datasets_by_subset": {},
+    "models_by_subset": {},
+    "analysis_by_subset": {},
+}
 
 logger = logging.getLogger("AircraftEngineHealthMonitoring")
 
@@ -50,39 +60,63 @@ logger = logging.getLogger("AircraftEngineHealthMonitoring")
 # ============================================================
 
 def add_startup_issue(component, message):
-    """Store a startup issue for later display inside the GUI."""
+    """Store a startup issue for later GUI notification."""
+
     issue = {
         "component": str(component),
         "message": str(message),
     }
 
     startup_issues.append(issue)
-    logger.error("%s: %s", issue["component"], issue["message"])
+
+    logger.error(
+        "%s: %s",
+        issue["component"],
+        issue["message"],
+    )
 
 
 def drain_startup_issues():
-    """
-    Return startup issues and clear the queue.
+    """Return queued startup issues and clear the queue."""
 
-    The GUI should call this after its notification system is ready.
-    """
     issues = startup_issues.copy()
     startup_issues.clear()
+
     return issues
 
 
 def get_database_error():
-    """Return the database initialization error, if any."""
+    """Return the database initialization error."""
+
     return database_error
 
 
+def get_runtime_health_report():
+    """Return a copy of the latest actual subsystem health report."""
+
+    return {
+        **runtime_health_report,
+        "datasets_by_subset": dict(
+            runtime_health_report["datasets_by_subset"]
+        ),
+        "models_by_subset": dict(
+            runtime_health_report["models_by_subset"]
+        ),
+        "analysis_by_subset": dict(
+            runtime_health_report["analysis_by_subset"]
+        ),
+    }
+
+
 def is_database_available():
-    """Check whether the database is initialized and healthy."""
+    """Check whether the initialized database is still healthy."""
+
     if database is None:
         return False
 
     try:
-        return database.health_check()
+        return bool(database.health_check())
+
     except Exception:
         logger.exception("Database health check failed.")
         return False
@@ -93,7 +127,8 @@ def is_database_available():
 # ============================================================
 
 def is_git_lfs_pointer(path):
-    """Detect an unhydrated Git LFS pointer instead of a real asset."""
+    """Detect an unhydrated Git LFS pointer."""
+
     try:
         if not path.is_file():
             return False
@@ -110,9 +145,12 @@ def is_git_lfs_pointer(path):
 
 
 def validate_asset_file(path, component):
-    """Validate that an asset exists and is not an LFS pointer."""
+    """Verify that an asset exists and contains actual file data."""
+
     if not path.is_file():
-        raise FileNotFoundError(f"{component} file not found: {path}")
+        raise FileNotFoundError(
+            f"{component} file not found: {path}"
+        )
 
     if is_git_lfs_pointer(path):
         raise RuntimeError(
@@ -121,7 +159,9 @@ def validate_asset_file(path, component):
         )
 
     if path.stat().st_size == 0:
-        raise ValueError(f"{component} file is empty: {path}")
+        raise ValueError(
+            f"{component} file is empty: {path}"
+        )
 
 
 # ============================================================
@@ -132,8 +172,9 @@ def initialize_database():
     """
     Initialize the existing production database.
 
-    Production startup must never silently create a replacement database.
+    Never silently create a replacement production database.
     """
+
     global database
     global database_error
 
@@ -151,7 +192,10 @@ def initialize_database():
                 "The prediction history database failed its health check."
             )
 
-        logger.info("Prediction history database initialized successfully.")
+        logger.info(
+            "Prediction history database initialized successfully."
+        )
+
         return True
 
     except Exception as exc:
@@ -159,84 +203,11 @@ def initialize_database():
         database_error = exc
 
         add_startup_issue(
-            "Database",
+            "History",
             f"Prediction history is unavailable. {exc}",
         )
 
         return False
-
-
-# ============================================================
-# STARTUP ASSET CHECKS
-# ============================================================
-
-def check_dataset_assets():
-    """Check whether all four required test datasets are available."""
-    available = True
-
-    for subset in subsets:
-        path = dataset_dir / f"test_{subset}.txt"
-
-        try:
-            validate_asset_file(path, f"{subset} dataset")
-        except Exception as exc:
-            available = False
-            add_startup_issue(f"{subset} dataset", str(exc))
-
-    return available
-
-
-def check_model_assets():
-    """
-    Check that each subset has exactly one available model file.
-
-    Model files are not loaded here because the random forest models
-    can be large. Actual model deserialization happens when needed.
-    """
-    available = True
-
-    for subset in subsets:
-        candidates = [
-            model_dir / f"{subset}_capped125_random_forest.joblib",
-            model_dir / f"{subset}_capped125_linear_regression.joblib",
-        ]
-
-        existing = [path for path in candidates if path.is_file()]
-
-        try:
-            if len(existing) != 1:
-                raise RuntimeError(
-                    f"Expected exactly one model for {subset}; "
-                    f"found {len(existing)}: "
-                    f"{[path.name for path in existing]}"
-                )
-
-            validate_asset_file(existing[0], f"{subset} model")
-
-        except Exception as exc:
-            available = False
-            add_startup_issue(f"{subset} model", str(exc))
-
-    return available
-
-
-def initialize_runtime():
-    """
-    Check application subsystems without preventing GUI startup.
-
-    Returns a health report. Recoverable failures are queued for
-    notification after the main window is ready.
-    """
-    database_ok = initialize_database()
-    datasets_ok = check_dataset_assets()
-    models_ok = check_model_assets()
-
-    return {
-        "database": database_ok,
-        "datasets": datasets_ok,
-        "models": models_ok,
-        "online": database_ok and datasets_ok and models_ok,
-    }
 
 
 # ============================================================
@@ -245,15 +216,21 @@ def initialize_runtime():
 
 def load_dataset(subset):
     """Load and validate one CMAPSS test dataset."""
+
     if subset not in subsets:
-        raise ValueError(f"Invalid dataset subset: {subset}")
+        raise ValueError(
+            f"Invalid dataset subset: {subset}"
+        )
 
     import numpy as np
     import pandas as pd
 
     path = dataset_dir / f"test_{subset}.txt"
 
-    validate_asset_file(path, f"{subset} dataset")
+    validate_asset_file(
+        path,
+        f"{subset} dataset",
+    )
 
     df = pd.read_csv(
         path,
@@ -263,7 +240,9 @@ def load_dataset(subset):
     )
 
     if df.empty:
-        raise ValueError(f"Dataset is empty: {path}")
+        raise ValueError(
+            f"Dataset is empty: {path}"
+        )
 
     if list(df.columns) != columns:
         raise ValueError(
@@ -271,7 +250,10 @@ def load_dataset(subset):
         )
 
     for column in columns:
-        df[column] = pd.to_numeric(df[column], errors="raise")
+        df[column] = pd.to_numeric(
+            df[column],
+            errors="raise",
+        )
 
     values = df[columns].to_numpy(dtype=float)
 
@@ -281,12 +263,18 @@ def load_dataset(subset):
         )
 
     if (df["unit_id"] <= 0).any():
-        raise ValueError("Dataset contains invalid engine IDs.")
+        raise ValueError(
+            "Dataset contains invalid engine IDs."
+        )
 
     if (df["cycle"] <= 0).any():
-        raise ValueError("Dataset contains invalid cycle numbers.")
+        raise ValueError(
+            "Dataset contains invalid cycle numbers."
+        )
 
-    if df.duplicated(subset=["unit_id", "cycle"]).any():
+    if df.duplicated(
+        subset=["unit_id", "cycle"]
+    ).any():
         raise ValueError(
             "Dataset contains duplicate engine-cycle records."
         )
@@ -296,26 +284,32 @@ def load_dataset(subset):
 
 def get_engine_catalog():
     """Return all available (subset, engine ID) pairs."""
+
     catalog = []
 
     for subset in subsets:
         df = load_dataset(subset)
 
         for unit_id in sorted(df["unit_id"].unique()):
-            catalog.append((subset, int(unit_id)))
+            catalog.append(
+                (subset, int(unit_id))
+            )
 
     return catalog
 
 
 def load_engine(df, unit_id):
     """Construct an Engine object from its dataset records."""
+
     engine_data = (
         df[df["unit_id"] == unit_id]
         .sort_values("cycle")
     )
 
     if engine_data.empty:
-        raise ValueError(f"Engine {unit_id} not found in dataset.")
+        raise ValueError(
+            f"Engine {unit_id} not found in dataset."
+        )
 
     engine = Engine(int(unit_id))
 
@@ -336,9 +330,12 @@ def load_engine(df, unit_id):
 # ============================================================
 
 def load_predictor(subset):
-    """Load and validate the model associated with a dataset subset."""
+    """Deserialize and validate the model for a dataset subset."""
+
     if subset not in subsets:
-        raise ValueError(f"Invalid dataset subset: {subset}")
+        raise ValueError(
+            f"Invalid dataset subset: {subset}"
+        )
 
     import joblib
 
@@ -347,10 +344,17 @@ def load_predictor(subset):
         model_dir / f"{subset}_capped125_linear_regression.joblib",
     ]
 
-    existing = [path for path in candidates if path.is_file()]
+    existing = [
+        path
+        for path in candidates
+        if path.is_file()
+    ]
 
     if len(existing) != 1:
-        found = [path.name for path in existing]
+        found = [
+            path.name
+            for path in existing
+        ]
 
         raise RuntimeError(
             f"Expected exactly one selected model for {subset}. "
@@ -358,40 +362,252 @@ def load_predictor(subset):
         )
 
     model_path = existing[0]
-    validate_asset_file(model_path, f"{subset} model")
+
+    validate_asset_file(
+        model_path,
+        f"{subset} model",
+    )
 
     predictor = joblib.load(model_path)
 
     if not isinstance(predictor, RULPredictor):
-        raise TypeError(f"Invalid model format: {subset}")
+        raise TypeError(
+            f"Invalid model format: {subset}"
+        )
 
     return predictor
+
+
+# ============================================================
+# REAL STARTUP DATASET CHECKS
+# ============================================================
+
+def check_dataset_assets():
+    """
+    Load and validate every required dataset.
+
+    File existence alone does not qualify as dataset readiness.
+    """
+
+    results = {}
+
+    for subset in subsets:
+        try:
+            dataframe = load_dataset(subset)
+
+            if dataframe.empty:
+                raise ValueError(
+                    f"{subset} contains no engine records."
+                )
+
+            results[subset] = True
+
+            logger.info(
+                "%s dataset validation passed: %s records.",
+                subset,
+                len(dataframe),
+            )
+
+        except Exception as exc:
+            results[subset] = False
+
+            add_startup_issue(
+                f"{subset} dataset",
+                str(exc),
+            )
+
+    return results
+
+
+# ============================================================
+# REAL STARTUP MODEL AND ANALYSIS CHECKS
+# ============================================================
+
+def check_model_assets(dataset_results):
+    """
+    Deserialize every selected model.
+
+    When its dataset is valid, also execute a real sample prediction.
+    A model file existing on disk is not sufficient for readiness.
+    """
+
+    model_results = {}
+    analysis_results = {}
+
+    for subset in subsets:
+        predictor = None
+
+        try:
+            predictor = load_predictor(subset)
+
+            model_results[subset] = True
+
+            logger.info(
+                "%s model deserialization passed.",
+                subset,
+            )
+
+        except Exception as exc:
+            model_results[subset] = False
+            analysis_results[subset] = False
+
+            add_startup_issue(
+                f"{subset} model",
+                str(exc),
+            )
+
+            continue
+
+        if not dataset_results.get(subset, False):
+            analysis_results[subset] = False
+            continue
+
+        try:
+            dataframe = load_dataset(subset)
+
+            sample_features = dataframe[
+                feature_columns
+            ].iloc[[0]]
+
+            prediction = predictor.predict(
+                sample_features
+            )
+
+            if len(prediction) != 1:
+                raise ValueError(
+                    f"{subset} model returned an invalid "
+                    "number of prediction results."
+                )
+
+            predicted_value = float(prediction[0])
+
+            if not math.isfinite(predicted_value):
+                raise ValueError(
+                    f"{subset} model returned a non-finite "
+                    "sample prediction."
+                )
+
+            analysis_results[subset] = True
+
+            logger.info(
+                "%s analysis validation passed. "
+                "Sample prediction: %.4f",
+                subset,
+                predicted_value,
+            )
+
+        except Exception as exc:
+            analysis_results[subset] = False
+
+            add_startup_issue(
+                f"{subset} analysis",
+                str(exc),
+            )
+
+    return model_results, analysis_results
+
+
+# ============================================================
+# RUNTIME HEALTH INITIALIZATION
+# ============================================================
+
+def initialize_runtime():
+    """
+    Initialize and test application subsystems independently.
+
+    Failures are retained for GUI notification. They do not prevent
+    the dashboard from opening.
+    """
+
+    global runtime_health_report
+
+    database_ok = initialize_database()
+
+    dataset_results = check_dataset_assets()
+
+    model_results, analysis_results = check_model_assets(
+        dataset_results
+    )
+
+    datasets_ok = (
+        bool(dataset_results)
+        and all(dataset_results.values())
+    )
+
+    models_ok = (
+        bool(model_results)
+        and all(model_results.values())
+    )
+
+    analysis_ok = (
+        bool(analysis_results)
+        and all(analysis_results.values())
+    )
+
+    history_ok = database_ok
+
+    online = (
+        database_ok
+        and datasets_ok
+        and analysis_ok
+    )
+
+    runtime_health_report = {
+        "database": database_ok,
+        "datasets": datasets_ok,
+        "models": models_ok,
+        "analysis": analysis_ok,
+        "history": history_ok,
+        "online": online,
+        "datasets_by_subset": dict(dataset_results),
+        "models_by_subset": dict(model_results),
+        "analysis_by_subset": dict(analysis_results),
+    }
+
+    logger.info(
+        "Runtime health report: %s",
+        runtime_health_report,
+    )
+
+    return get_runtime_health_report()
 
 
 # ============================================================
 # ENGINE RUL PREDICTION
 # ============================================================
 
-def predict_engine(subset, unit_id, selected_cycle=None, save=False):
+def predict_engine(
+    subset,
+    unit_id,
+    selected_cycle=None,
+    save=False,
+):
     """
     Predict engine RUL and optionally save the prediction.
 
-    Prediction and history persistence are independent:
-    a database failure does not discard a successful prediction.
+    Prediction and history persistence are independent.
+    A database failure does not discard a valid prediction.
     """
-    import pandas as pd
 
     if subset not in subsets:
-        raise ValueError("Invalid dataset subset.")
+        raise ValueError(
+            "Invalid dataset subset."
+        )
 
     if isinstance(unit_id, bool) or not isinstance(unit_id, int):
-        raise TypeError("Engine ID must be an integer.")
+        raise TypeError(
+            "Engine ID must be an integer."
+        )
 
     if unit_id <= 0:
-        raise ValueError("Engine ID must be positive.")
+        raise ValueError(
+            "Engine ID must be positive."
+        )
 
     if not isinstance(save, bool):
-        raise TypeError("Save must be a boolean.")
+        raise TypeError(
+            "Save must be a boolean."
+        )
 
     df = load_dataset(subset)
 
@@ -407,16 +623,22 @@ def predict_engine(subset, unit_id, selected_cycle=None, save=False):
         )
 
     if selected_cycle is None:
-        selected_cycle = int(engine_data["cycle"].iloc[-1])
+        selected_cycle = int(
+            engine_data["cycle"].iloc[-1]
+        )
 
     if (
         isinstance(selected_cycle, bool)
         or not isinstance(selected_cycle, int)
     ):
-        raise TypeError("Selected cycle must be an integer.")
+        raise TypeError(
+            "Selected cycle must be an integer."
+        )
 
     if selected_cycle <= 0:
-        raise ValueError("Selected cycle must be positive.")
+        raise ValueError(
+            "Selected cycle must be positive."
+        )
 
     selected_data = engine_data[
         engine_data["cycle"] == selected_cycle
@@ -433,17 +655,24 @@ def predict_engine(subset, unit_id, selected_cycle=None, save=False):
     ].copy()
 
     selected_row = selected_data.iloc[0]
+
     features = selected_data[feature_columns]
 
     predictor = load_predictor(subset)
-    predicted_rul = float(predictor.predict(features)[0])
+
+    predicted_rul = float(
+        predictor.predict(features)[0]
+    )
 
     if not math.isfinite(predicted_rul):
         raise ValueError(
             "Model generated a NaN or infinite RUL prediction."
         )
 
-    predicted_rul = max(0.0, min(predicted_rul, 125.0))
+    predicted_rul = max(
+        0.0,
+        min(predicted_rul, 125.0),
+    )
 
     engine = Engine(unit_id)
 
@@ -457,6 +686,7 @@ def predict_engine(subset, unit_id, selected_cycle=None, save=False):
         engine.add_cycle(cycle)
 
     health_monitor = HealthMonitor(engine)
+
     health_status = health_monitor.get_health_status()
 
     maintenance = maintenance_manager.get_recommendation(
@@ -464,11 +694,17 @@ def predict_engine(subset, unit_id, selected_cycle=None, save=False):
     )
 
     sensor_values = dict(
-        zip(sensor_columns, selected_row[sensor_columns].tolist())
+        zip(
+            sensor_columns,
+            selected_row[sensor_columns].tolist(),
+        )
     )
 
     operating_settings = dict(
-        zip(setting_columns, selected_row[setting_columns].tolist())
+        zip(
+            setting_columns,
+            selected_row[setting_columns].tolist(),
+        )
     )
 
     sensor_history = history_df[
@@ -484,6 +720,7 @@ def predict_engine(subset, unit_id, selected_cycle=None, save=False):
                 "Prediction was calculated, but history could not "
                 "be saved because the database is unavailable."
             )
+
         else:
             try:
                 record_id = database.save_prediction(
@@ -509,7 +746,9 @@ def predict_engine(subset, unit_id, selected_cycle=None, save=False):
         "subset": subset,
         "unit_id": unit_id,
         "cycle": selected_cycle,
-        "max_cycle": int(engine_data["cycle"].max()),
+        "max_cycle": int(
+            engine_data["cycle"].max()
+        ),
         "predicted_rul": predicted_rul,
         "health_status": health_status,
         "maintenance_status": maintenance["status"],
@@ -527,7 +766,8 @@ def predict_engine(subset, unit_id, selected_cycle=None, save=False):
 # ============================================================
 
 def _require_database():
-    """Raise a clear error when history operations are unavailable."""
+    """Require a healthy initialized database for history operations."""
+
     if database is None:
         raise RuntimeError(
             "Prediction history is unavailable because the "
@@ -564,40 +804,45 @@ def delete_all_prediction_records():
 
 def launch_application():
     """
-    Start Qt first, then initialize recoverable application services.
+    Start Qt and initialize recoverable application services.
 
-    Missing datasets, models, or database files should not prevent
-    the main window from opening.
+    Dataset, model, and database failures must not prevent the
+    application window from opening.
     """
+
     from PySide6.QtWidgets import QApplication
 
     from gui.main_window import MainWindow
 
     app = QApplication(sys.argv)
-    app.setApplicationName("Aircraft Engine Health Monitoring System")
+
+    app.setApplicationName(
+        "Aircraft Engine Health Monitoring System"
+    )
 
     try:
         initialize_runtime()
+
     except Exception as exc:
-        # A subsystem initialization bug should not prevent the GUI
-        # from opening if the Qt runtime is still operational.
         add_startup_issue(
             "Application startup",
             f"An unexpected startup error occurred: {exc}",
         )
 
-        logger.exception("Unexpected runtime initialization failure.")
+        logger.exception(
+            "Unexpected runtime initialization failure."
+        )
 
     try:
         window = MainWindow()
         window.show()
 
-        # MainWindow integration will drain and display these issues
-        # using the existing GlassNotification component.
         sys.exit(app.exec())
 
     except Exception:
-        logger.exception("The main window could not be initialized.")
+        logger.exception(
+            "The main window could not be initialized."
+        )
         raise
 
 
