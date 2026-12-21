@@ -9,10 +9,7 @@ from PySide6.QtCore import (
     QEasingCurve,
     QByteArray,
 )
-from PySide6.QtGui import (
-    QPainter,
-    QPixmap,
-)
+from PySide6.QtGui import QPainter, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QHBoxLayout,
@@ -20,20 +17,21 @@ from PySide6.QtWidgets import (
     QLabel,
     QGraphicsOpacityEffect,
     QSizePolicy,
-    QWidget,
 )
 
 from gui.glass_effect import GlassPanel
 
 
 class HeaderPanel(GlassPanel):
+    """Application header with context indicators and system status."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
 
-        self.online = True
+        # Never assume the application is healthy during construction.
+        self.online = False
         self.blink_visible = True
-        self.dot_color = "#39E879"
+        self.dot_color = "#FF4545"
 
         self.context_values = {}
         self.context_icons = {}
@@ -47,8 +45,7 @@ class HeaderPanel(GlassPanel):
         main_layout.setSpacing(16)
 
         # =====================================================
-        # AIRCRAFT ENGINE BRAND ICON
-        # Load existing aircraft logo from project assets.
+        # AIRCRAFT BRAND ICON
         # =====================================================
         self.brand_icon = QLabel()
         self.brand_icon.setFixedSize(48, 48)
@@ -61,30 +58,7 @@ class HeaderPanel(GlassPanel):
             / "aircraft_logo.jpg"
         )
 
-        aircraft_pixmap = QPixmap(str(logo_path))
-
-        if aircraft_pixmap.isNull():
-            raise FileNotFoundError(
-                f"Aircraft logo not found or could not be loaded: "
-                f"{logo_path}"
-            )
-
-        self.brand_icon.setPixmap(
-            aircraft_pixmap.scaled(
-                44,
-                44,
-                Qt.AspectRatioMode.KeepAspectRatio,
-                Qt.TransformationMode.SmoothTransformation,
-            )
-        )
-
-        self.brand_icon.setStyleSheet("""
-            QLabel {
-                background: transparent;
-                border: none;
-                padding:;
-            }
-        """)
+        self._load_brand_icon(logo_path)
 
         # =====================================================
         # TITLE AND SUBTITLE
@@ -129,7 +103,7 @@ class HeaderPanel(GlassPanel):
         title_layout.addWidget(self.subtitle_label)
 
         # =====================================================
-        # DATASET INDICATOR
+        # DATASET, ENGINE AND CYCLE INDICATORS
         # =====================================================
         (
             self.dataset_caption,
@@ -137,28 +111,18 @@ class HeaderPanel(GlassPanel):
             self.dataset_label,
         ) = self._create_context_item("DATASET", "dataset")
 
-        # =====================================================
-        # ENGINE INDICATOR
-        # =====================================================
         (
             self.engine_caption,
             self.engine_icon,
             self.engine_label,
         ) = self._create_context_item("ENGINE", "engine")
 
-        # =====================================================
-        # CYCLE INDICATOR
-        # =====================================================
         (
             self.cycle_caption,
             self.cycle_icon,
             self.cycle_label,
         ) = self._create_context_item("CYCLE", "cycle")
 
-        # =====================================================
-        # CONTEXT INDICATORS
-        # Three equally sized columns
-        # =====================================================
         context_layout = QHBoxLayout()
         context_layout.setContentsMargins(0, 0, 0, 0)
         context_layout.setSpacing(8)
@@ -192,13 +156,11 @@ class HeaderPanel(GlassPanel):
 
         # =====================================================
         # DATE AND TIME
-        # Dedicated QWidget prevents QLabel layout geometry
-        # from interfering with the clock labels.
         # =====================================================
-        datetime_container = QWidget()
+        datetime_container = QLabel()
         datetime_container.setFixedSize(230, 58)
         datetime_container.setStyleSheet("""
-            QWidget {
+            QLabel {
                 background: transparent;
                 border: none;
             }
@@ -236,7 +198,6 @@ class HeaderPanel(GlassPanel):
                 font-family: "Segoe UI";
                 font-size: 10px;
                 font-weight: 700;
-                letter-spacing: 0px;
                 background: transparent;
                 border: none;
                 padding: 0px;
@@ -249,7 +210,6 @@ class HeaderPanel(GlassPanel):
                 font-family: "Segoe UI";
                 font-size: 16px;
                 font-weight: 800;
-                letter-spacing: 0px;
                 background: transparent;
                 border: none;
                 padding: 2px 0px;
@@ -272,19 +232,14 @@ class HeaderPanel(GlassPanel):
         status_layout = QHBoxLayout()
         status_layout.setContentsMargins(0, 0, 0, 0)
         status_layout.setSpacing(7)
-
-        status_layout.setAlignment(
-            Qt.AlignmentFlag.AlignCenter
-        )
+        status_layout.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         self.dot = QLabel("●")
         self.dot.setFixedWidth(15)
         self.dot.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         self.status_label = QLabel("SYSTEM OFFLINE")
-        self.status_label.setAlignment(
-            Qt.AlignmentFlag.AlignVCenter
-        )
+        self.status_label.setAlignment(Qt.AlignmentFlag.AlignVCenter)
 
         self.status_label.setStyleSheet(
             self._status_stylesheet("#FF8585")
@@ -299,10 +254,7 @@ class HeaderPanel(GlassPanel):
         right_layout = QHBoxLayout()
         right_layout.setContentsMargins(0, 0, 0, 0)
         right_layout.setSpacing(8)
-
-        right_layout.setAlignment(
-            Qt.AlignmentFlag.AlignVCenter
-        )
+        right_layout.setAlignment(Qt.AlignmentFlag.AlignVCenter)
 
         right_layout.addWidget(datetime_container)
         right_layout.addLayout(status_layout)
@@ -329,44 +281,78 @@ class HeaderPanel(GlassPanel):
         self.blink_timer.timeout.connect(self.blink_status)
         self.blink_timer.start(550)
 
-        # =====================================================
-        # INITIAL STATE
-        # =====================================================
+        # Initial state remains OFFLINE until MainWindow
+        # explicitly confirms application health.
         self.update_clock()
         self.set_system_status(False)
 
-        # Preserve existing initial online behavior.
-        self.update_clock()
-        self.set_system_status(True)
+    # =====================================================
+    # BRAND ICON WITH FALLBACK
+    # =====================================================
+    def _load_brand_icon(self, logo_path):
+        """Load the logo or display a fallback aircraft symbol."""
 
-    # =============================================================
+        try:
+            if logo_path.is_file():
+                pixmap = QPixmap(str(logo_path))
+
+                if not pixmap.isNull():
+                    self.brand_icon.setPixmap(
+                        pixmap.scaled(
+                            44,
+                            44,
+                            Qt.AspectRatioMode.KeepAspectRatio,
+                            Qt.TransformationMode.SmoothTransformation,
+                        )
+                    )
+                    self.brand_icon.setStyleSheet("""
+                        QLabel {
+                            background: transparent;
+                            border: none;
+                            padding: 0px;
+                        }
+                    """)
+                    return
+
+        except Exception:
+            pass
+
+        # Missing or invalid logo must not prevent GUI startup.
+        self.brand_icon.setText("✈")
+        self.brand_icon.setStyleSheet("""
+            QLabel {
+                color: #55D9FF;
+                font-family: "Segoe UI Symbol";
+                font-size: 34px;
+                font-weight: 700;
+                background: transparent;
+                border: none;
+                padding: 0px;
+            }
+        """)
+
+    # =====================================================
     # CONTEXT ICON DEFINITIONS
-    # =============================================================
+    # =====================================================
     @staticmethod
     def _context_icon_svg(icon_type):
-
         icons = {
-
             "dataset": """
                 <svg xmlns="http://www.w3.org/2000/svg"
                      viewBox="0 0 24 24">
                     <ellipse cx="12" cy="5" rx="8.5" ry="3"
-                             fill="none"
-                             stroke="#55D9FF"
+                             fill="none" stroke="#55D9FF"
                              stroke-width="1.8"/>
                     <path d="M3.5 5v7c0 1.7 3.8 3 8.5 3
                              s8.5-1.3 8.5-3V5"
-                          fill="none"
-                          stroke="#55D9FF"
+                          fill="none" stroke="#55D9FF"
                           stroke-width="1.8"/>
                     <path d="M3.5 12v7c0 1.7 3.8 3 8.5 3
                              s8.5-1.3 8.5-3v-7"
-                          fill="none"
-                          stroke="#55D9FF"
+                          fill="none" stroke="#55D9FF"
                           stroke-width="1.8"/>
                 </svg>
             """,
-
             "engine": """
                 <svg xmlns="http://www.w3.org/2000/svg"
                      viewBox="0 0 24 24">
@@ -375,32 +361,27 @@ class HeaderPanel(GlassPanel):
                              M16.3 16.3l2.1 2.1
                              M18.4 5.6l-2.1 2.1
                              M7.7 16.3l-2.1 2.1"
-                          stroke="#55D9FF"
-                          stroke-width="1.8"
+                          stroke="#55D9FF" stroke-width="1.8"
                           stroke-linecap="round"/>
                     <circle cx="12" cy="12" r="6"
-                            fill="none"
-                            stroke="#55D9FF"
+                            fill="none" stroke="#55D9FF"
                             stroke-width="1.8"/>
                     <circle cx="12" cy="12" r="2"
                             fill="#55D9FF"/>
                 </svg>
             """,
-
             "cycle": """
                 <svg xmlns="http://www.w3.org/2000/svg"
                      viewBox="0 0 24 24">
                     <path d="M20 7v5h-5M4 17v-5h5"
-                          fill="none"
-                          stroke="#55D9FF"
+                          fill="none" stroke="#55D9FF"
                           stroke-width="1.8"
                           stroke-linecap="round"
                           stroke-linejoin="round"/>
                     <path d="M5.5 9a7 7 0 0 1 12-2
                              L20 12M4 12l2.5 5a7 7 0 0 0
                              12-2"
-                          fill="none"
-                          stroke="#55D9FF"
+                          fill="none" stroke="#55D9FF"
                           stroke-width="1.8"
                           stroke-linecap="round"
                           stroke-linejoin="round"/>
@@ -410,11 +391,10 @@ class HeaderPanel(GlassPanel):
 
         return icons[icon_type]
 
-    # =============================================================
+    # =====================================================
     # CREATE CONTEXT ITEM
-    # =============================================================
+    # =====================================================
     def _create_context_item(self, caption_text, key):
-
         caption = QLabel(caption_text)
         caption.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
@@ -435,26 +415,24 @@ class HeaderPanel(GlassPanel):
         icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         svg_renderer = QSvgRenderer(
-            QByteArray(
-                self._context_icon_svg(key).encode("utf-8")
-            )
+            QByteArray(self._context_icon_svg(key).encode("utf-8"))
         )
 
         icon_pixmap = QPixmap(17, 17)
         icon_pixmap.fill(Qt.GlobalColor.transparent)
 
-        painter = QPainter(icon_pixmap)
-        painter.setRenderHint(
-            QPainter.RenderHint.Antialiasing
-        )
-        svg_renderer.render(painter)
-        painter.end()
+        if svg_renderer.isValid():
+            painter = QPainter(icon_pixmap)
+            painter.setRenderHint(
+                QPainter.RenderHint.Antialiasing
+            )
+            svg_renderer.render(painter)
+            painter.end()
 
         icon.setPixmap(icon_pixmap)
 
         value = QLabel("—")
         value.setAlignment(Qt.AlignmentFlag.AlignCenter)
-
         value.setSizePolicy(
             QSizePolicy.Policy.Preferred,
             QSizePolicy.Policy.Preferred,
@@ -485,10 +463,7 @@ class HeaderPanel(GlassPanel):
         animation.setDuration(380)
         animation.setStartValue(0.30)
         animation.setEndValue(1.0)
-
-        animation.setEasingCurve(
-            QEasingCurve.Type.OutCubic
-        )
+        animation.setEasingCurve(QEasingCurve.Type.OutCubic)
 
         self.context_icons[key] = icon
         self.context_values[key] = value
@@ -496,12 +471,11 @@ class HeaderPanel(GlassPanel):
 
         return caption, icon, value
 
-    # =============================================================
+    # =====================================================
     # CONTEXT COLUMN
-    # =============================================================
+    # =====================================================
     @staticmethod
     def _context_column(caption, icon, value):
-
         column = QVBoxLayout()
         column.setContentsMargins(0, 0, 0, 0)
         column.setSpacing(5)
@@ -509,10 +483,7 @@ class HeaderPanel(GlassPanel):
         value_row = QHBoxLayout()
         value_row.setContentsMargins(0, 0, 0, 0)
         value_row.setSpacing(6)
-
-        value_row.setAlignment(
-            Qt.AlignmentFlag.AlignCenter
-        )
+        value_row.setAlignment(Qt.AlignmentFlag.AlignCenter)
 
         value_row.addWidget(icon)
         value_row.addWidget(value)
@@ -521,21 +492,15 @@ class HeaderPanel(GlassPanel):
             caption,
             alignment=Qt.AlignmentFlag.AlignCenter,
         )
-
         column.addLayout(value_row)
 
         return column
 
-    # =============================================================
+    # =====================================================
     # CONTEXT VALUE UPDATE
-    # =============================================================
+    # =====================================================
     def _set_context_value(self, key, value):
-
-        value = (
-            str(value).strip()
-            if value is not None
-            else ""
-        )
+        value = str(value).strip() if value is not None else ""
 
         empty_values = {
             "",
@@ -564,17 +529,16 @@ class HeaderPanel(GlassPanel):
         animation.stop()
         animation.start()
 
-    # =============================================================
+    # =====================================================
     # PUBLIC DATASET METHOD
-    # =============================================================
+    # =====================================================
     def set_selected_dataset(self, dataset):
         self._set_context_value("dataset", dataset)
 
-    # =============================================================
+    # =====================================================
     # PUBLIC ENGINE METHOD
-    # =============================================================
+    # =====================================================
     def set_selected_engine(self, engine_id):
-
         engine_id = (
             str(engine_id).strip()
             if engine_id is not None
@@ -586,26 +550,24 @@ class HeaderPanel(GlassPanel):
 
         self._set_context_value("engine", engine_id)
 
-    # =============================================================
+    # =====================================================
     # PUBLIC CYCLE METHOD
-    # =============================================================
+    # =====================================================
     def set_selected_cycle(self, cycle):
         self._set_context_value("cycle", cycle)
 
-    # =============================================================
+    # =====================================================
     # CLEAR CONTEXT
-    # =============================================================
+    # =====================================================
     def clear_context(self):
-
         self.set_selected_dataset(None)
         self.set_selected_engine(None)
         self.set_selected_cycle(None)
 
-    # =============================================================
+    # =====================================================
     # CLOCK UPDATE
-    # =============================================================
+    # =====================================================
     def update_clock(self):
-
         now = QDateTime.currentDateTime()
 
         self.date_label.setText(
@@ -616,12 +578,11 @@ class HeaderPanel(GlassPanel):
             now.toString("hh:mm:ss AP")
         )
 
-    # =============================================================
+    # =====================================================
     # STATUS STYLE
-    # =============================================================
+    # =====================================================
     @staticmethod
     def _status_stylesheet(color):
-
         return f"""
             QLabel {{
                 color: {color};
@@ -634,11 +595,16 @@ class HeaderPanel(GlassPanel):
             }}
         """
 
-    # =============================================================
+    # =====================================================
     # SYSTEM STATUS
-    # =============================================================
+    # =====================================================
     def set_system_status(self, online):
+        """
+        Update the status indicator.
 
+        The caller must determine actual subsystem health.
+        This method does not independently assume the system is healthy.
+        """
         self.online = bool(online)
 
         if self.online:
@@ -647,7 +613,6 @@ class HeaderPanel(GlassPanel):
                 self._status_stylesheet("#65E5A7")
             )
             self.dot_color = "#39E879"
-
         else:
             self.status_label.setText("SYSTEM OFFLINE")
             self.status_label.setStyleSheet(
@@ -658,11 +623,10 @@ class HeaderPanel(GlassPanel):
         self.blink_visible = True
         self.blink_status()
 
-    # =============================================================
+    # =====================================================
     # STATUS BLINKING
-    # =============================================================
+    # =====================================================
     def blink_status(self):
-
         self.blink_visible = not self.blink_visible
 
         color = (
@@ -682,8 +646,8 @@ class HeaderPanel(GlassPanel):
             }}
         """)
 
-    # =============================================================
+    # =====================================================
     # PAINT EVENT
-    # =============================================================
+    # =====================================================
     def paintEvent(self, event):
         super().paintEvent(event)

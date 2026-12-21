@@ -1,5 +1,5 @@
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
     QMainWindow,
     QVBoxLayout,
@@ -32,25 +32,74 @@ from main import (
     import_prediction_records,
     delete_prediction_records,
     delete_all_prediction_records,
+    drain_startup_issues,
+    is_database_available,
+    get_database_error,
 )
 
 
 class MainWindow(QMainWindow):
+    """
+    Main application window.
+
+    Startup failures are reported through the existing glass
+    notification system. A missing database, dataset, or model
+    must not be mistaken for a healthy application.
+
+    Prediction display and database persistence are treated as
+    separate operations: a valid prediction remains visible even
+    when saving its history record fails.
+    """
 
     def __init__(self):
         super().__init__()
 
-        self.setWindowTitle(
-            "Aircraft Health Monitoring System"
-        )
+        self.setWindowTitle("Aircraft Health Monitoring System")
         self.resize(1440, 900)
         self.setMinimumSize(1180, 700)
 
-        # Dataset and analysis state.
+        # -----------------------------------------------------
+        # APPLICATION HEALTH
+        # -----------------------------------------------------
+
+        self.startup_issues = []
+        self._history_error_notified = False
+        self._database_error_notified = False
+
+        try:
+            self.startup_issues = drain_startup_issues() or []
+        except Exception as error:
+            self.startup_issues.append(
+                f"Could not retrieve startup diagnostics: {error}"
+            )
+
+        try:
+            self.database_available = bool(
+                is_database_available()
+            )
+        except Exception as error:
+            self.database_available = False
+            self.startup_issues.append(
+                f"Database availability check failed: {error}"
+            )
+
+        self.runtime_online = (
+            self.database_available
+            and not self.startup_issues
+        )
+
+        # -----------------------------------------------------
+        # ANALYSIS STATE
+        # -----------------------------------------------------
+
         self.engine_ids = set()
         self.current_subset = ""
         self.current_unit_id = None
         self.current_result = None
+
+        # -----------------------------------------------------
+        # BUILD APPLICATION
+        # -----------------------------------------------------
 
         self._build_application()
         self._connect_signals()
@@ -59,9 +108,93 @@ class MainWindow(QMainWindow):
             self.dashboard_page
         )
 
+        self.header.set_system_status(
+            self.runtime_online
+        )
+
         self.dashboard.log_message(
             "Aircraft Health Monitoring System initialized. "
             "Select a dataset to begin."
+        )
+
+        # Notifications are scheduled only after the complete
+        # window and its notification host have been constructed.
+        QTimer.singleShot(
+            0,
+            self._display_startup_notifications,
+        )
+
+    # =========================================================
+    # STARTUP DIAGNOSTICS
+    # =========================================================
+
+    def _display_startup_notifications(self):
+        """Display startup issues after the GUI event loop starts."""
+
+        if not self.startup_issues:
+            return
+
+        for issue in self.startup_issues:
+            message = str(issue).strip()
+
+            if not message:
+                continue
+
+            self.dashboard.log_message(
+                f"Startup issue: {message}",
+                "ERROR",
+            )
+
+            show_glass_notification(
+                self,
+                "Startup Warning",
+                message,
+                "error",
+            )
+
+        if not self.database_available:
+            self._notify_database_unavailable()
+
+    def _notify_database_unavailable(self):
+        """Report database unavailability without creating a new DB."""
+
+        if self._database_error_notified:
+            return
+
+        self._database_error_notified = True
+
+        try:
+            detail = get_database_error()
+        except Exception:
+            detail = None
+
+        message = (
+            str(detail)
+            if detail
+            else "Prediction history is unavailable because "
+                 "the database could not be initialized."
+        )
+
+        show_glass_notification(
+            self,
+            "Database Offline",
+            message,
+            "error",
+        )
+
+    def _show_notification(
+        self,
+        title,
+        message,
+        notification_type="warning",
+    ):
+        """Central notification entry point."""
+
+        show_glass_notification(
+            self,
+            title,
+            str(message),
+            notification_type,
         )
 
     # =========================================================
@@ -75,9 +208,7 @@ class MainWindow(QMainWindow):
         background_layout = QVBoxLayout(
             self.background_widget
         )
-        background_layout.setContentsMargins(
-            0, 0, 0, 0
-        )
+        background_layout.setContentsMargins(0, 0, 0, 0)
         background_layout.setSpacing(0)
 
         self.application_stack = QStackedWidget()
@@ -88,9 +219,7 @@ class MainWindow(QMainWindow):
             Qt.WidgetAttribute.WA_TranslucentBackground,
             True,
         )
-        self.application_stack.setAutoFillBackground(
-            False
-        )
+        self.application_stack.setAutoFillBackground(False)
         self.application_stack.setStyleSheet("""
             QStackedWidget#applicationStack {
                 background: transparent;
@@ -109,9 +238,7 @@ class MainWindow(QMainWindow):
             Qt.WidgetAttribute.WA_TranslucentBackground,
             True,
         )
-        self.history_panel.setAutoFillBackground(
-            False
-        )
+        self.history_panel.setAutoFillBackground(False)
         self.history_panel.setStyleSheet("""
             PredictionHistoryPanel {
                 background: transparent;
@@ -136,9 +263,7 @@ class MainWindow(QMainWindow):
             Qt.WidgetAttribute.WA_TranslucentBackground,
             True,
         )
-        self.dashboard_page.setAutoFillBackground(
-            False
-        )
+        self.dashboard_page.setAutoFillBackground(False)
         self.dashboard_page.setStyleSheet("""
             QWidget#dashboardPage {
                 background: transparent;
@@ -158,9 +283,7 @@ class MainWindow(QMainWindow):
         main_layout.addWidget(self.header)
 
         content_grid = QGridLayout()
-        content_grid.setContentsMargins(
-            0, 0, 0, 0
-        )
+        content_grid.setContentsMargins(0, 0, 0, 0)
         content_grid.setHorizontalSpacing(6)
         content_grid.setVerticalSpacing(9)
 
@@ -184,12 +307,8 @@ class MainWindow(QMainWindow):
             QSizePolicy.Policy.Expanding,
         )
 
-        left_layout = QVBoxLayout(
-            self.left_column
-        )
-        left_layout.setContentsMargins(
-            0, 0, 0, 0
-        )
+        left_layout = QVBoxLayout(self.left_column)
+        left_layout.setContentsMargins(0, 0, 0, 0)
         left_layout.setSpacing(8)
 
         self.selection_panel = EngineSelectionPanel()
@@ -207,14 +326,8 @@ class MainWindow(QMainWindow):
             QSizePolicy.Policy.Expanding,
         )
 
-        left_layout.addWidget(
-            self.selection_panel,
-            0,
-        )
-        left_layout.addWidget(
-            self.engine_cycle_panel,
-            1,
-        )
+        left_layout.addWidget(self.selection_panel, 0)
+        left_layout.addWidget(self.engine_cycle_panel, 1)
 
         content_grid.addWidget(
             self.left_column,
@@ -252,25 +365,15 @@ class MainWindow(QMainWindow):
             QSizePolicy.Policy.Expanding,
         )
 
-        right_layout = QVBoxLayout(
-            self.right_column
-        )
-        right_layout.setContentsMargins(
-            0, 0, 0, 0
-        )
+        right_layout = QVBoxLayout(self.right_column)
+        right_layout.setContentsMargins(0, 0, 0, 0)
         right_layout.setSpacing(8)
 
         self.rotary_cycle_panel = RotaryCyclePanel()
         self.sensor_values_panel = SensorValuesPanel()
 
-        right_layout.addWidget(
-            self.rotary_cycle_panel,
-            5,
-        )
-        right_layout.addWidget(
-            self.sensor_values_panel,
-            6,
-        )
+        right_layout.addWidget(self.rotary_cycle_panel, 5)
+        right_layout.addWidget(self.sensor_values_panel, 6)
 
         content_grid.addWidget(
             self.right_column,
@@ -301,10 +404,7 @@ class MainWindow(QMainWindow):
             2,
         )
 
-        main_layout.addLayout(
-            content_grid,
-            1,
-        )
+        main_layout.addLayout(content_grid, 1)
 
         self.application_stack.addWidget(
             self.dashboard_page
@@ -316,7 +416,6 @@ class MainWindow(QMainWindow):
 
     def _connect_signals(self):
 
-        # Dataset and engine selection.
         self.selection_panel.subset_changed.connect(
             self.load_engine_catalog
         )
@@ -330,12 +429,10 @@ class MainWindow(QMainWindow):
             self.open_history
         )
 
-        # Engine indicator updates as the user types or selects.
         self.selection_panel.engine_combo.lineEdit().textChanged.connect(
             self.header.set_selected_engine
         )
 
-        # Prediction history.
         self.history_panel.refresh_requested.connect(
             self.refresh_history
         )
@@ -355,12 +452,10 @@ class MainWindow(QMainWindow):
             self._delete_all_history_records
         )
 
-        # Engine visualization.
         self.rotary_cycle_panel.cycle_changed.connect(
             self.change_engine_cycle
         )
 
-        # Console output.
         self.dashboard.message_logged.connect(
             self.console_panel.append_output
         )
@@ -375,8 +470,6 @@ class MainWindow(QMainWindow):
         message,
         notification_type,
     ):
-        """Display a shared application notification."""
-
         show_glass_notification(
             self,
             title,
@@ -389,8 +482,6 @@ class MainWindow(QMainWindow):
     # =========================================================
 
     def _clear_analysis(self):
-        """Clear the currently displayed engine analysis."""
-
         self.current_unit_id = None
         self.current_result = None
 
@@ -410,7 +501,6 @@ class MainWindow(QMainWindow):
 
         self.rotary_cycle_panel.reset()
 
-        # The cycle indicator must not retain an old value.
         self.header.set_selected_cycle(None)
 
         self.application_stack.setCurrentWidget(
@@ -418,11 +508,8 @@ class MainWindow(QMainWindow):
         )
 
     def _apply_result(self, result):
-        """Update dashboard visualizations and header context."""
-
         self.current_result = result
 
-        # Synchronize the header with the active dataset and cycle.
         self.header.set_selected_dataset(
             self.current_subset
         )
@@ -467,15 +554,13 @@ class MainWindow(QMainWindow):
         """
         Load the selected dataset and populate its engine catalog.
 
-        Previous dataset state is invalidated before loading so a
-        failed load cannot leave an older dataset available for
-        analysis or displayed in the header.
+        Previous dataset state is invalidated before loading. A
+        failed load must not leave an older dataset selectable.
         """
 
         self.current_subset = ""
         self.engine_ids.clear()
 
-        # Clear previous header context before loading.
         self.header.set_selected_dataset(None)
         self.header.set_selected_engine(None)
         self.header.set_selected_cycle(None)
@@ -495,7 +580,6 @@ class MainWindow(QMainWindow):
                     f"Dataset {subset} contains no available engine IDs."
                 )
 
-            # Commit the new dataset state only after successful loading.
             self.engine_ids = set(engine_ids)
             self.current_subset = subset
 
@@ -503,7 +587,6 @@ class MainWindow(QMainWindow):
                 engine_ids
             )
 
-            # Update the dataset indicator after successful loading.
             self.header.set_selected_dataset(subset)
 
             self.dashboard.log_message(
@@ -511,11 +594,13 @@ class MainWindow(QMainWindow):
                 f"{len(engine_ids)} engines available."
             )
 
-            self.header.set_system_status(True)
+            # Dataset loading does not prove that the complete
+            # application is healthy. Keep aggregate startup status.
+            self.header.set_system_status(
+                self.runtime_online
+            )
 
         except Exception as error:
-
-            # Keep MainWindow and selection-panel state synchronized.
             self.current_subset = ""
             self.engine_ids.clear()
 
@@ -525,13 +610,18 @@ class MainWindow(QMainWindow):
                 f"Could not load {subset}:\n{error}"
             )
 
-            # Ensure failed loading leaves no stale context.
             self.header.clear_context()
             self.header.set_system_status(False)
 
             self.dashboard.log_message(
                 f"Dataset {subset} could not be loaded: {error}",
                 "ERROR",
+            )
+
+            self._show_notification(
+                "Dataset Loading Failed",
+                str(error),
+                "error",
             )
 
     # =========================================================
@@ -546,14 +636,9 @@ class MainWindow(QMainWindow):
         """
         Validate the requested engine and run its prediction.
 
-        Dataset validation is performed here as well as in the UI.
-        This prevents stale or mismatched selection state from
-        reaching the prediction function.
+        A prediction is displayed even if saving its history record
+        fails. Persistence failure is reported separately.
         """
-
-        # -----------------------------------------------------
-        # DATASET STATE VALIDATION
-        # -----------------------------------------------------
 
         if (
             not self.current_subset
@@ -561,21 +646,15 @@ class MainWindow(QMainWindow):
             or not self.engine_ids
             or not self.selection_panel.dataset_loaded
         ):
-            show_glass_notification(
-                self,
+            self._show_notification(
                 "Dataset Not Loaded",
                 "Load a valid dataset before analyzing an engine.",
                 "warning",
             )
             return
 
-        # -----------------------------------------------------
-        # ENGINE ID VALIDATION
-        # -----------------------------------------------------
-
         if not engine_id_text:
-            show_glass_notification(
-                self,
+            self._show_notification(
                 "Engine Not Selected",
                 "Select an engine ID from the dropdown "
                 "or enter an engine ID.",
@@ -587,8 +666,7 @@ class MainWindow(QMainWindow):
             unit_id = int(engine_id_text)
 
         except (TypeError, ValueError):
-            show_glass_notification(
-                self,
+            self._show_notification(
                 "Invalid Engine ID",
                 "Engine ID must be a whole number.",
                 "warning",
@@ -596,8 +674,7 @@ class MainWindow(QMainWindow):
             return
 
         if unit_id <= 0:
-            show_glass_notification(
-                self,
+            self._show_notification(
                 "Invalid Engine ID",
                 "Engine ID must be a positive integer.",
                 "warning",
@@ -605,7 +682,6 @@ class MainWindow(QMainWindow):
             return
 
         if unit_id not in self.engine_ids:
-
             available = sorted(self.engine_ids)
 
             valid_range = (
@@ -614,18 +690,13 @@ class MainWindow(QMainWindow):
                 else "none"
             )
 
-            show_glass_notification(
-                self,
+            self._show_notification(
                 "Engine ID Not Available",
                 f"Engine {unit_id} is not available in {subset}.\n"
                 f"Available engine ID range: {valid_range}.",
                 "warning",
             )
             return
-
-        # -----------------------------------------------------
-        # RUN PREDICTION
-        # -----------------------------------------------------
 
         try:
             self.dashboard.log_message(
@@ -642,13 +713,16 @@ class MainWindow(QMainWindow):
             self.current_subset = subset
             self.current_unit_id = unit_id
 
+            # Render the prediction before handling persistence.
             self._apply_result(result)
 
             self.application_stack.setCurrentWidget(
                 self.dashboard_page
             )
 
-            self.header.set_system_status(True)
+            self.header.set_system_status(
+                self.runtime_online
+            )
 
             self.dashboard.log_message(
                 f"Analysis completed for {subset}, "
@@ -656,6 +730,9 @@ class MainWindow(QMainWindow):
             )
 
             record_id = result.get("record_id")
+            persistence_error = result.get(
+                "persistence_error"
+            )
 
             if record_id is not None:
                 self.dashboard.log_message(
@@ -663,10 +740,27 @@ class MainWindow(QMainWindow):
                     "automatically saved to the database."
                 )
 
+            elif persistence_error:
+                self.dashboard.log_message(
+                    "Prediction generated successfully, "
+                    f"but history could not be saved: {persistence_error}",
+                    "ERROR",
+                )
+
+                self._show_notification(
+                    "Prediction Not Saved",
+                    "The prediction was generated and displayed, "
+                    "but its history record could not be saved.\n\n"
+                    f"{persistence_error}",
+                    "warning",
+                )
+
+            elif not self.database_available:
+                self._notify_database_unavailable()
+
             self.refresh_history()
 
         except Exception as error:
-
             self.dashboard.log_message(
                 f"Analysis failed: {error}",
                 "ERROR",
@@ -674,8 +768,7 @@ class MainWindow(QMainWindow):
 
             self.header.set_system_status(False)
 
-            show_glass_notification(
-                self,
+            self._show_notification(
                 "Analysis Failed",
                 str(error),
                 "error",
@@ -707,7 +800,6 @@ class MainWindow(QMainWindow):
                 save=False,
             )
 
-            # _apply_result also updates the header cycle indicator.
             self._apply_result(result)
 
             self.dashboard.log_message(
@@ -716,14 +808,12 @@ class MainWindow(QMainWindow):
             )
 
         except Exception as error:
-
             self.dashboard.log_message(
                 f"Cycle update failed: {error}",
                 "ERROR",
             )
 
-            show_glass_notification(
-                self,
+            self._show_notification(
                 "Cycle Update Failed",
                 str(error),
                 "error",
@@ -735,7 +825,6 @@ class MainWindow(QMainWindow):
                     emit=False,
                 )
 
-                # Restore the header to the last valid cycle.
                 self.header.set_selected_cycle(
                     self.current_result.get("cycle")
                 )
@@ -746,25 +835,20 @@ class MainWindow(QMainWindow):
 
     def reset_selection(self):
         """
-        Reset dataset selection, engine selection, and analysis state.
+        Reset dataset selection, engine selection, and analysis.
 
-        This does not delete prediction history from the database.
+        Prediction history is not deleted by this operation.
         """
 
-        # Reset the selection panel.
         self.selection_panel.reset_panel()
 
-        # Reset MainWindow dataset state.
         self.current_subset = ""
         self.engine_ids.clear()
 
-        # Clear all three header indicators.
         self.header.clear_context()
 
-        # Clear all analysis and measurement data.
         self._clear_analysis()
 
-        # Return to the dashboard.
         self.application_stack.setCurrentWidget(
             self.dashboard_page
         )
@@ -800,33 +884,40 @@ class MainWindow(QMainWindow):
 
     def refresh_history(self):
         """
-        Reload prediction history without a screen flash.
+        Reload prediction history.
 
-        The history panel controls its own refresh animation.
+        Database failures do not terminate the application or
+        overwrite the existing database.
         """
 
         try:
-            records = get_prediction_history(
-                limit=100
-            )
+            if not self.database_available:
+                self.history_panel.set_records([])
+                self._notify_database_unavailable()
+                return
+
+            records = get_prediction_history(limit=100)
 
             self.history_panel.set_records(
                 records or []
             )
 
-        except Exception as error:
+            self._history_error_notified = False
 
+        except Exception as error:
             self.dashboard.log_message(
                 f"History loading failed: {error}",
                 "ERROR",
             )
 
-            show_glass_notification(
-                self,
-                "History Loading Error",
-                str(error),
-                "error",
-            )
+            if not self._history_error_notified:
+                self._history_error_notified = True
+
+                self._show_notification(
+                    "History Loading Error",
+                    str(error),
+                    "error",
+                )
 
         finally:
             self.history_panel.stop_refresh_animation()
@@ -836,6 +927,10 @@ class MainWindow(QMainWindow):
     # =========================================================
 
     def _import_history_records(self, records):
+        if not self.database_available:
+            self._notify_database_unavailable()
+            return
+
         try:
             imported_count = import_prediction_records(
                 records
@@ -848,8 +943,7 @@ class MainWindow(QMainWindow):
                 "history record(s) into the database."
             )
 
-            show_glass_notification(
-                self,
+            self._show_notification(
                 "Import Complete",
                 f"Successfully imported {imported_count} "
                 "prediction record(s) into the database.",
@@ -857,14 +951,12 @@ class MainWindow(QMainWindow):
             )
 
         except Exception as error:
-
             self.dashboard.log_message(
                 f"Prediction history import failed: {error}",
                 "ERROR",
             )
 
-            show_glass_notification(
-                self,
+            self._show_notification(
                 "Import Failed",
                 str(error),
                 "error",
@@ -875,6 +967,10 @@ class MainWindow(QMainWindow):
     # =========================================================
 
     def _delete_history_records(self, record_ids):
+        if not self.database_available:
+            self._notify_database_unavailable()
+            return
+
         try:
             deleted_count = delete_prediction_records(
                 record_ids
@@ -883,14 +979,12 @@ class MainWindow(QMainWindow):
             self.refresh_history()
 
             if deleted_count:
-
                 self.dashboard.log_message(
                     f"Deleted {deleted_count} "
                     "prediction history record(s)."
                 )
 
-                show_glass_notification(
-                    self,
+                self._show_notification(
                     "Records Deleted",
                     f"Successfully deleted {deleted_count} "
                     "selected record(s).",
@@ -898,9 +992,7 @@ class MainWindow(QMainWindow):
                 )
 
             else:
-
-                show_glass_notification(
-                    self,
+                self._show_notification(
                     "No Records Deleted",
                     "The selected records no longer exist "
                     "in the database.",
@@ -908,14 +1000,12 @@ class MainWindow(QMainWindow):
                 )
 
         except Exception as error:
-
             self.dashboard.log_message(
                 f"Prediction history deletion failed: {error}",
                 "ERROR",
             )
 
-            show_glass_notification(
-                self,
+            self._show_notification(
                 "Deletion Failed",
                 str(error),
                 "error",
@@ -926,6 +1016,10 @@ class MainWindow(QMainWindow):
     # =========================================================
 
     def _delete_all_history_records(self):
+        if not self.database_available:
+            self._notify_database_unavailable()
+            return
+
         try:
             deleted_count = delete_all_prediction_records()
 
@@ -936,8 +1030,7 @@ class MainWindow(QMainWindow):
                 f"({deleted_count})."
             )
 
-            show_glass_notification(
-                self,
+            self._show_notification(
                 "Records Deleted Successfully",
                 f"Successfully deleted all {deleted_count} "
                 "prediction record(s).",
@@ -945,14 +1038,12 @@ class MainWindow(QMainWindow):
             )
 
         except Exception as error:
-
             self.dashboard.log_message(
                 f"Deleting all prediction history failed: {error}",
                 "ERROR",
             )
 
-            show_glass_notification(
-                self,
+            self._show_notification(
                 "Deletion Failed",
                 str(error),
                 "error",

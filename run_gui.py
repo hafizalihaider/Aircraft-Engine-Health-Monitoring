@@ -1,19 +1,15 @@
 
-import sys
+"""
+Alternative GUI launcher.
 
-from PySide6.QtWidgets import QApplication
+Uses the same protected startup sequence as main.py.
+"""
 
-from gui.main_window import MainWindow
+from main import launch_application
 
 
 def main():
-    app = QApplication(sys.argv)
-    app.setStyle("Fusion")
-
-    window = MainWindow()
-    window.show()
-
-    sys.exit(app.exec())
+    launch_application()
 
 
 if __name__ == "__main__":

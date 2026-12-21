@@ -1,217 +1,1037 @@
-import sqlite3
-import math
 
-from pathlib import Path
-from numbers import Real
+"""
+SQLite database layer for Aircraft Engine Health Monitoring System.
+
+Features:
+    - Explicit database availability and integrity checks.
+    - Optional database creation for tests and first-time setup.
+    - Read/write mode that prevents accidental recreation of a missing
+      production database.
+    - Git LFS pointer detection.
+    - Schema validation without silently repairing or replacing databases.
+    - Prediction validation and atomic history imports.
+    - Clear exceptions that preserve their original causes.
+
+Production startup should construct the database with:
+
+    Database(db_path, create_if_missing=False)
+
+The default create_if_missing=True is retained for compatibility with
+existing tests and scripts that create temporary databases.
+"""
+
+from __future__ import annotations
+
+import math
+import sqlite3
+
 from contextlib import closing
+from numbers import Real
+from pathlib import Path
+from typing import Optional
+from urllib.parse import quote
 
 
 class Database:
+    """Manage prediction-history storage in SQLite."""
 
-    VALID_SUBSETS = {"FD001", "FD002", "FD003", "FD004"}
-
-    VALID_STATUSES = {
-        "Critical", "Severe Warning", "Warning", "Caution", "Normal",
+    VALID_SUBSETS = {
+        "FD001",
+        "FD002",
+        "FD003",
+        "FD004",
     }
 
-    def __init__(self, db_path=None):
+    VALID_STATUSES = {
+        "Critical",
+        "Severe Warning",
+        "Warning",
+        "Caution",
+        "Normal",
+    }
+
+    REQUIRED_COLUMNS = {
+        "id",
+        "subset",
+        "unit_id",
+        "cycle",
+        "predicted_rul",
+        "status",
+        "recommendation",
+        "created_at",
+    }
+
+    LFS_POINTER_SIGNATURE = (
+        b"version https://git-lfs.github.com/spec/v1"
+    )
+
+    CONNECTION_TIMEOUT = 10
+
+    def __init__(
+        self,
+        db_path: Optional[str | Path] = None,
+        create_if_missing: bool = True,
+    ):
+        """
+        Initialize the database interface.
+
+        Args:
+            db_path:
+                Database file path. Relative paths are resolved against
+                the project root.
+
+            create_if_missing:
+                True:
+                    Create the database and prediction table when missing.
+
+                False:
+                    Require an existing, valid database. Do not create
+                    a replacement database or initialize a new schema.
+        """
+
+        if not isinstance(create_if_missing, bool):
+            raise TypeError(
+                "create_if_missing must be a boolean."
+            )
+
         project_dir = Path(__file__).resolve().parent.parent
+
         if db_path is None:
-            self.db_path = project_dir / "database" / "prediction_history.db"
+
+            self.db_path = (
+                project_dir
+                / "database"
+                / "prediction_history.db"
+            )
+
         else:
-            supplied_path = Path(db_path)
-            self.db_path = supplied_path if supplied_path.is_absolute() else project_dir / supplied_path
 
-        self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        self.create_table()
+            supplied_path = Path(db_path).expanduser()
 
-    def create_table(self):
+            if supplied_path.is_absolute():
+
+                self.db_path = supplied_path
+
+            else:
+
+                self.db_path = (
+                    project_dir / supplied_path
+                )
+
+        self.db_path = self.db_path.resolve()
+
+        self.create_if_missing = create_if_missing
+
+        self._validate_database_path()
+
+        if not self.db_path.exists():
+
+            if not self.create_if_missing:
+
+                raise FileNotFoundError(
+                    "Prediction history database was not found: "
+                    f"{self.db_path}"
+                )
+
+            self.db_path.parent.mkdir(
+                parents=True,
+                exist_ok=True,
+            )
+
+            self.create_table()
+
+        elif self.create_if_missing:
+
+            self._validate_existing_file()
+
+            self.create_table()
+
+        else:
+
+            self._validate_existing_file()
+
+            self._validate_schema()
+
+        self._available = True
+
+    # ========================================================
+    # DATABASE PATH AND FILE VALIDATION
+    # ========================================================
+
+    def _validate_database_path(self) -> None:
+        """Validate the configured database path."""
+
+        if self.db_path.exists() and not self.db_path.is_file():
+
+            raise RuntimeError(
+                "The configured database path is not a file: "
+                f"{self.db_path}"
+            )
+
+        if not self.db_path.parent.exists():
+
+            if not self.create_if_missing:
+
+                raise FileNotFoundError(
+                    "The database directory does not exist: "
+                    f"{self.db_path.parent}"
+                )
+
+    def _validate_existing_file(self) -> None:
+        """
+        Check that the existing file is a usable SQLite database file.
+
+        Detect Git LFS pointer files before SQLite attempts to open them.
+        """
+
+        if not self.db_path.exists():
+
+            raise FileNotFoundError(
+                f"Database file does not exist: {self.db_path}"
+            )
+
+        if not self.db_path.is_file():
+
+            raise RuntimeError(
+                f"Database path is not a regular file: {self.db_path}"
+            )
+
+        try:
+
+            file_size = self.db_path.stat().st_size
+
+        except OSError as error:
+
+            raise RuntimeError(
+                "Unable to inspect the prediction database file."
+            ) from error
+
+        if file_size == 0:
+
+            raise RuntimeError(
+                "The prediction database file is empty. "
+                "It may be incomplete or corrupted."
+            )
+
+        try:
+
+            with self.db_path.open("rb") as file:
+
+                signature = file.read(
+                    len(self.LFS_POINTER_SIGNATURE)
+                )
+
+        except OSError as error:
+
+            raise RuntimeError(
+                "Unable to read the prediction database file."
+            ) from error
+
+        if signature == self.LFS_POINTER_SIGNATURE:
+
+            raise RuntimeError(
+                "The prediction database is a Git LFS pointer, "
+                "not the actual database file. "
+                "Install Git LFS and run 'git lfs pull' "
+                "to retrieve the database asset."
+            )
+
+    # ========================================================
+    # CONNECTION MANAGEMENT
+    # ========================================================
+
+    def _connection_uri(self) -> str:
+        """
+        Return a SQLite URI that opens an existing database.
+
+        mode=rw prevents SQLite from creating a new empty file if
+        the database disappears after initialization.
+        """
+
+        encoded_path = quote(
+            str(self.db_path),
+            safe="/:\\",
+        )
+
+        return f"file:{encoded_path}?mode=rw"
+
+    def _connect(self) -> sqlite3.Connection:
+        """
+        Open a connection to an existing database.
+
+        Every operation uses its own connection. This avoids sharing
+        SQLite connections across GUI and worker threads.
+        """
+
+        if not self.db_path.exists():
+
+            self._available = False
+
+            raise FileNotFoundError(
+                f"Prediction database is unavailable: {self.db_path}"
+            )
+
+        self._validate_existing_file()
+
+        try:
+
+            connection = sqlite3.connect(
+                self._connection_uri(),
+                uri=True,
+                timeout=self.CONNECTION_TIMEOUT,
+            )
+
+            connection.execute(
+                "PRAGMA foreign_keys = ON"
+            )
+
+            return connection
+
+        except sqlite3.Error as error:
+
+            self._available = False
+
+            raise RuntimeError(
+                "Unable to connect to the prediction database."
+            ) from error
+
+    # ========================================================
+    # DATABASE CREATION
+    # ========================================================
+
+    def create_table(self) -> None:
+        """
+        Create the prediction table when creation is permitted.
+
+        This method does not silently recreate a missing production
+        database when create_if_missing=False.
+        """
+
+        if not self.create_if_missing:
+
+            raise RuntimeError(
+                "Database creation is disabled for this instance."
+            )
+
         query = """
             CREATE TABLE IF NOT EXISTS predictions (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 subset TEXT NOT NULL,
                 unit_id INTEGER NOT NULL CHECK(unit_id > 0),
                 cycle INTEGER NOT NULL CHECK(cycle > 0),
-                predicted_rul REAL NOT NULL CHECK(predicted_rul >= 0 AND predicted_rul <= 125),
+                predicted_rul REAL NOT NULL
+                    CHECK(predicted_rul >= 0 AND predicted_rul <= 125),
                 status TEXT NOT NULL,
                 recommendation TEXT NOT NULL,
                 created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
             )
         """
+
         try:
-            with closing(sqlite3.connect(self.db_path)) as connection:
+
+            self.db_path.parent.mkdir(
+                parents=True,
+                exist_ok=True,
+            )
+
+            with closing(
+                sqlite3.connect(
+                    str(self.db_path),
+                    timeout=self.CONNECTION_TIMEOUT,
+                )
+            ) as connection:
+
                 with connection:
+
                     connection.execute(query)
-        except sqlite3.Error as error:
-            raise RuntimeError("Failed to initialize prediction database.") from error
+
+            self._validate_schema()
+
+            self._available = True
+
+        except (sqlite3.Error, OSError, RuntimeError) as error:
+
+            self._available = False
+
+            raise RuntimeError(
+                "Failed to initialize the prediction database."
+            ) from error
+
+    # ========================================================
+    # SCHEMA VALIDATION
+    # ========================================================
+
+    def _validate_schema(self) -> None:
+        """
+        Verify that the existing prediction table has the expected
+        columns.
+
+        This method does not modify or migrate an existing schema.
+        """
+
+        try:
+
+            with closing(self._connect()) as connection:
+
+                integrity_result = connection.execute(
+                    "PRAGMA quick_check"
+                ).fetchone()
+
+                if (
+                    integrity_result is None
+                    or integrity_result[0] != "ok"
+                ):
+
+                    raise RuntimeError(
+                        "Database integrity check failed: "
+                        f"{integrity_result}"
+                    )
+
+                table_result = connection.execute(
+                    """
+                    SELECT name
+                    FROM sqlite_master
+                    WHERE type = 'table'
+                    AND name = 'predictions'
+                    """
+                ).fetchone()
+
+                if table_result is None:
+
+                    raise RuntimeError(
+                        "The database does not contain the "
+                        "required 'predictions' table."
+                    )
+
+                columns = connection.execute(
+                    "PRAGMA table_info(predictions)"
+                ).fetchall()
+
+                existing_columns = {
+                    column[1]
+                    for column in columns
+                }
+
+                missing_columns = (
+                    self.REQUIRED_COLUMNS - existing_columns
+                )
+
+                if missing_columns:
+
+                    missing = ", ".join(
+                        sorted(missing_columns)
+                    )
+
+                    raise RuntimeError(
+                        "The prediction database schema is incomplete. "
+                        f"Missing columns: {missing}"
+                    )
+
+            self._available = True
+
+        except (sqlite3.Error, OSError) as error:
+
+            self._available = False
+
+            raise RuntimeError(
+                "Unable to validate the prediction database schema."
+            ) from error
+
+        except RuntimeError:
+
+            self._available = False
+
+            raise
+
+    # ========================================================
+    # HEALTH AND AVAILABILITY
+    # ========================================================
+
+    @property
+    def is_available(self) -> bool:
+        """Return the most recently known database availability."""
+
+        return self._available
+
+    def health_check(self) -> bool:
+        """
+        Perform a fresh database integrity and schema check.
+
+        Returns:
+            True if the database is usable.
+
+        Raises:
+            RuntimeError or FileNotFoundError if it is unavailable.
+        """
+
+        self._available = False
+
+        self._validate_existing_file()
+        self._validate_schema()
+
+        return True
+
+    # ========================================================
+    # PREDICTION VALIDATION
+    # ========================================================
 
     @classmethod
     def _validate_prediction(
-        cls, subset, unit_id, cycle, predicted_rul, status, recommendation,
+        cls,
+        subset,
+        unit_id,
+        cycle,
+        predicted_rul,
+        status,
+        recommendation,
         coerce_numeric=False,
     ):
-        if not isinstance(subset, str) or subset.strip().upper() not in cls.VALID_SUBSETS:
-            raise ValueError("Invalid dataset subset. Expected FD001, FD002, FD003, or FD004.")
+        """Validate and normalize a prediction record."""
+
+        if (
+            not isinstance(subset, str)
+            or subset.strip().upper() not in cls.VALID_SUBSETS
+        ):
+
+            raise ValueError(
+                "Invalid dataset subset. "
+                "Expected FD001, FD002, FD003, or FD004."
+            )
+
         subset = subset.strip().upper()
 
         def positive_integer(name, value):
+
             if coerce_numeric:
+
                 if isinstance(value, bool):
-                    raise TypeError(f"{name} must be an integer.")
+
+                    raise TypeError(
+                        f"{name} must be an integer."
+                    )
+
                 try:
+
                     numeric = float(value)
+
                 except (TypeError, ValueError):
-                    raise TypeError(f"{name} must be an integer.")
-                if not math.isfinite(numeric) or not numeric.is_integer():
-                    raise TypeError(f"{name} must be an integer.")
+
+                    raise TypeError(
+                        f"{name} must be an integer."
+                    )
+
+                if (
+                    not math.isfinite(numeric)
+                    or not numeric.is_integer()
+                ):
+
+                    raise TypeError(
+                        f"{name} must be an integer."
+                    )
+
                 integer = int(numeric)
+
             else:
-                if isinstance(value, bool) or not isinstance(value, int):
-                    raise TypeError(f"{name} must be an integer.")
+
+                if (
+                    isinstance(value, bool)
+                    or not isinstance(value, int)
+                ):
+
+                    raise TypeError(
+                        f"{name} must be an integer."
+                    )
+
                 integer = value
+
             if integer <= 0:
-                raise ValueError(f"{name} must be positive.")
+
+                raise ValueError(
+                    f"{name} must be positive."
+                )
+
             return integer
 
-        unit_id = positive_integer("unit_id", unit_id)
-        cycle = positive_integer("cycle", cycle)
+        unit_id = positive_integer(
+            "unit_id",
+            unit_id,
+        )
+
+        cycle = positive_integer(
+            "cycle",
+            cycle,
+        )
 
         if coerce_numeric:
+
             if isinstance(predicted_rul, bool):
-                raise TypeError("Predicted RUL must be numerical.")
+
+                raise TypeError(
+                    "Predicted RUL must be numerical."
+                )
+
             try:
-                predicted_rul = float(str(predicted_rul).replace(",", "").strip())
+
+                predicted_rul = float(
+                    str(predicted_rul)
+                    .replace(",", "")
+                    .strip()
+                )
+
             except (TypeError, ValueError):
-                raise TypeError("Predicted RUL must be numerical.")
+
+                raise TypeError(
+                    "Predicted RUL must be numerical."
+                )
+
         else:
-            if isinstance(predicted_rul, bool) or not isinstance(predicted_rul, Real):
-                raise TypeError("Predicted RUL must be numerical.")
+
+            if (
+                isinstance(predicted_rul, bool)
+                or not isinstance(predicted_rul, Real)
+            ):
+
+                raise TypeError(
+                    "Predicted RUL must be numerical."
+                )
+
             predicted_rul = float(predicted_rul)
-        if not math.isfinite(predicted_rul) or not 0 <= predicted_rul <= 125:
-            raise ValueError("Predicted RUL must be finite and between 0 and 125.")
 
-        if not isinstance(status, str) or status.strip() not in cls.VALID_STATUSES:
-            raise ValueError("Invalid maintenance status.")
+        if (
+            not math.isfinite(predicted_rul)
+            or not 0 <= predicted_rul <= 125
+        ):
+
+            raise ValueError(
+                "Predicted RUL must be finite and between 0 and 125."
+            )
+
+        if (
+            not isinstance(status, str)
+            or status.strip() not in cls.VALID_STATUSES
+        ):
+
+            raise ValueError(
+                "Invalid maintenance status."
+            )
+
         status = status.strip()
-        if not isinstance(recommendation, str) or not recommendation.strip():
-            raise ValueError("Recommendation cannot be empty.")
-        return subset, unit_id, cycle, predicted_rul, status, recommendation.strip()
 
-    def save_prediction(self, subset, unit_id, cycle, predicted_rul, status, recommendation):
-        values = self._validate_prediction(subset, unit_id, cycle, predicted_rul, status, recommendation)
+        if (
+            not isinstance(recommendation, str)
+            or not recommendation.strip()
+        ):
+
+            raise ValueError(
+                "Recommendation cannot be empty."
+            )
+
+        return (
+            subset,
+            unit_id,
+            cycle,
+            predicted_rul,
+            status,
+            recommendation.strip(),
+        )
+
+    # ========================================================
+    # SAVE PREDICTION
+    # ========================================================
+
+    def save_prediction(
+        self,
+        subset,
+        unit_id,
+        cycle,
+        predicted_rul,
+        status,
+        recommendation,
+    ):
+        """Validate and save one prediction record."""
+
+        values = self._validate_prediction(
+            subset,
+            unit_id,
+            cycle,
+            predicted_rul,
+            status,
+            recommendation,
+        )
+
         query = """
-            INSERT INTO predictions (subset, unit_id, cycle, predicted_rul, status, recommendation)
+            INSERT INTO predictions (
+                subset,
+                unit_id,
+                cycle,
+                predicted_rul,
+                status,
+                recommendation
+            )
             VALUES (?, ?, ?, ?, ?, ?)
         """
+
         try:
-            with closing(sqlite3.connect(self.db_path)) as connection:
+
+            with closing(self._connect()) as connection:
+
                 with connection:
-                    cursor = connection.execute(query, values)
+
+                    cursor = connection.execute(
+                        query,
+                        values,
+                    )
+
                     record_id = cursor.lastrowid
+
+            self._available = True
+
             return record_id
+
         except sqlite3.Error as error:
-            raise RuntimeError("Failed to save prediction.") from error
+
+            self._available = False
+
+            raise RuntimeError(
+                "Failed to save prediction."
+            ) from error
+
+        except (OSError, FileNotFoundError):
+
+            self._available = False
+
+            raise
+
+    # ========================================================
+    # IMPORT PREDICTION HISTORY
+    # ========================================================
 
     def import_prediction_records(self, records):
-        """Validate and insert a complete imported batch atomically.
-
-        External record IDs are deliberately ignored; SQLite assigns new IDs.
-        A malformed row aborts the entire import rather than partially importing it.
         """
+        Validate and insert an imported batch atomically.
+
+        External record IDs are deliberately ignored. SQLite assigns
+        new IDs.
+
+        A malformed row aborts the complete import.
+        """
+
         if isinstance(records, (str, bytes)):
-            raise TypeError("Imported records must be an iterable of record objects.")
+
+            raise TypeError(
+                "Imported records must be an iterable of record objects."
+            )
+
         try:
+
             records = list(records)
+
         except TypeError as error:
-            raise TypeError("Imported records must be iterable.") from error
+
+            raise TypeError(
+                "Imported records must be iterable."
+            ) from error
+
         if not records:
-            raise ValueError("The selected file contains no prediction records.")
+
+            raise ValueError(
+                "The selected file contains no prediction records."
+            )
 
         validated = []
+
         for index, record in enumerate(records, start=1):
+
             if not isinstance(record, dict):
-                raise TypeError(f"Imported record {index} must be a mapping.")
+
+                raise TypeError(
+                    f"Imported record {index} must be a mapping."
+                )
+
             try:
+
                 values = self._validate_prediction(
-                    record.get("subset"), record.get("unit_id"), record.get("cycle"),
-                    record.get("predicted_rul"), record.get("status"), record.get("recommendation"),
+                    record.get("subset"),
+                    record.get("unit_id"),
+                    record.get("cycle"),
+                    record.get("predicted_rul"),
+                    record.get("status"),
+                    record.get("recommendation"),
                     coerce_numeric=True,
                 )
+
             except (TypeError, ValueError) as error:
-                raise ValueError(f"Imported record {index}: {error}") from error
+
+                raise ValueError(
+                    f"Imported record {index}: {error}"
+                ) from error
+
             created_at = record.get("created_at")
+
             if created_at is not None:
-                created_at = str(created_at).strip() or None
-            validated.append((*values, created_at))
+
+                created_at = (
+                    str(created_at).strip() or None
+                )
+
+            validated.append(
+                (*values, created_at)
+            )
 
         query_with_timestamp = """
-            INSERT INTO predictions (subset, unit_id, cycle, predicted_rul, status, recommendation, created_at)
+            INSERT INTO predictions (
+                subset,
+                unit_id,
+                cycle,
+                predicted_rul,
+                status,
+                recommendation,
+                created_at
+            )
             VALUES (?, ?, ?, ?, ?, ?, ?)
         """
+
         query_default_timestamp = """
-            INSERT INTO predictions (subset, unit_id, cycle, predicted_rul, status, recommendation)
+            INSERT INTO predictions (
+                subset,
+                unit_id,
+                cycle,
+                predicted_rul,
+                status,
+                recommendation
+            )
             VALUES (?, ?, ?, ?, ?, ?)
         """
+
         try:
-            with closing(sqlite3.connect(self.db_path)) as connection:
+
+            with closing(self._connect()) as connection:
+
                 with connection:
+
                     for row in validated:
+
                         if row[-1] is None:
-                            connection.execute(query_default_timestamp, row[:-1])
+
+                            connection.execute(
+                                query_default_timestamp,
+                                row[:-1],
+                            )
+
                         else:
-                            connection.execute(query_with_timestamp, row)
+
+                            connection.execute(
+                                query_with_timestamp,
+                                row,
+                            )
+
+            self._available = True
+
             return len(validated)
+
         except sqlite3.Error as error:
-            raise RuntimeError("Failed to import prediction history. No records were imported.") from error
+
+            self._available = False
+
+            raise RuntimeError(
+                "Failed to import prediction history. "
+                "No records were imported."
+            ) from error
+
+        except (OSError, FileNotFoundError):
+
+            self._available = False
+
+            raise
+
+    # ========================================================
+    # RETRIEVE PREDICTION HISTORY
+    # ========================================================
 
     def get_prediction_history(self, limit=100):
-        if isinstance(limit, bool) or not isinstance(limit, int):
-            raise TypeError("Limit must be an integer.")
+        """Retrieve the most recent prediction records."""
+
+        if (
+            isinstance(limit, bool)
+            or not isinstance(limit, int)
+        ):
+
+            raise TypeError(
+                "Limit must be an integer."
+            )
+
         if limit <= 0:
-            raise ValueError("Limit must be positive.")
+
+            raise ValueError(
+                "Limit must be positive."
+            )
+
         query = """
-            SELECT id, subset, unit_id, cycle, predicted_rul, status, recommendation, created_at
-            FROM predictions ORDER BY id DESC LIMIT ?
+            SELECT
+                id,
+                subset,
+                unit_id,
+                cycle,
+                predicted_rul,
+                status,
+                recommendation,
+                created_at
+            FROM predictions
+            ORDER BY id DESC
+            LIMIT ?
         """
+
         try:
-            with closing(sqlite3.connect(self.db_path)) as connection:
-                return connection.execute(query, (limit,)).fetchall()
+
+            with closing(self._connect()) as connection:
+
+                records = connection.execute(
+                    query,
+                    (limit,),
+                ).fetchall()
+
+            self._available = True
+
+            return records
+
         except sqlite3.Error as error:
-            raise RuntimeError("Failed to retrieve prediction history.") from error
+
+            self._available = False
+
+            raise RuntimeError(
+                "Failed to retrieve prediction history."
+            ) from error
+
+        except (OSError, FileNotFoundError):
+
+            self._available = False
+
+            raise
+
+    # ========================================================
+    # DELETE SELECTED RECORDS
+    # ========================================================
 
     def delete_prediction_records(self, record_ids):
+        """Delete selected prediction records."""
+
         if isinstance(record_ids, (str, bytes)):
-            raise TypeError("Record IDs must be supplied as an iterable of integers.")
+
+            raise TypeError(
+                "Record IDs must be supplied as an iterable of integers."
+            )
+
         try:
+
             record_ids = list(record_ids)
+
         except TypeError as error:
-            raise TypeError("Record IDs must be iterable.") from error
+
+            raise TypeError(
+                "Record IDs must be iterable."
+            ) from error
+
         if not record_ids:
             return 0
+
         validated_ids = []
+
         for record_id in record_ids:
-            if isinstance(record_id, bool) or not isinstance(record_id, int):
-                raise TypeError("Every record ID must be an integer.")
+
+            if (
+                isinstance(record_id, bool)
+                or not isinstance(record_id, int)
+            ):
+
+                raise TypeError(
+                    "Every record ID must be an integer."
+                )
+
             if record_id <= 0:
-                raise ValueError("Record IDs must be positive.")
+
+                raise ValueError(
+                    "Record IDs must be positive."
+                )
+
             validated_ids.append(record_id)
-        validated_ids = list(dict.fromkeys(validated_ids))
-        placeholders = ", ".join("?" for _ in validated_ids)
-        query = f"DELETE FROM predictions WHERE id IN ({placeholders})"
+
+        validated_ids = list(
+            dict.fromkeys(validated_ids)
+        )
+
+        placeholders = ", ".join(
+            "?" for _ in validated_ids
+        )
+
+        query = (
+            "DELETE FROM predictions "
+            f"WHERE id IN ({placeholders})"
+        )
+
         try:
-            with closing(sqlite3.connect(self.db_path)) as connection:
+
+            with closing(self._connect()) as connection:
+
                 with connection:
-                    cursor = connection.execute(query, tuple(validated_ids))
+
+                    cursor = connection.execute(
+                        query,
+                        tuple(validated_ids),
+                    )
+
                     deleted_count = cursor.rowcount
+
+            self._available = True
+
             return deleted_count
+
         except sqlite3.Error as error:
-            raise RuntimeError("Failed to delete selected prediction records.") from error
+
+            self._available = False
+
+            raise RuntimeError(
+                "Failed to delete selected prediction records."
+            ) from error
+
+        except (OSError, FileNotFoundError):
+
+            self._available = False
+
+            raise
+
+    # ========================================================
+    # DELETE ALL RECORDS
+    # ========================================================
 
     def delete_all_predictions(self):
+        """Delete all prediction records without dropping the table."""
+
         try:
-            with closing(sqlite3.connect(self.db_path)) as connection:
+
+            with closing(self._connect()) as connection:
+
                 with connection:
-                    cursor = connection.execute("DELETE FROM predictions")
-                    return cursor.rowcount
+
+                    cursor = connection.execute(
+                        "DELETE FROM predictions"
+                    )
+
+                    deleted_count = cursor.rowcount
+
+            self._available = True
+
+            return deleted_count
+
         except sqlite3.Error as error:
-            raise RuntimeError("Failed to delete all prediction records.") from error
+
+            self._available = False
+
+            raise RuntimeError(
+                "Failed to delete all prediction records."
+            ) from error
+
+        except (OSError, FileNotFoundError):
+
+            self._available = False
+
+            raise
