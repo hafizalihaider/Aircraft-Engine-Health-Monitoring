@@ -1,5 +1,5 @@
 
-from PySide6.QtCore import Qt, QTimer
+from PySide6.QtCore import Qt, QTimer, QThread, Signal
 from PySide6.QtWidgets import (
     QMainWindow,
     QVBoxLayout,
@@ -26,6 +26,7 @@ from gui.dashboard_panels import (
 )
 
 from main import (
+    initialize_runtime,
     load_dataset,
     predict_engine,
     get_prediction_history,
@@ -39,93 +40,129 @@ from main import (
 )
 
 
+class StartupHealthWorker(QThread):
+    """
+    Performs actual startup validation outside the GUI thread.
+
+    The worker validates:
+      1. All CMAPSS datasets.
+      2. Model deserialization and sample inference.
+      3. Prediction-history database initialization and querying.
+
+    It emits one result object when all checks have finished.
+    """
+
+    completed = Signal(object)
+
+    def run(self):
+        report = {
+            "database": None,
+            "datasets": None,
+            "models": None,
+            "analysis": None,
+            "history": None,
+            "online": False,
+            "datasets_by_subset": {},
+            "models_by_subset": {},
+            "analysis_by_subset": {},
+        }
+
+        issues = []
+        history_records = []
+        history_error = None
+
+        try:
+            report = initialize_runtime()
+
+        except Exception as error:
+            message = (
+                f"Runtime initialization failed: {error}"
+            )
+
+            issues.append({
+                "component": "Runtime initialization",
+                "message": message,
+            })
+
+        try:
+            issues.extend(
+                drain_startup_issues() or []
+            )
+
+        except Exception as error:
+            issues.append({
+                "component": "Startup diagnostics",
+                "message": str(error),
+            })
+
+        # A database health check is not enough. Perform an
+        # actual prediction-history query before reporting READY.
+        try:
+            if not is_database_available():
+                raise RuntimeError(
+                    "Prediction history database is unavailable."
+                )
+
+            history_records = get_prediction_history(
+                limit=100
+            )
+
+            report["history"] = True
+
+        except Exception as error:
+            report["history"] = False
+            history_error = str(error)
+
+            issues.append({
+                "component": "History",
+                "message": history_error,
+            })
+
+        self.completed.emit({
+            "report": report,
+            "issues": issues,
+            "history_records": history_records,
+            "history_error": history_error,
+        })
+
+
 class MainWindow(QMainWindow):
     """
     Main application window.
 
     Dataset, analysis, and prediction history are monitored
-    independently. A failure in one subsystem does not
-    automatically mark the other subsystems as failed.
+    independently. Startup diagnostics execute in a worker
+    thread so the interface can display CHECKING immediately.
     """
 
     def __init__(self):
         super().__init__()
 
-        self.setWindowTitle("Aircraft Health Monitoring System")
+        self.setWindowTitle(
+            "Aircraft Health Monitoring System"
+        )
         self.resize(1440, 900)
         self.setMinimumSize(1180, 700)
 
         # -----------------------------------------------------
-        # APPLICATION HEALTH
+        # STARTUP AND HEALTH STATE
         # -----------------------------------------------------
 
         self.startup_issues = []
+        self.runtime_health = {}
+
+        self.database_available = False
+
+        self.dataset_state = "checking"
+        self.analysis_state = "checking"
+        self.history_state = "checking"
+
         self._history_error_notified = False
         self._database_error_notified = False
 
-        try:
-            self.startup_issues = drain_startup_issues() or []
-
-        except Exception as error:
-            self.startup_issues.append({
-                "component": "Startup diagnostics",
-                "message": str(error),
-            })
-
-        try:
-            self.runtime_health = get_runtime_health_report()
-
-        except Exception as error:
-            self.runtime_health = {
-                "database": False,
-                "datasets": None,
-                "models": False,
-                "analysis": None,
-                "history": False,
-                "online": False,
-                "datasets_by_subset": {},
-                "models_by_subset": {},
-                "analysis_by_subset": {},
-            }
-
-            self.startup_issues.append({
-                "component": "Runtime health",
-                "message": str(error),
-            })
-
-        try:
-            self.database_available = bool(
-                is_database_available()
-            )
-
-        except Exception:
-            self.database_available = False
-
-        # -----------------------------------------------------
-        # APPLY REAL STARTUP CHECK RESULTS
-        # -----------------------------------------------------
-
-        dataset_result = self.runtime_health.get("datasets")
-
-        if dataset_result is True:
-            self.dataset_state = "ready"
-        elif dataset_result is False:
-            self.dataset_state = "error"
-        else:
-            self.dataset_state = "checking"
-
-        analysis_result = self.runtime_health.get("analysis")
-
-        if analysis_result is True:
-            self.analysis_state = "ready"
-        elif analysis_result is False:
-            self.analysis_state = "error"
-        else:
-            self.analysis_state = "checking"
-
-        # Database health_check() alone does not prove that
-        # prediction history can actually be queried.
-        self.history_state = "checking"
+        self._startup_checks_finished = False
+        self._startup_worker = None
+        self._closing = False
 
         # -----------------------------------------------------
         # ANALYSIS STATE
@@ -147,24 +184,217 @@ class MainWindow(QMainWindow):
             self.dashboard_page
         )
 
+        # The header receives CHECKING before any expensive
+        # dataset/model/database validation begins.
         self._synchronize_header_health()
 
         self.dashboard.log_message(
             "Aircraft Health Monitoring System initialized. "
-            "Select a dataset to begin."
+            "Startup diagnostics are running."
         )
 
-        # Test history using an actual database query.
+        # Give Qt time to render the initial CHECKING state.
         QTimer.singleShot(
-            0,
-            self.refresh_history,
+            150,
+            self._start_startup_checks,
         )
 
-        QTimer.singleShot(
-            0,
-            self._display_startup_notifications,
+    # =========================================================
+    # STARTUP DIAGNOSTICS
+    # =========================================================
+
+    def _start_startup_checks(self):
+        """Start the startup worker after the initial UI render."""
+
+        if self._closing or self._startup_checks_finished:
+            return
+
+        if self._startup_worker is not None:
+            return
+
+        self._set_component_health(
+            "dataset",
+            "checking",
+            "Validating all CMAPSS datasets.",
         )
 
+        self._set_component_health(
+            "analysis",
+            "checking",
+            "Validating models and sample inference.",
+        )
+
+        self._set_component_health(
+            "history",
+            "checking",
+            "Initializing and querying prediction history.",
+        )
+
+        self.dashboard.log_message(
+            "Startup diagnostics started."
+        )
+
+        self._startup_worker = StartupHealthWorker(self)
+
+        self._startup_worker.completed.connect(
+            self._on_startup_checks_completed
+        )
+
+        self._startup_worker.finished.connect(
+            self._on_startup_worker_finished
+        )
+
+        self._startup_worker.start()
+
+    def _on_startup_checks_completed(self, result):
+        """Apply actual startup check results on the GUI thread."""
+
+        self.runtime_health = result.get(
+            "report",
+            {},
+        )
+
+        self.startup_issues = result.get(
+            "issues",
+            [],
+        )
+
+        self.database_available = bool(
+            self.runtime_health.get("database")
+        )
+
+        # -----------------------------------------------------
+        # DATASET HEALTH
+        # -----------------------------------------------------
+
+        dataset_result = self.runtime_health.get(
+            "datasets"
+        )
+
+        if dataset_result is True:
+            dataset_state = "ready"
+
+        elif dataset_result is False:
+            dataset_state = "error"
+
+        else:
+            dataset_state = "checking"
+
+        # Do not overwrite a dataset selection made while the
+        # startup worker was running.
+        if not self.current_subset:
+            self._set_component_health(
+                "dataset",
+                dataset_state,
+                "All required datasets passed validation."
+                if dataset_state == "ready"
+                else "One or more datasets failed validation."
+                if dataset_state == "error"
+                else "Dataset validation is incomplete.",
+            )
+
+        # -----------------------------------------------------
+        # ANALYSIS HEALTH
+        # -----------------------------------------------------
+
+        analysis_result = self.runtime_health.get(
+            "analysis"
+        )
+
+        if analysis_result is True:
+            analysis_state = "ready"
+
+        elif analysis_result is False:
+            analysis_state = "error"
+
+        else:
+            analysis_state = "checking"
+
+        if not self.current_subset:
+            self._set_component_health(
+                "analysis",
+                analysis_state,
+                "Model and sample inference validation passed."
+                if analysis_state == "ready"
+                else "Model or sample inference validation failed."
+                if analysis_state == "error"
+                else "Analysis validation is incomplete.",
+            )
+
+        # -----------------------------------------------------
+        # HISTORY HEALTH
+        # -----------------------------------------------------
+
+        history_records = result.get(
+            "history_records",
+            [],
+        )
+
+        history_error = result.get(
+            "history_error"
+        )
+
+        if history_error is None:
+            self.database_available = True
+
+            self.history_panel.set_records(
+                history_records or []
+            )
+
+            self._history_error_notified = False
+            self._database_error_notified = False
+
+            self._set_component_health(
+                "history",
+                "ready",
+                "Prediction history query completed successfully.",
+            )
+
+        else:
+            self.database_available = False
+
+            self.history_panel.set_records([])
+
+            self._set_component_health(
+                "history",
+                "error",
+                history_error,
+            )
+
+        self._startup_checks_finished = True
+
+        self.dashboard.log_message(
+            "Startup diagnostics completed."
+        )
+
+        self._display_startup_notifications()
+
+    def _on_startup_worker_finished(self):
+        """Release the completed worker safely."""
+
+        worker = self.sender()
+
+        if worker is not None:
+            worker.deleteLater()
+
+        if worker is self._startup_worker:
+            self._startup_worker = None
+
+    def closeEvent(self, event):
+        """
+        Wait for the finite startup task before destroying the
+        main window. This prevents a running QThread from being
+        destroyed with its parent window.
+        """
+
+        self._closing = True
+
+        worker = self._startup_worker
+
+        if worker is not None and worker.isRunning():
+            worker.wait()
+
+        super().closeEvent(event)
 
     # =========================================================
     # HEALTH MANAGEMENT
@@ -176,7 +406,7 @@ class MainWindow(QMainWindow):
         state,
         detail=None,
     ):
-        """Update one component and recalculate overall status."""
+        """Update one subsystem and recalculate overall status."""
 
         state = str(state).lower()
 
@@ -203,15 +433,12 @@ class MainWindow(QMainWindow):
         self._update_overall_system_status()
 
     def _update_overall_system_status(self):
-        """
-        Overall status is calculated from the three independent
-        subsystem states by HeaderPanel.
-        """
+        """Let HeaderPanel derive the overall state."""
 
         self.header.set_system_status()
 
     def _synchronize_header_health(self):
-        """Apply the initial runtime health report to the header."""
+        """Apply initial subsystem states to the header."""
 
         self.header.set_component_status(
             "dataset",
@@ -231,7 +458,7 @@ class MainWindow(QMainWindow):
         self._update_overall_system_status()
 
     def _get_subset_health(self, component, subset):
-        """Read the actual startup result for a specific subset."""
+        """Return the actual startup result for one dataset subset."""
 
         mapping_key = {
             "dataset": "datasets_by_subset",
@@ -249,11 +476,11 @@ class MainWindow(QMainWindow):
         return results.get(subset)
 
     # =========================================================
-    # STARTUP DIAGNOSTICS
+    # STARTUP NOTIFICATIONS
     # =========================================================
 
     def _display_startup_notifications(self):
-        """Display startup issues after the GUI event loop starts."""
+        """Display startup issues after diagnostics finish."""
 
         for issue in self.startup_issues:
             if isinstance(issue, dict):
@@ -261,11 +488,14 @@ class MainWindow(QMainWindow):
                     "component",
                     "Startup",
                 )
+
                 detail = issue.get(
                     "message",
                     str(issue),
                 )
+
                 message = f"{component}: {detail}"
+
             else:
                 message = str(issue)
 
@@ -290,7 +520,7 @@ class MainWindow(QMainWindow):
             self._notify_database_unavailable()
 
     def _notify_database_unavailable(self):
-        """Report database unavailability without creating a new DB."""
+        """Report database unavailability without creating a DB."""
 
         if self._database_error_notified:
             return
@@ -299,14 +529,17 @@ class MainWindow(QMainWindow):
 
         try:
             detail = get_database_error()
+
         except Exception:
             detail = None
 
         message = (
             str(detail)
             if detail
-            else "Prediction history is unavailable because "
-                 "the database could not be initialized."
+            else (
+                "Prediction history is unavailable because "
+                "the database could not be initialized."
+            )
         )
 
         show_glass_notification(
@@ -426,9 +659,7 @@ class MainWindow(QMainWindow):
         content_grid.setRowStretch(0, 6)
         content_grid.setRowStretch(1, 4)
 
-        # -----------------------------------------------------
         # LEFT COLUMN
-        # -----------------------------------------------------
 
         self.left_column = QWidget()
         self.left_column.setStyleSheet(
@@ -467,9 +698,7 @@ class MainWindow(QMainWindow):
             0,
         )
 
-        # -----------------------------------------------------
         # CENTER COLUMN
-        # -----------------------------------------------------
 
         self.dashboard = DashboardPanel()
         self.dashboard.setMinimumWidth(360)
@@ -484,9 +713,7 @@ class MainWindow(QMainWindow):
             1,
         )
 
-        # -----------------------------------------------------
         # RIGHT COLUMN
-        # -----------------------------------------------------
 
         self.right_column = QWidget()
         self.right_column.setStyleSheet(
@@ -513,9 +740,7 @@ class MainWindow(QMainWindow):
             2,
         )
 
-        # -----------------------------------------------------
         # BOTTOM PANELS
-        # -----------------------------------------------------
 
         self.trend_panel = SensorTrendPanel()
         self.trend_panel.setMinimumHeight(230)
@@ -695,9 +920,9 @@ class MainWindow(QMainWindow):
         """
         Load and validate the selected dataset.
 
-        Dataset, Analysis, and History maintain independent states.
-        A dataset failure does not mean an analysis failure when
-        inference was never attempted.
+        A dataset failure does not automatically mean analysis
+        failed. Analysis is CHECKING until an actual inference
+        test or prediction fails.
         """
 
         self.current_subset = ""
@@ -749,8 +974,6 @@ class MainWindow(QMainWindow):
                 f"{subset}: {len(engine_ids)} engines loaded.",
             )
 
-            # Use the actual startup inference validation result
-            # for the selected dataset only.
             analysis_ready = self._get_subset_health(
                 "analysis",
                 subset,
@@ -800,12 +1023,11 @@ class MainWindow(QMainWindow):
                 str(error),
             )
 
-            # Analysis was not attempted. Do not falsely report
-            # an analysis/model failure because the dataset failed.
             self._set_component_health(
                 "analysis",
                 "checking",
-                "Analysis was not attempted because the selected dataset failed to load.",
+                "Analysis was not attempted because "
+                "the selected dataset failed to load.",
             )
 
             self.dashboard.log_message(
@@ -828,11 +1050,7 @@ class MainWindow(QMainWindow):
         subset,
         engine_id_text,
     ):
-        """
-        Run engine prediction and update analysis health.
-
-        History persistence is evaluated independently.
-        """
+        """Run engine prediction and update analysis health."""
 
         if (
             not self.current_subset
@@ -990,11 +1208,7 @@ class MainWindow(QMainWindow):
     # =========================================================
 
     def change_engine_cycle(self, cycle):
-        """
-        Recalculate the current engine at a different cycle.
-
-        Cycle updates do not create new history records.
-        """
+        """Recalculate the current engine without saving a new record."""
 
         if (
             self.current_unit_id is None
@@ -1063,11 +1277,7 @@ class MainWindow(QMainWindow):
     # =========================================================
 
     def reset_selection(self):
-        """
-        Reset selected dataset and analysis.
-
-        Prediction history is not deleted.
-        """
+        """Reset dataset selection and analysis, not prediction history."""
 
         self.selection_panel.reset_panel()
 
@@ -1127,7 +1337,7 @@ class MainWindow(QMainWindow):
         """
         Query prediction history and update history health.
 
-        A successful database health check alone is not enough:
+        A successful database health check alone is insufficient:
         the actual history query must also succeed.
         """
 
@@ -1141,7 +1351,9 @@ class MainWindow(QMainWindow):
                     "The prediction history database is unavailable."
                 )
 
-            records = get_prediction_history(limit=100)
+            records = get_prediction_history(
+                limit=100
+            )
 
             self.history_panel.set_records(
                 records or []

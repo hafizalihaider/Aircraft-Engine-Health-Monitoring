@@ -826,16 +826,12 @@ def delete_all_prediction_records():
 # APPLICATION LAUNCHER
 # ============================================================
 
-def launch_application():
-    """
-    Start Qt and initialize recoverable application services.
 
-    Dataset, model, and database failures must not prevent the
-    application window from opening.
-    """
+
+def launch_application():
+    """Launch the GUI before running startup diagnostics."""
 
     from PySide6.QtWidgets import QApplication
-
     from gui.main_window import MainWindow
 
     app = QApplication(sys.argv)
@@ -843,19 +839,6 @@ def launch_application():
     app.setApplicationName(
         "Aircraft Engine Health Monitoring System"
     )
-
-    try:
-        initialize_runtime()
-
-    except Exception as exc:
-        add_startup_issue(
-            "Application startup",
-            f"An unexpected startup error occurred: {exc}",
-        )
-
-        logger.exception(
-            "Unexpected runtime initialization failure."
-        )
 
     try:
         window = MainWindow()
