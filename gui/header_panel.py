@@ -1105,13 +1105,14 @@ class HeaderPanel(GlassPanel):
     # =====================================================
     def set_system_status(self, online):
         """
-        Backward-compatible method.
+        Backward-compatible overall status method.
 
-        True means the caller has independently verified that
-        all three subsystems are operational.
+        True:
+            Confirms all subsystems are operational.
 
-        False returns the overall display to CHECKING until
-        actual subsystem results arrive.
+        False:
+            Recalculates the overall status without overwriting
+            individual subsystem states.
         """
 
         if online:
@@ -1122,8 +1123,12 @@ class HeaderPanel(GlassPanel):
                     component,
                     "ready",
                 )
-        else:
-            self.set_system_checking()
+
+            return
+
+        # Do not reset individual subsystem states.
+        # Preserve actual CHECKING, READY, and ERROR results.
+        self._update_overall_status()
 
     # =====================================================
     # STATUS BLINKING

@@ -425,18 +425,22 @@ def check_dataset_assets():
 
 def check_model_assets(dataset_results):
     """
-    Deserialize every selected model.
+    Validate model deserialization independently from dataset health.
 
-    When its dataset is valid, also execute a real sample prediction.
-    A model file existing on disk is not sufficient for readiness.
+    Sample inference is performed only when the corresponding
+    dataset has passed validation.
+
+    Analysis result meanings:
+        True  = model and sample inference passed.
+        False = model or inference validation failed.
+        None  = analysis could not be tested because its dataset
+                was unavailable.
     """
 
     model_results = {}
     analysis_results = {}
 
     for subset in subsets:
-        predictor = None
-
         try:
             predictor = load_predictor(subset)
 
@@ -455,11 +459,18 @@ def check_model_assets(dataset_results):
                 f"{subset} model",
                 str(exc),
             )
-
             continue
 
+        # A valid model is not evidence of successful inference.
+        # But an invalid dataset also cannot prove model inference failed.
         if not dataset_results.get(subset, False):
-            analysis_results[subset] = False
+            analysis_results[subset] = None
+
+            logger.warning(
+                "%s analysis inference check skipped: "
+                "dataset validation failed.",
+                subset,
+            )
             continue
 
         try:
@@ -469,9 +480,7 @@ def check_model_assets(dataset_results):
                 feature_columns
             ].iloc[[0]]
 
-            prediction = predictor.predict(
-                sample_features
-            )
+            prediction = predictor.predict(sample_features)
 
             if len(prediction) != 1:
                 raise ValueError(
@@ -507,6 +516,7 @@ def check_model_assets(dataset_results):
     return model_results, analysis_results
 
 
+
 # ============================================================
 # RUNTIME HEALTH INITIALIZATION
 # ============================================================
@@ -539,9 +549,23 @@ def initialize_runtime():
         and all(model_results.values())
     )
 
+    tested_analysis_results = [
+        result
+        for result in analysis_results.values()
+        if result is not None
+    ]
+
     analysis_ok = (
-        bool(analysis_results)
-        and all(analysis_results.values())
+        bool(tested_analysis_results)
+        and all(tested_analysis_results)
+    )
+
+    analysis_status = (
+        True
+        if analysis_ok
+        else False
+        if any(result is False for result in analysis_results.values())
+        else None
     )
 
     history_ok = database_ok
@@ -556,7 +580,7 @@ def initialize_runtime():
         "database": database_ok,
         "datasets": datasets_ok,
         "models": models_ok,
-        "analysis": analysis_ok,
+        "analysis": analysis_status,
         "history": history_ok,
         "online": online,
         "datasets_by_subset": dict(dataset_results),
