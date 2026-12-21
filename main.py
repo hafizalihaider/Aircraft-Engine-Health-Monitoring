@@ -525,11 +525,15 @@ def initialize_runtime():
     """
     Initialize and test application subsystems independently.
 
-    Failures are retained for GUI notification. They do not prevent
-    the dashboard from opening.
+    Dataset and model checks perform actual loading and inference.
+    History readiness requires database initialization and a real
+    prediction-history query.
     """
 
     global runtime_health_report
+
+    # Prevent notifications from a previous check appearing again.
+    startup_issues.clear()
 
     database_ok = initialize_database()
 
@@ -549,31 +553,60 @@ def initialize_runtime():
         and all(model_results.values())
     )
 
-    tested_analysis_results = [
-        result
-        for result in analysis_results.values()
-        if result is not None
-    ]
-
+    # Analysis is READY only when every required inference test passes.
+    # A subset that could not be tested is not considered READY.
     analysis_ok = (
-        bool(tested_analysis_results)
-        and all(tested_analysis_results)
+        bool(analysis_results)
+        and all(
+            result is True
+            for result in analysis_results.values()
+        )
     )
 
-    analysis_status = (
-        True
-        if analysis_ok
-        else False
-        if any(result is False for result in analysis_results.values())
-        else None
-    )
+    analysis_status = analysis_ok
 
-    history_ok = database_ok
+    # Database initialization alone is not enough.
+    # Execute an actual history query before declaring History READY.
+    history_ok = False
+    history_error = None
+
+    if database_ok:
+        try:
+            history_records = database.get_prediction_history(
+                limit=1
+            )
+
+            # The query must return a valid collection.
+            if history_records is None:
+                raise RuntimeError(
+                    "The prediction-history query returned no valid result."
+                )
+
+            history_ok = True
+
+            logger.info(
+                "Prediction history query passed. "
+                "Records retrieved: %s",
+                len(history_records),
+            )
+
+        except Exception as exc:
+            history_error = str(exc)
+
+            add_startup_issue(
+                "History",
+                "The database initialized, but the actual "
+                f"prediction-history query failed: {exc}",
+            )
+
+    else:
+        history_error = str(database_error or "Database initialization failed.")
 
     online = (
         database_ok
         and datasets_ok
         and analysis_ok
+        and history_ok
     )
 
     runtime_health_report = {
@@ -582,6 +615,7 @@ def initialize_runtime():
         "models": models_ok,
         "analysis": analysis_status,
         "history": history_ok,
+        "history_error": history_error,
         "online": online,
         "datasets_by_subset": dict(dataset_results),
         "models_by_subset": dict(model_results),
@@ -827,11 +861,17 @@ def delete_all_prediction_records():
 # ============================================================
 
 
-
 def launch_application():
-    """Launch the GUI before running startup diagnostics."""
+    """
+    Start the GUI immediately.
+
+    Runtime health checks are performed asynchronously by the
+    MainWindow startup worker, allowing the initial CHECKING
+    indicators to become visible before validation begins.
+    """
 
     from PySide6.QtWidgets import QApplication
+
     from gui.main_window import MainWindow
 
     app = QApplication(sys.argv)

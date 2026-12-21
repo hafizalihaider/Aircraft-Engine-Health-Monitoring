@@ -1138,7 +1138,6 @@ class EngineSelectionPanel(GlassPanel):
         super().__init__(parent)
 
         self.setMinimumWidth(250)
-
         self.setSizePolicy(
             QSizePolicy.Policy.Expanding,
             QSizePolicy.Policy.Fixed
@@ -1147,6 +1146,13 @@ class EngineSelectionPanel(GlassPanel):
         self.engine_ids = set()
         self.dataset_loaded = False
         self.current_subset = ""
+
+        # Startup subsystem availability.
+        # All controls begin unavailable until real checks finish.
+        self.system_dataset_ready = False
+        self.system_analysis_ready = False
+        self.system_history_ready = False
+        self.system_checking = True
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(14, 12, 14, 12)
@@ -1159,7 +1165,6 @@ class EngineSelectionPanel(GlassPanel):
         heading_layout.setSpacing(2)
 
         heading = QLabel("ENGINE CONTROL")
-
         heading.setStyleSheet("""
             color: white;
             font-size: 14px;
@@ -1168,10 +1173,7 @@ class EngineSelectionPanel(GlassPanel):
             background: transparent;
         """)
 
-        subtitle = QLabel(
-            "SELECTION & CONFIGURATION"
-        )
-
+        subtitle = QLabel("SELECTION & CONFIGURATION")
         subtitle.setStyleSheet("""
             color: rgba(155,205,235,190);
             font-size: 8px;
@@ -1185,7 +1187,6 @@ class EngineSelectionPanel(GlassPanel):
 
         header.addWidget(make_heading_icon())
         header.addLayout(heading_layout, 1)
-
         layout.addLayout(header)
 
         layout.addWidget(
@@ -1204,6 +1205,7 @@ class EngineSelectionPanel(GlassPanel):
         ])
 
         self.subset_combo.setCurrentIndex(-1)
+        self.subset_combo.setEnabled(False)
 
         self.subset_combo.lineEdit().setPlaceholderText(
             "Select dataset"
@@ -1220,7 +1222,6 @@ class EngineSelectionPanel(GlassPanel):
         """)
 
         self.subset_combo.lineEdit().installEventFilter(self)
-
         layout.addWidget(self.subset_combo)
 
         layout.addWidget(
@@ -1235,33 +1236,21 @@ class EngineSelectionPanel(GlassPanel):
         self.engine_combo.setFocusPolicy(
             Qt.FocusPolicy.StrongFocus
         )
-
         self.engine_combo.setCursor(
             Qt.CursorShape.PointingHandCursor
         )
-
         self.engine_combo.setInsertPolicy(
             QComboBox.InsertPolicy.NoInsert
         )
 
-        # Set the placeholder on the actual editable QLineEdit.
-        # QComboBox.setPlaceholderText() alone does not reliably
-        # display it in an editable combo box at startup.
         self.engine_combo.lineEdit().setPlaceholderText(
             "Select or type engine ID"
         )
-
         self.engine_combo.lineEdit().setValidator(
             QIntValidator(1, 9999, self)
         )
-
-        self.engine_combo.lineEdit().setClearButtonEnabled(
-            True
-        )
-
-        self.engine_combo.lineEdit().installEventFilter(
-            self
-        )
+        self.engine_combo.lineEdit().setClearButtonEnabled(True)
+        self.engine_combo.lineEdit().installEventFilter(self)
 
         self.engine_combo.lineEdit().setStyleSheet("""
             QLineEdit {
@@ -1280,10 +1269,7 @@ class EngineSelectionPanel(GlassPanel):
             }
         """)
 
-        _style_clear_button(
-            self.engine_combo.lineEdit()
-        )
-
+        _style_clear_button(self.engine_combo.lineEdit())
         layout.addWidget(self.engine_combo)
 
         button_row = QHBoxLayout()
@@ -1298,7 +1284,7 @@ class EngineSelectionPanel(GlassPanel):
 
         self.reset_button = AnimatedActionButton(
             "reset",
-            "Reset engine selection",
+            "Refresh all system health checks",
             "#FFBE62"
         )
 
@@ -1312,6 +1298,15 @@ class EngineSelectionPanel(GlassPanel):
         self.reset_button.setObjectName("reset")
         self.history_button.setObjectName("history")
 
+        # Repurpose the existing Reset control.
+        self.reset_button.setText("REFRESH")
+        self.reset_button.setToolTip(
+            "Refresh Dataset, Analysis, and History system health"
+        )
+        self.reset_button.setAccessibleName(
+            "Refresh system health"
+        )
+
         button_row.addWidget(self.analyze_button, 1)
         button_row.addWidget(self.reset_button, 1)
         button_row.addWidget(self.history_button, 1)
@@ -1321,19 +1316,15 @@ class EngineSelectionPanel(GlassPanel):
         self.subset_combo.currentTextChanged.connect(
             self._on_subset_changed
         )
-
         self.engine_combo.lineEdit().textChanged.connect(
             self._on_engine_changed
         )
-
         self.analyze_button.clicked.connect(
             self.request_analysis
         )
-
         self.reset_button.clicked.connect(
             self.reset_requested.emit
         )
-
         self.history_button.clicked.connect(
             self.history_requested.emit
         )
@@ -1344,16 +1335,70 @@ class EngineSelectionPanel(GlassPanel):
         self._apply_placeholder_colors()
         self._update_readiness()
 
+    # ---------------------------------------------------------
+    # SYSTEM AVAILABILITY
+    # ---------------------------------------------------------
+
+    def set_system_availability(
+        self,
+        dataset_ready,
+        analysis_ready,
+        history_ready,
+        checking=False,
+    ):
+        """
+        Apply actual startup/Refresh results to the controls.
+
+        This method does not perform health checks. MainWindow
+        supplies the results after its background worker finishes.
+        """
+
+        self.system_dataset_ready = bool(dataset_ready)
+        self.system_analysis_ready = bool(analysis_ready)
+        self.system_history_ready = bool(history_ready)
+        self.system_checking = bool(checking)
+
+        operational_enabled = not self.system_checking
+
+        self.subset_combo.setEnabled(
+            operational_enabled
+            and self.system_dataset_ready
+        )
+
+        self.history_button.setEnabled(
+            operational_enabled
+            and self.system_history_ready
+        )
+
+        # The Refresh button must remain available in every state.
+        self.reset_button.setEnabled(True)
+
+        self._update_readiness()
+
+    # ---------------------------------------------------------
+    # EVENT FILTER
+    # ---------------------------------------------------------
+
     def eventFilter(self, watched, event):
         if event.type() == QEvent.Type.MouseButtonPress:
 
-            if watched is self.subset_combo.lineEdit():
+            if (
+                watched is self.subset_combo.lineEdit()
+                and self.subset_combo.isEnabled()
+            ):
                 self.subset_combo.showPopup()
 
-            elif watched is self.engine_combo.lineEdit():
+            elif (
+                watched is self.engine_combo.lineEdit()
+                and self.engine_combo.isEnabled()
+            ):
                 self.engine_combo.showPopup()
 
         return super().eventFilter(watched, event)
+
+    # ---------------------------------------------------------
+    # LABEL
+    # ---------------------------------------------------------
 
     @staticmethod
     def create_label(text):
@@ -1369,11 +1414,18 @@ class EngineSelectionPanel(GlassPanel):
 
         return label
 
+    # ---------------------------------------------------------
+    # PLACEHOLDER COLORS
+    # ---------------------------------------------------------
+
     def _apply_placeholder_colors(self):
         placeholder_color = QColor("#718096")
         normal_text_color = QColor("#FFFFFF")
 
-        for combo in (self.subset_combo, self.engine_combo):
+        for combo in (
+            self.subset_combo,
+            self.engine_combo,
+        ):
             palette = combo.palette()
 
             for color_group in (
@@ -1436,7 +1488,14 @@ class EngineSelectionPanel(GlassPanel):
 
                 line_edit.setPalette(line_palette)
 
+    # ---------------------------------------------------------
+    # DATASET SELECTION
+    # ---------------------------------------------------------
+
     def _on_subset_changed(self, subset):
+        if not self.system_dataset_ready or self.system_checking:
+            return
+
         self.current_subset = subset
         self.dataset_loaded = False
         self.engine_ids.clear()
@@ -1445,31 +1504,75 @@ class EngineSelectionPanel(GlassPanel):
         self.engine_combo.clear()
         self.engine_combo.setCurrentIndex(-1)
         self.engine_combo.clearEditText()
-
         self.engine_combo.lineEdit().setPlaceholderText(
             "Select or type engine ID"
         )
-
         self.engine_combo.blockSignals(False)
+
         self.engine_combo.setEnabled(False)
 
         self._update_readiness()
         self.subset_changed.emit(subset)
 
+    # ---------------------------------------------------------
+    # ENGINE SELECTION
+    # ---------------------------------------------------------
+
     def _on_engine_changed(self, engine_text):
         self._update_readiness()
+
+    # ---------------------------------------------------------
+    # CONTROL READINESS
+    # ---------------------------------------------------------
 
     def _update_readiness(self):
         text = self.engine_combo.currentText().strip()
 
-        valid = (
-            self.dataset_loaded
-            and bool(self.current_subset)
-            and text.isdigit()
+        valid_engine = (
+            text.isdigit()
             and int(text) in self.engine_ids
         )
 
-        self.analyze_button.setEnabled(bool(valid))
+        can_select_engine = (
+            not self.system_checking
+            and self.system_dataset_ready
+            and self.dataset_loaded
+            and bool(self.engine_ids)
+        )
+
+        self.engine_combo.setEnabled(
+            can_select_engine
+        )
+
+        can_analyze = (
+            not self.system_checking
+            and self.system_dataset_ready
+            and self.system_analysis_ready
+            and self.dataset_loaded
+            and bool(self.current_subset)
+            and valid_engine
+        )
+
+        self.analyze_button.setEnabled(
+            can_analyze
+        )
+
+        self.subset_combo.setEnabled(
+            not self.system_checking
+            and self.system_dataset_ready
+        )
+
+        self.history_button.setEnabled(
+            not self.system_checking
+            and self.system_history_ready
+        )
+
+        # Never disable the Refresh control.
+        self.reset_button.setEnabled(True)
+
+    # ---------------------------------------------------------
+    # SET ENGINE IDS
+    # ---------------------------------------------------------
 
     def set_engine_ids(self, engine_ids):
         ids = sorted(
@@ -1489,19 +1592,19 @@ class EngineSelectionPanel(GlassPanel):
 
         self.engine_combo.setCurrentIndex(-1)
         self.engine_combo.clearEditText()
-
         self.engine_combo.lineEdit().setPlaceholderText(
             "Select or type engine ID"
         )
-
         self.engine_combo.blockSignals(False)
-
-        self.engine_combo.setEnabled(bool(ids))
 
         self._apply_placeholder_colors()
         _style_clear_button(self.engine_combo.lineEdit())
 
         self._update_readiness()
+
+    # ---------------------------------------------------------
+    # CLEAR DATASET
+    # ---------------------------------------------------------
 
     def _clear_dataset_selection(self):
         self.dataset_loaded = False
@@ -1511,19 +1614,19 @@ class EngineSelectionPanel(GlassPanel):
         self.engine_combo.clear()
         self.engine_combo.setCurrentIndex(-1)
         self.engine_combo.clearEditText()
-
         self.engine_combo.lineEdit().setPlaceholderText(
             "Select or type engine ID"
         )
-
         self.engine_combo.blockSignals(False)
-
-        self.engine_combo.setEnabled(False)
 
         self._apply_placeholder_colors()
         _style_clear_button(self.engine_combo.lineEdit())
 
         self._update_readiness()
+
+    # ---------------------------------------------------------
+    # DATASET ERROR
+    # ---------------------------------------------------------
 
     def set_dataset_error(
         self,
@@ -1539,17 +1642,28 @@ class EngineSelectionPanel(GlassPanel):
             "error"
         )
 
+    # ---------------------------------------------------------
+    # GET SELECTION
+    # ---------------------------------------------------------
+
     def get_selection(self):
         return (
             self.subset_combo.currentText(),
             self.engine_combo.currentText().strip()
         )
 
+    # ---------------------------------------------------------
+    # REQUEST ANALYSIS
+    # ---------------------------------------------------------
+
     def request_analysis(self):
         subset, engine_id = self.get_selection()
 
         if (
-            not self.dataset_loaded
+            self.system_checking
+            or not self.system_dataset_ready
+            or not self.system_analysis_ready
+            or not self.dataset_loaded
             or not subset
             or not engine_id.isdigit()
             or int(engine_id) not in self.engine_ids
@@ -1562,7 +1676,18 @@ class EngineSelectionPanel(GlassPanel):
             engine_id
         )
 
+    # ---------------------------------------------------------
+    # RESET PANEL
+    # ---------------------------------------------------------
+
     def reset_panel(self):
+        """
+        Clear the current engine selection.
+
+        MainWindow must not connect the Refresh button to this
+        method. The button now requests a complete system Refresh.
+        """
+
         self.current_subset = ""
         self.dataset_loaded = False
         self.engine_ids.clear()
@@ -1575,20 +1700,15 @@ class EngineSelectionPanel(GlassPanel):
         self.engine_combo.clear()
         self.engine_combo.setCurrentIndex(-1)
         self.engine_combo.clearEditText()
-
         self.engine_combo.lineEdit().setPlaceholderText(
             "Select or type engine ID"
         )
-
         self.engine_combo.blockSignals(False)
-
-        self.engine_combo.setEnabled(False)
 
         self._apply_placeholder_colors()
         _style_clear_button(self.engine_combo.lineEdit())
 
         self._update_readiness()
-
 
 class PredictionHistoryPanel(GlassPanel):
     refresh_requested = Signal()

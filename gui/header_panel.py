@@ -98,7 +98,7 @@ class HeaderPanel(GlassPanel):
     }
 
     STATUS_COLORS = {
-        "checking": "#55D9FF",
+        "checking": "#FFFFFF",
         "ready": "#65E5A7",
         "error": "#FF5555",
         "idle": "#8294AA",
@@ -1089,7 +1089,7 @@ class HeaderPanel(GlassPanel):
 
         self.status_label.setText("SYSTEM CHECKING")
         self.status_label.setStyleSheet(
-            self._status_stylesheet("#55D9FF")
+            self._status_stylesheet("#FFFFFF")
         )
 
         self.loading_indicator.start()
