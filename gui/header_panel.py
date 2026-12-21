@@ -1038,31 +1038,36 @@ class HeaderPanel(GlassPanel):
     # =====================================================
     # OVERALL STATUS SYNCHRONIZATION
     # =====================================================
+
     def _update_overall_status(self):
         """
-        Overall status represents application availability.
-
-        ERROR:
-            At least one subsystem has a confirmed failure.
-
-        CHECKING:
-            Every subsystem is still unchecked.
-
-        ONLINE:
-            No subsystem has a confirmed failure.
-            Individual subsystems may still be CHECKING.
+        Calculate overall system availability from actual
+        subsystem health results.
         """
 
-        states = list(self.component_statuses.values())
+        states = [
+            self.component_statuses[component]
+            for component in self.COMPONENTS
+        ]
 
-        if self._forced_error or "error" in states:
+        if self._forced_error or all(
+            state == "error" for state in states
+        ):
             self._show_error_status()
 
-        elif all(state == "checking" for state in states):
-            self._show_checking_status()
+        elif all(
+            state == "ready" for state in states
+        ):
+            self._show_online_status()
+
+        elif any(
+            state == "ready" for state in states
+        ):
+            self._show_degraded_status()
 
         else:
-            self._show_online_status()
+            self._show_checking_status()
+
 
 
     def set_system_status(self, online=None):
@@ -1101,6 +1106,28 @@ class HeaderPanel(GlassPanel):
         self.status_label.setText("SYSTEM ONLINE")
         self.status_label.setStyleSheet(
             self._status_stylesheet("#65E5A7")
+        )
+
+        self.loading_indicator.stop()
+        self.error_icon.hide()
+        self.dot.show()
+
+        self.blink_visible = True
+        self.blink_status()
+
+
+    def _show_degraded_status(self):
+        """
+        Display DEGRADED when at least one subsystem is
+        operational but the entire application is not READY.
+        """
+
+        self.online = True
+        self.dot_color = "#F4BD65"
+
+        self.status_label.setText("SYSTEM DEGRADED")
+        self.status_label.setStyleSheet(
+            self._status_stylesheet("#F4BD65")
         )
 
         self.loading_indicator.stop()

@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout, QHBoxLayout, QLabel,
     QComboBox, QPushButton, QTableWidget, QTableWidgetItem,
     QHeaderView, QSizePolicy, QGraphicsDropShadowEffect,
-    QFrame, QToolButton
+    QFrame, QToolButton, QDialog
 )
 from gui.glass_effect import GlassPanel
 
@@ -457,7 +457,7 @@ class AnimatedActionButton(QPushButton):
         super().leaveEvent(event)
 
 
-class GlassNotification(GlassPanel):
+class GlassNotification(QDialog):
     """Centered, non-modal notification using custom SVG icons."""
 
     DIALOG_WIDTH = 440
@@ -1035,6 +1035,9 @@ class GlassNotification(GlassPanel):
         )
 
         self._fade_animation.start()
+
+    def paintEvent(self, event):
+        GlassPanel.paintEvent(self, event)
 
 
 def _reposition_glass_notifications(parent):

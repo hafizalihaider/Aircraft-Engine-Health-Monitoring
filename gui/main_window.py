@@ -65,6 +65,7 @@ class MainWindow(QMainWindow):
 
         try:
             self.startup_issues = drain_startup_issues() or []
+
         except Exception as error:
             self.startup_issues.append({
                 "component": "Startup diagnostics",
@@ -73,12 +74,13 @@ class MainWindow(QMainWindow):
 
         try:
             self.runtime_health = get_runtime_health_report()
+
         except Exception as error:
             self.runtime_health = {
                 "database": False,
-                "datasets": False,
+                "datasets": None,
                 "models": False,
-                "analysis": False,
+                "analysis": None,
                 "history": False,
                 "online": False,
                 "datasets_by_subset": {},
@@ -95,15 +97,33 @@ class MainWindow(QMainWindow):
             self.database_available = bool(
                 is_database_available()
             )
+
         except Exception:
             self.database_available = False
 
-        # No dataset or engine is selected at startup.
-        # Therefore Dataset and Analysis are not failures.
-        self.dataset_state = "checking"
-        self.analysis_state = "checking"
+        # -----------------------------------------------------
+        # APPLY REAL STARTUP CHECK RESULTS
+        # -----------------------------------------------------
 
-        # Database availability alone does not prove that
+        dataset_result = self.runtime_health.get("datasets")
+
+        if dataset_result is True:
+            self.dataset_state = "ready"
+        elif dataset_result is False:
+            self.dataset_state = "error"
+        else:
+            self.dataset_state = "checking"
+
+        analysis_result = self.runtime_health.get("analysis")
+
+        if analysis_result is True:
+            self.analysis_state = "ready"
+        elif analysis_result is False:
+            self.analysis_state = "error"
+        else:
+            self.analysis_state = "checking"
+
+        # Database health_check() alone does not prove that
         # prediction history can actually be queried.
         self.history_state = "checking"
 
@@ -134,8 +154,7 @@ class MainWindow(QMainWindow):
             "Select a dataset to begin."
         )
 
-        # Perform an actual history query after the interface
-        # and history panel have been constructed.
+        # Test history using an actual database query.
         QTimer.singleShot(
             0,
             self.refresh_history,
@@ -145,6 +164,7 @@ class MainWindow(QMainWindow):
             0,
             self._display_startup_notifications,
         )
+
 
     # =========================================================
     # HEALTH MANAGEMENT
