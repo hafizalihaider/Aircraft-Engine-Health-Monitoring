@@ -1126,36 +1126,6 @@ class HeaderPanel(GlassPanel):
         self.error_icon.show()
 
     # =====================================================
-    # LEGACY SYSTEM STATUS METHOD
-    # =====================================================
-    def set_system_status(self, online):
-        """
-        Backward-compatible overall status method.
-
-        True:
-            Confirms all subsystems are operational.
-
-        False:
-            Recalculates the overall status without overwriting
-            individual subsystem states.
-        """
-
-        if online:
-            self._forced_error = False
-
-            for component in self.COMPONENTS:
-                self.set_component_status(
-                    component,
-                    "ready",
-                )
-
-            return
-
-        # Do not reset individual subsystem states.
-        # Preserve actual CHECKING, READY, and ERROR results.
-        self._update_overall_status()
-
-    # =====================================================
     # STATUS BLINKING
     # =====================================================
     def blink_status(self):

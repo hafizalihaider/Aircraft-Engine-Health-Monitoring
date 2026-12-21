@@ -98,23 +98,14 @@ class MainWindow(QMainWindow):
         except Exception:
             self.database_available = False
 
-        self.dataset_state = (
-            "ready"
-            if self.runtime_health.get("datasets", False)
-            else "error"
-        )
+        # No dataset or engine is selected at startup.
+        # Therefore Dataset and Analysis are not failures.
+        self.dataset_state = "checking"
+        self.analysis_state = "checking"
 
-        self.analysis_state = (
-            "ready"
-            if self.runtime_health.get("analysis", False)
-            else "error"
-        )
-
-        self.history_state = (
-            "ready"
-            if self.database_available
-            else "error"
-        )
+        # Database availability alone does not prove that
+        # prediction history can actually be queried.
+        self.history_state = "checking"
 
         # -----------------------------------------------------
         # ANALYSIS STATE
@@ -141,6 +132,13 @@ class MainWindow(QMainWindow):
         self.dashboard.log_message(
             "Aircraft Health Monitoring System initialized. "
             "Select a dataset to begin."
+        )
+
+        # Perform an actual history query after the interface
+        # and history panel have been constructed.
+        QTimer.singleShot(
+            0,
+            self.refresh_history,
         )
 
         QTimer.singleShot(
@@ -186,17 +184,11 @@ class MainWindow(QMainWindow):
 
     def _update_overall_system_status(self):
         """
-        Overall status is online only when all three
-        operational subsystems are ready.
+        Overall status is calculated from the three independent
+        subsystem states by HeaderPanel.
         """
 
-        all_ready = (
-            self.dataset_state == "ready"
-            and self.analysis_state == "ready"
-            and self.history_state == "ready"
-        )
-
-        self.header.set_system_status(all_ready)
+        self.header.set_system_status()
 
     def _synchronize_header_health(self):
         """Apply the initial runtime health report to the header."""
@@ -683,7 +675,9 @@ class MainWindow(QMainWindow):
         """
         Load and validate the selected dataset.
 
-        A failed dataset load does not change history health.
+        Dataset, Analysis, and History maintain independent states.
+        A dataset failure does not mean an analysis failure when
+        inference was never attempted.
         """
 
         self.current_subset = ""
@@ -703,7 +697,7 @@ class MainWindow(QMainWindow):
 
         self._set_component_health(
             "analysis",
-            "idle",
+            "checking",
             "Analysis has not been run for the selected dataset.",
         )
 
@@ -735,8 +729,8 @@ class MainWindow(QMainWindow):
                 f"{subset}: {len(engine_ids)} engines loaded.",
             )
 
-            # Startup validation already deserialized the model
-            # and executed a sample prediction for each valid subset.
+            # Use the actual startup inference validation result
+            # for the selected dataset only.
             analysis_ready = self._get_subset_health(
                 "analysis",
                 subset,
@@ -748,17 +742,19 @@ class MainWindow(QMainWindow):
                     "ready",
                     f"{subset} model passed startup inference validation.",
                 )
+
             elif analysis_ready is False:
                 self._set_component_health(
                     "analysis",
                     "error",
                     f"{subset} model failed startup inference validation.",
                 )
+
             else:
                 self._set_component_health(
                     "analysis",
-                    "idle",
-                    "No successful inference validation is available.",
+                    "checking",
+                    "Analysis validation has not been completed.",
                 )
 
             self.dashboard.log_message(
@@ -784,10 +780,12 @@ class MainWindow(QMainWindow):
                 str(error),
             )
 
+            # Analysis was not attempted. Do not falsely report
+            # an analysis/model failure because the dataset failed.
             self._set_component_health(
                 "analysis",
-                "error",
-                "Analysis cannot run because the selected dataset failed to load.",
+                "checking",
+                "Analysis was not attempted because the selected dataset failed to load.",
             )
 
             self.dashboard.log_message(
