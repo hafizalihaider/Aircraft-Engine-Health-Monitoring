@@ -10,7 +10,8 @@ from src.health_monitor import HealthMonitor
 from src.maintenance_manager import MaintenanceManager
 from src.rul_predictor import RULPredictor
 from src.database import Database
-
+from PySide6.QtGui import QSurfaceFormat
+from PySide6.QtWidgets import QApplication
 
 # ============================================================
 # PROJECT CONFIGURATION
@@ -863,16 +864,21 @@ def delete_all_prediction_records():
 
 def launch_application():
     """
-    Start the GUI immediately.
-
-    Runtime health checks are performed asynchronously by the
-    MainWindow startup worker, allowing the initial CHECKING
-    indicators to become visible before validation begins.
+    Start the GUI after configuring the OpenGL surface format.
     """
 
+    from PySide6.QtGui import QSurfaceFormat
     from PySide6.QtWidgets import QApplication
 
-    from gui.main_window import MainWindow
+    # Configure OpenGL before QApplication initialization.
+    surface_format = QSurfaceFormat()
+    surface_format.setRenderableType(
+        QSurfaceFormat.RenderableType.OpenGL
+    )
+    surface_format.setAlphaBufferSize(8)
+    surface_format.setSamples(0)
+
+    QSurfaceFormat.setDefaultFormat(surface_format)
 
     app = QApplication(sys.argv)
 
@@ -881,6 +887,9 @@ def launch_application():
     )
 
     try:
+        # Import only after the main module has finished loading.
+        from gui.main_window import MainWindow
+
         window = MainWindow()
         window.show()
 

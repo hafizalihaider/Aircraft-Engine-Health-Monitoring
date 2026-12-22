@@ -1,10 +1,12 @@
 
+import json
 import math
+import struct
 from pathlib import Path
+from time import perf_counter
 
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
-    QCheckBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -81,36 +83,40 @@ def make_panel_heading(title, subtitle):
 
 
 # ---------------------------------------------------------------------
-# ENGINE 3D PANEL
+# ENGINE DIGITAL TWIN
 # ---------------------------------------------------------------------
 
 class Engine3DPanel(GlassPanel):
     """
-    Analysis-driven turbofan engine visualization.
+    Analysis-driven turbofan digital twin.
 
-    Features:
+    Capabilities:
         - Lazy GLB loading after successful analysis
+        - GLB node-to-VTK actor mapping using geometric bounds
         - Fully exploded default configuration
         - Adjustable component separation
-        - RUL-driven procedural spool animation
-        - Component-specific colours
-        - X-ray casing visualization
+        - X-ray external casing visualization
+        - Component-specific subsystem colours
+        - Independent LP and HP spool animation
+        - RUL and health-dependent visual animation
         - Interactive VTK camera controls
-        - Camera reset
+        - Camera-only reset
 
     IMPORTANT:
-        Animation speed is a visualization indicator derived from RUL.
-        It is NOT a measured or predicted physical engine RPM.
+        Animation is a visual representation of predicted condition.
+        It is not measured or predicted physical engine RPM.
+
+        When health_score is unavailable, stable-sensor fraction is
+        used only as a provisional visual proxy. It is not a validated
+        engine-health metric.
     """
 
     error_occurred = Signal(str, str)
 
-    # Engine-X GLB component indices.
-    #
-    # These indices are used only when the importer produces exactly
-    # 113 actors in the same order as the GLB mesh/node inventory.
-
     EXPECTED_ACTOR_COUNT = 113
+    MAX_RUL = 125.0
+
+    # GLB node identifiers.
 
     FAN_COMPONENTS = set(range(1, 27))
 
@@ -132,9 +138,18 @@ class Engine3DPanel(GlassPanel):
 
     BEARING_COMPONENTS = {97, 98, 99, 100, 101}
 
-    ACCESSORY_COMPONENTS = {107, 108, 109, 110, 111, 112}
+    ACCESSORY_COMPONENTS = {
+        107, 108, 109, 110, 111,
+    }
 
-    # Component palette.
+    FIXED_COMPONENTS = {112}
+
+    ROTATING_COMPONENTS = (
+        LP_SPOOL_COMPONENTS | HP_SPOOL_COMPONENTS
+    )
+
+    XRAY_COMPONENTS = CASING_COMPONENTS
+
     COLORS = {
         "fan": (0.20, 0.65, 0.88),
         "booster": (0.22, 0.78, 0.76),
@@ -151,16 +166,14 @@ class Engine3DPanel(GlassPanel):
     CRITICAL_COLOR = (1.0, 0.12, 0.12)
     WARNING_COLOR = (1.0, 0.48, 0.12)
 
-    MAX_RUL = 125.0
-
     def __init__(self, parent=None):
         super().__init__(parent)
 
         self._analysis_active = False
         self._initialization_started = False
-        self._vtk_ready = False
-        self._error_reported = False
         self._initialization_error = None
+        self._error_reported = False
+        self._vtk_ready = False
 
         self.importer = None
         self.renderer = None
@@ -168,22 +181,34 @@ class Engine3DPanel(GlassPanel):
 
         self._actors = []
         self._actor_bounds = []
-        self._actor_origins = []
+
+        self._actor_node_ids = []
+        self._node_to_actor = {}
+
         self._actor_positions = []
+        self._actor_origins = []
         self._actor_orientations = []
-        self._actor_explosion_vectors = []
+
         self._actor_base_colors = []
         self._actor_base_opacities = []
+        self._actor_base_specular = []
+        self._actor_base_ambient = []
 
-        self._model_diagonal = 1.0
+        self._actor_explosion_vectors = []
+        self._actor_explosion_scales = []
+
         self._assembly_center = (0.0, 0.0, 0.0)
+        self._model_diagonal = 1.0
+
         self._shaft_axis_pivot = (0.0, 0.0, 0.0)
-
         self._initial_camera = None
-        self._analysis_result = None
 
+        self._analysis_result = None
         self._engine_context_text = "ENGINE"
+
         self._predicted_rul = None
+        self._health_score = None
+        self._health_score_source = None
         self._condition_level = "UNKNOWN"
 
         self._actor_mapping_valid = False
@@ -192,8 +217,13 @@ class Engine3DPanel(GlassPanel):
         self._xray_enabled = False
         self._component_colors_enabled = True
 
-        self._animation_angle = 0.0
-        self._animation_speed = 0.0
+        self._lp_angle = 0.0
+        self._hp_angle = 0.0
+
+        self._lp_speed = 0.0
+        self._hp_speed = 0.0
+
+        self._last_animation_time = None
 
         self.model_path = (
             Path(__file__).resolve().parent.parent
@@ -204,7 +234,9 @@ class Engine3DPanel(GlassPanel):
 
         self.animation_timer = QTimer(self)
         self.animation_timer.setInterval(33)
-        self.animation_timer.timeout.connect(self._animate_engine)
+        self.animation_timer.timeout.connect(
+            self._animate_engine
+        )
 
         self._build_interface()
 
@@ -226,17 +258,21 @@ class Engine3DPanel(GlassPanel):
         )
 
         self.viewport_frame = QFrame(self)
-        self.viewport_frame.setObjectName("engine3DViewport")
+        self.viewport_frame.setObjectName(
+            "engine3DViewport"
+        )
 
         self.viewport_frame.setStyleSheet(
             "QFrame#engine3DViewport{"
-            "background:rgba(3,17,30,105);"
+            "background:transparent;"
             "border:1px solid rgba(105,170,205,48);"
             "border-radius:10px;"
             "}"
         )
 
-        self.viewport_layout = QVBoxLayout(self.viewport_frame)
+        self.viewport_layout = QVBoxLayout(
+            self.viewport_frame
+        )
         self.viewport_layout.setContentsMargins(5, 5, 5, 5)
         self.viewport_layout.setSpacing(0)
 
@@ -245,7 +281,9 @@ class Engine3DPanel(GlassPanel):
             "Run an engine analysis to load the 3D model."
         )
 
-        self.placeholder.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.placeholder.setAlignment(
+            Qt.AlignmentFlag.AlignCenter
+        )
         self.placeholder.setWordWrap(True)
 
         self.placeholder.setStyleSheet(
@@ -257,7 +295,10 @@ class Engine3DPanel(GlassPanel):
             "padding:18px;"
         )
 
-        self.viewport_layout.addWidget(self.placeholder, 1)
+        self.viewport_layout.addWidget(
+            self.placeholder,
+            1,
+        )
 
         layout.addWidget(self.viewport_frame, 1)
 
@@ -270,7 +311,9 @@ class Engine3DPanel(GlassPanel):
         footer.setContentsMargins(2, 1, 2, 0)
         footer.setSpacing(8)
 
-        self.model_status_label = QLabel("WAITING FOR ANALYSIS")
+        self.model_status_label = QLabel(
+            "WAITING FOR ANALYSIS"
+        )
 
         self.model_status_label.setStyleSheet(
             "color:#8FAFC3;"
@@ -283,7 +326,8 @@ class Engine3DPanel(GlassPanel):
 
         self.rul_label = QLabel("PREDICTED RUL: —")
         self.rul_label.setAlignment(
-            Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter
+            Qt.AlignmentFlag.AlignRight
+            | Qt.AlignmentFlag.AlignVCenter
         )
 
         self.rul_label.setStyleSheet(
@@ -318,18 +362,10 @@ class Engine3DPanel(GlassPanel):
 
         self.reset_button = QPushButton("RESET VIEW")
         self.reset_button.setToolTip(
-            "Restore the initial camera and fully exploded configuration."
+            "Restore the original camera position only."
         )
-        self.reset_button.clicked.connect(self.reset_view)
-
-        self.explode_button = QPushButton("EXPLODED")
-        self.explode_button.setCheckable(True)
-        self.explode_button.setChecked(True)
-        self.explode_button.setToolTip(
-            "Enable or disable the exploded engine configuration."
-        )
-        self.explode_button.toggled.connect(
-            self._toggle_exploded_view
+        self.reset_button.clicked.connect(
+            self.reset_view
         )
 
         self.xray_button = QPushButton("X-RAY")
@@ -337,48 +373,54 @@ class Engine3DPanel(GlassPanel):
         self.xray_button.setToolTip(
             "Make external engine casings transparent."
         )
-        self.xray_button.toggled.connect(self.set_xray_mode)
+        self.xray_button.toggled.connect(
+            self.set_xray_mode
+        )
 
-        self.color_button = QPushButton("COMPONENT COLORS")
+        self.color_button = QPushButton(
+            "COMPONENT COLORS"
+        )
         self.color_button.setCheckable(True)
         self.color_button.setChecked(True)
         self.color_button.setToolTip(
-            "Toggle component-specific visualization colours."
+            "Toggle component-specific colours."
         )
         self.color_button.toggled.connect(
             self.set_component_colors
         )
 
+        button_style = (
+            "QPushButton{"
+            "color:#CBE7F4;"
+            "background:rgba(28,77,101,100);"
+            "border:1px solid rgba(105,190,220,85);"
+            "border-radius:5px;"
+            "padding:2px 9px;"
+            "font-size:8px;"
+            "font-weight:900;"
+            "}"
+            "QPushButton:hover{"
+            "background:rgba(35,112,140,155);"
+            "}"
+            "QPushButton:checked{"
+            "color:#F2FCFF;"
+            "background:rgba(25,119,145,190);"
+            "border-color:rgba(104,220,239,180);"
+            "}"
+        )
+
         for button in (
             self.reset_button,
-            self.explode_button,
             self.xray_button,
             self.color_button,
         ):
-            button.setCursor(Qt.CursorShape.PointingHandCursor)
-            button.setFixedHeight(25)
-            button.setStyleSheet(
-                "QPushButton{"
-                "color:#CBE7F4;"
-                "background:rgba(28,77,101,100);"
-                "border:1px solid rgba(105,190,220,85);"
-                "border-radius:5px;"
-                "padding:2px 9px;"
-                "font-size:8px;"
-                "font-weight:900;"
-                "}"
-                "QPushButton:hover{"
-                "background:rgba(35,112,140,155);"
-                "}"
-                "QPushButton:checked{"
-                "color:#F2FCFF;"
-                "background:rgba(25,119,145,190);"
-                "border-color:rgba(104,220,239,180);"
-                "}"
+            button.setCursor(
+                Qt.CursorShape.PointingHandCursor
             )
+            button.setFixedHeight(25)
+            button.setStyleSheet(button_style)
 
-        explosion_label = QLabel("SEPARATION")
-
+        explosion_label = QLabel("EXPLODED VIEW")
         explosion_label.setStyleSheet(
             "color:#91AFC2;"
             "font-size:8px;"
@@ -390,15 +432,12 @@ class Engine3DPanel(GlassPanel):
         self.explosion_slider = QSlider(
             Qt.Orientation.Horizontal
         )
-
         self.explosion_slider.setRange(0, 100)
         self.explosion_slider.setValue(100)
         self.explosion_slider.setFixedWidth(95)
-
         self.explosion_slider.setToolTip(
-            "Adjust the distance between engine components."
+            "Adjust the separation distance between components."
         )
-
         self.explosion_slider.valueChanged.connect(
             self._apply_explosion
         )
@@ -423,7 +462,6 @@ class Engine3DPanel(GlassPanel):
         )
 
         self.explosion_value_label = QLabel("100%")
-
         self.explosion_value_label.setMinimumWidth(27)
         self.explosion_value_label.setStyleSheet(
             "color:#B8D5E4;"
@@ -434,7 +472,6 @@ class Engine3DPanel(GlassPanel):
         )
 
         row.addWidget(self.reset_button)
-        row.addWidget(self.explode_button)
         row.addWidget(self.xray_button)
         row.addWidget(self.color_button)
 
@@ -451,7 +488,7 @@ class Engine3DPanel(GlassPanel):
     # -----------------------------------------------------------------
 
     def set_analysis_result(self, result):
-        """Reveal the engine after a successful prediction."""
+        """Reveal the digital twin after a successful prediction."""
 
         self._analysis_result = dict(result or {})
         self._analysis_active = True
@@ -466,7 +503,8 @@ class Engine3DPanel(GlassPanel):
             )
         else:
             self.rul_label.setText(
-                f"PREDICTED RUL: {self._predicted_rul:.2f} CYCLES"
+                f"PREDICTED RUL: "
+                f"{self._predicted_rul:.2f} CYCLES"
             )
 
         subset = self._analysis_result.get("subset", "—")
@@ -477,9 +515,11 @@ class Engine3DPanel(GlassPanel):
             f"{subset}  ·  ENGINE {unit_id}  ·  CYCLE {cycle}"
         )
 
+        self._extract_health_score()
         self._update_condition()
 
         if self._vtk_ready:
+            self._apply_component_colors()
             self._apply_condition_colors()
             self._show_loaded_model()
             return
@@ -498,13 +538,17 @@ class Engine3DPanel(GlassPanel):
             QTimer.singleShot(0, self._initialize_vtk)
 
     def clear_analysis(self):
-        """Hide the engine when analysis is cleared."""
+        """Hide the digital twin when the analysis is cleared."""
 
         self._analysis_active = False
         self._analysis_result = None
+
         self._predicted_rul = None
+        self._health_score = None
+        self._health_score_source = None
 
         self.animation_timer.stop()
+        self._last_animation_time = None
 
         if self.vtk_widget is not None:
             self.vtk_widget.hide()
@@ -515,52 +559,409 @@ class Engine3DPanel(GlassPanel):
             "ENGINE DIGITAL TWIN\n\n"
             "Run an engine analysis to load the 3D model."
         )
-
         self.placeholder.show()
 
         self.model_status_label.setText(
             "WAITING FOR ANALYSIS"
         )
-
         self.rul_label.setText("PREDICTED RUL: —")
 
         if self._vtk_ready:
-            self._animation_angle = 0.0
-            self._set_explosion_value(100)
+            self._lp_angle = 0.0
+            self._hp_angle = 0.0
+
             self._restore_actor_rotations()
-            self._restore_camera()
+            self._set_explosion_value(100)
+            self._set_xray_state(False)
+
+            self._component_colors_enabled = True
+
+            self.color_button.blockSignals(True)
+            self.color_button.setChecked(True)
+            self.color_button.blockSignals(False)
+
+            self._apply_component_colors()
+            self._render()
+
+    # -----------------------------------------------------------------
+    # HEALTH AND CONDITION
+    # -----------------------------------------------------------------
+
+    def _extract_health_score(self):
+        """
+        Extract a health score from the analysis result.
+
+        Preferred:
+            health_score: 0-100 or 0-1.
+
+        Fallback:
+            stable_sensors / total_sensors.
+
+        The fallback measures sensor stability only. It is not a
+        validated engine-health score.
+        """
+
+        self._health_score = None
+        self._health_score_source = None
+
+        supplied_score = self._finite_number(
+            self._analysis_result.get("health_score")
+        )
+
+        if supplied_score is not None:
+
+            if 0.0 <= supplied_score <= 1.0:
+                self._health_score = supplied_score
+
+            elif 0.0 <= supplied_score <= 100.0:
+                self._health_score = supplied_score / 100.0
+
+            if self._health_score is not None:
+                self._health_score_source = "health_score"
+                return
+
+        health_status = self._analysis_result.get(
+            "health_status"
+        )
+
+        if not isinstance(health_status, dict):
+            return
+
+        increasing = self._finite_number(
+            health_status.get("increasing_sensors")
+        )
+        decreasing = self._finite_number(
+            health_status.get("decreasing_sensors")
+        )
+        stable = self._finite_number(
+            health_status.get("stable_sensors")
+        )
+
+        if (
+            increasing is None
+            or decreasing is None
+            or stable is None
+        ):
+            return
+
+        total = increasing + decreasing + stable
+
+        if total <= 0:
+            return
+
+        self._health_score = min(
+            max(stable / total, 0.0),
+            1.0,
+        )
+
+        self._health_score_source = "sensor_stability_proxy"
 
     def _update_condition(self):
 
         if self._predicted_rul is None:
             self._condition_level = "UNKNOWN"
+        else:
+            rul = max(0.0, self._predicted_rul)
+
+            if rul <= 15:
+                self._condition_level = "CRITICAL"
+            elif rul <= 40:
+                self._condition_level = "WARNING"
+            else:
+                self._condition_level = "HEALTHY"
+
+        if (
+            self._predicted_rul is None
+            or self._health_score is None
+        ):
+            self._lp_speed = 0.0
+            self._hp_speed = 0.0
             return
 
-        rul = max(0.0, self._predicted_rul)
-
-        if rul <= 25:
-            self._condition_level = "CRITICAL"
-        elif rul <= 62.5:
-            self._condition_level = "WARNING"
-        else:
-            self._condition_level = "HEALTHY"
-
         normalized_rul = min(
-            max(rul / self.MAX_RUL, 0.0),
+            max(self._predicted_rul / self.MAX_RUL, 0.0),
             1.0,
         )
 
-        # This is a visualization rate, not physical engine RPM.
-        self._animation_speed = (
-            0.8 + normalized_rul * 7.2
+        # Both RUL and the available health signal contribute.
+        # This is a visualization formula, not a physical engine model.
+        condition_factor = (
+            0.5 * normalized_rul
+            + 0.5 * self._health_score
         )
+
+        self._lp_speed = (
+            12.0 + 108.0 * condition_factor
+        )
+
+        self._hp_speed = self._lp_speed * 1.28
+
+    # -----------------------------------------------------------------
+    # GLB METADATA
+    # -----------------------------------------------------------------
+
+    @staticmethod
+    def _read_glb(path):
+        """Read the JSON and binary chunks from a GLB file."""
+
+        with open(path, "rb") as file:
+            data = file.read()
+
+        if len(data) < 20:
+            raise ValueError("GLB file is incomplete.")
+
+        magic, version, total_length = struct.unpack_from(
+            "<4sII",
+            data,
+            0,
+        )
+
+        if magic != b"glTF":
+            raise ValueError("Invalid GLB file signature.")
+
+        if version != 2:
+            raise ValueError(
+                f"Unsupported GLB version: {version}"
+            )
+
+        if total_length > len(data):
+            raise ValueError(
+                "GLB declares a length larger than the file."
+            )
+
+        offset = 12
+        gltf_json = None
+        binary_data = b""
+
+        while offset + 8 <= total_length:
+
+            chunk_length, chunk_type = struct.unpack_from(
+                "<II",
+                data,
+                offset,
+            )
+            offset += 8
+
+            chunk = data[offset:offset + chunk_length]
+            offset += chunk_length
+
+            if chunk_type == 0x4E4F534A:
+                gltf_json = json.loads(
+                    chunk.decode("utf-8").rstrip("\x00 ")
+                )
+
+            elif chunk_type == 0x004E4942:
+                binary_data = chunk
+
+        if gltf_json is None:
+            raise ValueError(
+                "GLB JSON chunk was not found."
+            )
+
+        return gltf_json, binary_data
+
+    @staticmethod
+    def _accessor_position_bounds(
+        gltf,
+        binary_data,
+        accessor_index,
+    ):
+        """Read POSITION min/max values from a GLB accessor."""
+
+        accessors = gltf.get("accessors", [])
+
+        if accessor_index >= len(accessors):
+            raise ValueError(
+                "GLB references an invalid accessor."
+            )
+
+        accessor = accessors[accessor_index]
+
+        if "min" in accessor and "max" in accessor:
+            minimum = accessor["min"]
+            maximum = accessor["max"]
+
+            return (
+                tuple(float(v) for v in minimum),
+                tuple(float(v) for v in maximum),
+            )
+
+        if accessor.get("componentType") != 5126:
+            raise ValueError(
+                "Unsupported POSITION component type."
+            )
+
+        if accessor.get("type") != "VEC3":
+            raise ValueError(
+                "Expected POSITION VEC3 accessor."
+            )
+
+        buffer_views = gltf.get("bufferViews", [])
+
+        buffer_view_index = accessor.get("bufferView")
+
+        if buffer_view_index is None:
+            raise ValueError(
+                "Sparse POSITION accessors are unsupported."
+            )
+
+        view = buffer_views[buffer_view_index]
+
+        start = (
+            view.get("byteOffset", 0)
+            + accessor.get("byteOffset", 0)
+        )
+
+        stride = view.get("byteStride", 12)
+        count = accessor["count"]
+
+        points = []
+
+        for index in range(count):
+            x, y, z = struct.unpack_from(
+                "<fff",
+                binary_data,
+                start + index * stride,
+            )
+            points.append((x, y, z))
+
+        if not points:
+            raise ValueError(
+                "POSITION accessor contains no vertices."
+            )
+
+        minimum = tuple(
+            min(point[axis] for point in points)
+            for axis in range(3)
+        )
+
+        maximum = tuple(
+            max(point[axis] for point in points)
+            for axis in range(3)
+        )
+
+        return minimum, maximum
+
+    def _get_glb_node_bounds(self):
+        """
+        Build node-index -> expected world-space bounds.
+
+        The model uses a root scale of 0.001.
+        """
+
+        gltf, binary_data = self._read_glb(self.model_path)
+
+        nodes = gltf.get("nodes", [])
+        meshes = gltf.get("meshes", [])
+
+        scenes = gltf.get("scenes", [])
+        scene_index = gltf.get("scene", 0)
+
+        if scenes and scene_index < len(scenes):
+            roots = scenes[scene_index].get("nodes", [])
+        else:
+            roots = list(range(len(nodes)))
+
+        world_scales = {}
+
+        def walk(node_index, parent_scale):
+
+            node = nodes[node_index]
+
+            local_scale = node.get(
+                "scale",
+                [1.0, 1.0, 1.0],
+            )
+
+            combined_scale = tuple(
+                parent_scale[axis] * float(local_scale[axis])
+                for axis in range(3)
+            )
+
+            world_scales[node_index] = combined_scale
+
+            for child in node.get("children", []):
+                walk(child, combined_scale)
+
+        for root_index in roots:
+            walk(root_index, (1.0, 1.0, 1.0))
+
+        node_bounds = {}
+
+        for node_index, node in enumerate(nodes):
+
+            mesh_index = node.get("mesh")
+
+            if mesh_index is None:
+                continue
+
+            if mesh_index >= len(meshes):
+                continue
+
+            primitives = meshes[mesh_index].get(
+                "primitives",
+                [],
+            )
+
+            if not primitives:
+                continue
+
+            attributes = primitives[0].get(
+                "attributes",
+                {},
+            )
+
+            position_accessor = attributes.get("POSITION")
+
+            if position_accessor is None:
+                continue
+
+            minimum, maximum = self._accessor_position_bounds(
+                gltf,
+                binary_data,
+                position_accessor,
+            )
+
+            scale = world_scales.get(
+                node_index,
+                (1.0, 1.0, 1.0),
+            )
+
+            transformed_min = []
+            transformed_max = []
+
+            for axis in range(3):
+
+                a = minimum[axis] * scale[axis]
+                b = maximum[axis] * scale[axis]
+
+                transformed_min.append(min(a, b))
+                transformed_max.append(max(a, b))
+
+            node_bounds[node_index] = (
+                transformed_min[0],
+                transformed_max[0],
+                transformed_min[1],
+                transformed_max[1],
+                transformed_min[2],
+                transformed_max[2],
+            )
+
+        if len(node_bounds) != self.EXPECTED_ACTOR_COUNT:
+            raise RuntimeError(
+                "Unexpected GLB component inventory: "
+                f"{len(node_bounds)} mesh nodes found; "
+                f"{self.EXPECTED_ACTOR_COUNT} expected."
+            )
+
+        return node_bounds
 
     # -----------------------------------------------------------------
     # VTK INITIALIZATION
     # -----------------------------------------------------------------
 
     def _initialize_vtk(self):
-        """Import the GLB after an analysis result becomes available."""
+        """Import the GLB after a successful analysis."""
 
         if not self._analysis_active:
             self._initialization_started = False
@@ -589,6 +990,15 @@ class Engine3DPanel(GlassPanel):
                 self.viewport_frame
             )
 
+            self.vtk_widget.setAttribute(
+                Qt.WidgetAttribute.WA_TranslucentBackground,
+                True,
+            )
+            self.vtk_widget.setStyleSheet(
+                "background:transparent;"
+                "border:0;"
+            )
+
             self.viewport_layout.addWidget(
                 self.vtk_widget,
                 1,
@@ -600,6 +1010,9 @@ class Engine3DPanel(GlassPanel):
                 raise RuntimeError(
                     "VTK did not provide a render window."
                 )
+
+            render_window.SetAlphaBitPlanes(1)
+            render_window.SetMultiSamples(0)
 
             self.vtk_widget.Initialize()
 
@@ -621,26 +1034,28 @@ class Engine3DPanel(GlassPanel):
                     "The GLB importer did not create a renderer."
                 )
 
-            self.renderer.SetBackground(
-                0.018,
-                0.045,
-                0.075,
-            )
+            # Transparent renderer background.
+            self.renderer.SetBackground(0.0, 0.0, 0.0)
+            self.renderer.SetBackgroundAlpha(0.0)
+
+            self.renderer.SetUseDepthPeeling(True)
+            self.renderer.SetMaximumNumberOfPeels(100)
+            self.renderer.SetOcclusionRatio(0.1)
 
             self._capture_engine_actors()
 
             if not self._actors:
                 raise RuntimeError(
-                    "The GLB loaded but contains no renderable actors."
+                    "The GLB contains no renderable actors."
                 )
+
+            self._map_actors_to_glb_nodes()
 
             self._vtk_ready = True
 
-            # Apply component colours before the initial render.
             self._apply_component_colors()
             self._apply_condition_colors()
 
-            # Start in a fully exploded configuration.
             self._set_explosion_value(100)
 
             self.renderer.ResetCamera()
@@ -661,28 +1076,24 @@ class Engine3DPanel(GlassPanel):
             )
 
     # -----------------------------------------------------------------
-    # ACTOR CAPTURE
+    # ACTOR CAPTURE AND MAPPING
     # -----------------------------------------------------------------
 
     def _capture_engine_actors(self):
-        """
-        Capture imported actors and their original properties.
-
-        The component index mapping is enabled only when the importer
-        returns the expected 113 actors. This avoids silently applying
-        the wrong component labels to an unexpected actor collection.
-        """
 
         collection = self.renderer.GetActors()
 
         self._actors = []
         self._actor_bounds = []
-        self._actor_origins = []
+
         self._actor_positions = []
+        self._actor_origins = []
         self._actor_orientations = []
-        self._actor_explosion_vectors = []
+
         self._actor_base_colors = []
         self._actor_base_opacities = []
+        self._actor_base_specular = []
+        self._actor_base_ambient = []
 
         collection.InitTraversal()
 
@@ -705,16 +1116,17 @@ class Engine3DPanel(GlassPanel):
                 continue
 
             self._actors.append(actor)
-            self._actor_bounds.append(
-                tuple(float(value) for value in bounds)
-            )
 
-            self._actor_origins.append(
-                tuple(float(v) for v in actor.GetOrigin())
+            self._actor_bounds.append(
+                tuple(float(v) for v in bounds)
             )
 
             self._actor_positions.append(
                 tuple(float(v) for v in actor.GetPosition())
+            )
+
+            self._actor_origins.append(
+                tuple(float(v) for v in actor.GetOrigin())
             )
 
             self._actor_orientations.append(
@@ -731,40 +1143,128 @@ class Engine3DPanel(GlassPanel):
                 float(prop.GetOpacity())
             )
 
-        actor_count = len(self._actors)
+            self._actor_base_specular.append(
+                float(prop.GetSpecular())
+            )
 
-        self._actor_mapping_valid = (
-            actor_count == self.EXPECTED_ACTOR_COUNT
+            self._actor_base_ambient.append(
+                float(prop.GetAmbient())
+            )
+
+        if len(self._actors) != self.EXPECTED_ACTOR_COUNT:
+            raise RuntimeError(
+                "Unexpected VTK actor count: "
+                f"{len(self._actors)} actors found; "
+                f"{self.EXPECTED_ACTOR_COUNT} expected."
+            )
+
+    @staticmethod
+    def _bounds_error(first, second):
+
+        return max(
+            abs(float(first[index]) - float(second[index]))
+            for index in range(6)
         )
 
-        if not self._actor_mapping_valid:
+    def _map_actors_to_glb_nodes(self):
+        """
+        Match VTK actors to GLB node IDs using bounding boxes.
 
-            self.model_status_label.setText(
-                f"MODEL LOADED · {actor_count} ACTORS"
+        Actor traversal order is deliberately not used as a mapping.
+        """
+
+        expected_bounds = self._get_glb_node_bounds()
+
+        candidates = []
+
+        for actor_index, actor_bounds in enumerate(
+            self._actor_bounds
+        ):
+
+            for node_index, node_bounds in expected_bounds.items():
+
+                error = self._bounds_error(
+                    actor_bounds,
+                    node_bounds,
+                )
+
+                candidates.append(
+                    (error, actor_index, node_index)
+                )
+
+        candidates.sort(key=lambda item: item[0])
+
+        actor_to_node = {}
+        used_nodes = set()
+
+        tolerance = 1e-5
+
+        for error, actor_index, node_index in candidates:
+
+            if error > tolerance:
+                break
+
+            if actor_index in actor_to_node:
+                continue
+
+            if node_index in used_nodes:
+                continue
+
+            actor_to_node[actor_index] = node_index
+            used_nodes.add(node_index)
+
+        if len(actor_to_node) != self.EXPECTED_ACTOR_COUNT:
+            raise RuntimeError(
+                "GLB actor mapping failed. "
+                f"Only {len(actor_to_node)} of "
+                f"{self.EXPECTED_ACTOR_COUNT} actors "
+                "could be uniquely identified."
             )
+
+        self._actor_node_ids = [
+            actor_to_node[index]
+            for index in range(len(self._actors))
+        ]
+
+        self._node_to_actor = {
+            node_id: actor_index
+            for actor_index, node_id
+            in enumerate(self._actor_node_ids)
+        }
+
+        self._actor_mapping_valid = True
 
         self._calculate_model_geometry()
 
+    # -----------------------------------------------------------------
+    # MODEL GEOMETRY AND EXPLOSION DIRECTIONS
+    # -----------------------------------------------------------------
+
     def _calculate_model_geometry(self):
+        """Calculate robust axial and radial exploded-view directions."""
 
-        if not self._actor_bounds:
-            return
+        engine_bounds = [
+            bounds
+            for index, bounds in enumerate(self._actor_bounds)
+            if self._actor_node_ids[index] not in self.FIXED_COMPONENTS
+        ]
 
-        bounds = self._actor_bounds
+        if not engine_bounds:
+            raise RuntimeError("No engine geometry was found.")
 
         overall = (
-            min(item[0] for item in bounds),
-            max(item[1] for item in bounds),
-            min(item[2] for item in bounds),
-            max(item[3] for item in bounds),
-            min(item[4] for item in bounds),
-            max(item[5] for item in bounds),
+            min(b[0] for b in engine_bounds),
+            max(b[1] for b in engine_bounds),
+            min(b[2] for b in engine_bounds),
+            max(b[3] for b in engine_bounds),
+            min(b[4] for b in engine_bounds),
+            max(b[5] for b in engine_bounds),
         )
 
         center = (
-            (overall[0] + overall[1]) / 2.0,
-            (overall[2] + overall[3]) / 2.0,
-            (overall[4] + overall[5]) / 2.0,
+            (overall[0] + overall[1]) / 2,
+            (overall[2] + overall[3]) / 2,
+            (overall[4] + overall[5]) / 2,
         )
 
         self._assembly_center = center
@@ -775,97 +1275,169 @@ class Engine3DPanel(GlassPanel):
             + (overall[5] - overall[4]) ** 2
         )
 
-        self._model_diagonal = max(
-            diagonal,
-            1e-6,
-        )
-
-        # The Engine-X model's shaft axis is assumed to be X.
-        # This should be visually verified against the imported GLB.
-        self._shaft_axis_pivot = center
+        self._model_diagonal = max(diagonal, 1e-6)
 
         self._actor_explosion_vectors = []
+        self._actor_explosion_scales = []
 
-        for index, item in enumerate(bounds):
+        # Engine axis is X.
+        # Each component receives a deterministic axial direction.
+        axial_groups = {
+            "front": set(range(0, 30)) | set(range(45, 49)),
+            "middle": set(range(30, 63)),
+            "combustion": set(range(63, 88)),
+            "rear": set(range(88, 107)),
+            "accessory": set(range(107, 112)),
+        }
+
+        for index, bounds in enumerate(self._actor_bounds):
+
+            node_id = self._actor_node_ids[index]
+
+            if node_id in self.FIXED_COMPONENTS:
+                self._actor_explosion_vectors.append((0.0, 0.0, 0.0))
+                self._actor_explosion_scales.append(0.0)
+                continue
 
             component_center = (
-                (item[0] + item[1]) / 2.0,
-                (item[2] + item[3]) / 2.0,
-                (item[4] + item[5]) / 2.0,
+                (bounds[0] + bounds[1]) / 2,
+                (bounds[2] + bounds[3]) / 2,
+                (bounds[4] + bounds[5]) / 2,
             )
 
-            vector = [
-                component_center[axis] - center[axis]
-                for axis in range(3)
-            ]
+            dx = component_center[0] - center[0]
+            dy = component_center[1] - center[1]
+            dz = component_center[2] - center[2]
 
-            length = math.sqrt(
-                sum(value * value for value in vector)
+            radial_length = math.hypot(dy, dz)
+
+            if radial_length > 1e-8:
+                radial = (
+                    0.0,
+                    dy / radial_length,
+                    dz / radial_length,
+                )
+            else:
+                radial = self._central_component_direction(node_id)
+
+            # Alternate axial direction by assembly group.
+            if node_id in axial_groups["front"]:
+                axial_sign = -1.0
+            elif node_id in axial_groups["middle"]:
+                axial_sign = 1.0
+            elif node_id in axial_groups["combustion"]:
+                axial_sign = -1.0
+            elif node_id in axial_groups["rear"]:
+                axial_sign = 1.0
+            else:
+                axial_sign = -1.0
+
+            # Use radial movement for outer components and axial
+            # movement to separate components along the shaft.
+            axial_weight = 0.70
+            radial_weight = 0.90
+
+            vector = (
+                axial_sign * axial_weight,
+                radial[1] * radial_weight,
+                radial[2] * radial_weight,
             )
 
-            if length < self._model_diagonal * 0.015:
+            length = math.sqrt(sum(v * v for v in vector))
 
-                vector = self._fallback_explosion_direction(
-                    index
-                )
+            direction = tuple(v / length for v in vector)
 
-                length = math.sqrt(
-                    sum(value * value for value in vector)
-                )
-
-            self._actor_explosion_vectors.append(
-                tuple(
-                    value / max(length, 1e-9)
-                    for value in vector
-                )
+            self._actor_explosion_vectors.append(direction)
+            self._actor_explosion_scales.append(
+                self._component_explosion_scale(node_id)
             )
+
 
     @staticmethod
-    def _fallback_explosion_direction(index):
-        """Generate deterministic directions for central components."""
+    def _central_component_direction(node_id):
+        """Assign deterministic directions to central components."""
 
-        angle = index * 2.399963229728653
+        if node_id in {0, 34}:
+            return (1.0, 0.0, 0.0)
 
-        x = math.cos(angle) * 0.65
-        y = math.sin(angle) * 0.85
-        z = 0.55 if index % 2 == 0 else -0.55
+        if node_id in {1, 2} or 27 <= node_id <= 29:
+            return (-1.0, 0.0, 0.0)
 
-        return (x, y, z)
+        if 30 <= node_id <= 33:
+            return (1.0, 0.0, 0.0)
+
+        if 35 <= node_id <= 44:
+            return (-1.0, 0.0, 0.0)
+
+        if 63 <= node_id <= 87:
+            return (0.0, 0.0, 1.0)
+
+        if node_id in {97, 98, 99, 100, 101}:
+            return (0.0, 1.0, 0.0)
+
+        return (0.0, 0.0, 1.0)
+
+    @staticmethod
+    def _component_explosion_scale(node_id):
+        """Visual separation multipliers, not manufacturing tolerances."""
+
+        if node_id in {0, 34}:
+            return 1.35
+
+        if 1 <= node_id <= 26:
+            return 1.15
+
+        if 27 <= node_id <= 44:
+            return 1.10
+
+        if 45 <= node_id <= 62:
+            return 0.90
+
+        if 63 <= node_id <= 87:
+            return 1.00
+
+        if 88 <= node_id <= 106:
+            return 1.20
+
+        if 107 <= node_id <= 111:
+            return 1.35
+
+        return 1.0
 
     # -----------------------------------------------------------------
-    # COMPONENT COLOURS
+    # COMPONENT CLASSIFICATION AND COLOURS
     # -----------------------------------------------------------------
 
-    def _get_component_color(self, index):
+    def _get_component_color(self, node_id):
 
-        if index in self.FAN_COMPONENTS:
+        if node_id in self.FAN_COMPONENTS:
             return self.COLORS["fan"]
 
-        if index in self.BOOSTER_COMPONENTS:
+        if node_id in self.BOOSTER_COMPONENTS:
             return self.COLORS["booster"]
 
-        if index in self.HPC_COMPONENTS:
+        if node_id in self.HPC_COMPONENTS:
             return self.COLORS["compressor"]
 
-        if index in self.LPT_COMPONENTS:
+        if (
+            node_id in self.LPT_COMPONENTS
+            or node_id in self.HPT_COMPONENTS
+        ):
             return self.COLORS["turbine"]
 
-        if index in self.HPT_COMPONENTS:
-            return self.COLORS["turbine"]
-
-        if index in self.COMBUSTOR_COMPONENTS:
+        if node_id in self.COMBUSTOR_COMPONENTS:
             return self.COLORS["combustor"]
 
-        if index in self.CASING_COMPONENTS:
+        if node_id in self.CASING_COMPONENTS:
             return self.COLORS["casing"]
 
-        if index in self.BEARING_COMPONENTS:
+        if node_id in self.BEARING_COMPONENTS:
             return self.COLORS["bearing"]
 
-        if index in self.ACCESSORY_COMPONENTS:
+        if node_id in self.ACCESSORY_COMPONENTS:
             return self.COLORS["accessory"]
 
-        if index in {0, 34}:
+        if node_id in {0, 34}:
             return self.COLORS["shaft"]
 
         return self.COLORS["neutral"]
@@ -875,31 +1447,28 @@ class Engine3DPanel(GlassPanel):
         if not self._vtk_ready:
             return
 
-        for index, actor in enumerate(self._actors):
+        for actor_index, actor in enumerate(self._actors):
 
             prop = actor.GetProperty()
 
             if self._component_colors_enabled:
+                node_id = self._actor_node_ids[actor_index]
 
-                if self._actor_mapping_valid:
-                    color = self._get_component_color(index)
-                else:
-                    color = self.COLORS["neutral"]
-
-                prop.SetColor(*color)
-
+                prop.SetColor(
+                    *self._get_component_color(node_id)
+                )
             else:
-
-                if index < len(self._actor_base_colors):
-                    prop.SetColor(
-                        *self._actor_base_colors[index]
-                    )
+                prop.SetColor(
+                    *self._actor_base_colors[actor_index]
+                )
 
             prop.SetInterpolationToPhong()
             prop.SetAmbient(0.20)
             prop.SetDiffuse(0.78)
             prop.SetSpecular(0.35)
             prop.SetSpecularPower(28)
+
+        self._apply_xray_properties()
 
     def set_component_colors(self, enabled):
 
@@ -916,46 +1485,46 @@ class Engine3DPanel(GlassPanel):
 
     def _apply_condition_colors(self):
         """
-        Apply condition colours to turbine hot-section components.
+        Apply RUL-based visual highlights.
 
-        The base component palette is retained when condition is healthy.
-        Warning and critical states highlight turbine components.
+        These are visualization heuristics, not validated
+        maintenance thresholds.
         """
 
         if not self._vtk_ready:
             return
 
-        if not self._actor_mapping_valid:
-            return
-
         if not self._component_colors_enabled:
             return
 
+        if not self._actor_mapping_valid:
+            return
+
         if self._condition_level == "HEALTHY":
-            self._apply_component_colors()
             return
 
         if self._condition_level == "WARNING":
             highlight = self.WARNING_COLOR
+
         elif self._condition_level == "CRITICAL":
             highlight = self.CRITICAL_COLOR
+
         else:
             return
 
-        for index, actor in enumerate(self._actors):
+        for actor_index, actor in enumerate(self._actors):
 
-            if index in self.HPT_COMPONENTS or index in self.LPT_COMPONENTS:
+            node_id = self._actor_node_ids[actor_index]
+
+            if (
+                node_id in self.HPT_COMPONENTS
+                or node_id in self.LPT_COMPONENTS
+            ):
                 actor.GetProperty().SetColor(*highlight)
 
     # -----------------------------------------------------------------
     # EXPLODED VIEW
     # -----------------------------------------------------------------
-
-    def _toggle_exploded_view(self, checked):
-
-        self._set_explosion_value(
-            100 if checked else 0
-        )
 
     def _set_explosion_value(self, value):
 
@@ -972,40 +1541,41 @@ class Engine3DPanel(GlassPanel):
         value = max(0, min(100, int(value)))
 
         self._explosion_amount = value
+        self.explosion_value_label.setText(f"{value}%")
 
-        self.explosion_value_label.setText(
-            f"{value}%"
-        )
-
-        if not self._vtk_ready or not self._actors:
+        if not self._vtk_ready:
             return
 
         amount = value / 100.0
 
-        # Full separation is deliberately stronger than the old
-        # implementation, which only moved components by 24% of
-        # the model diagonal.
-        maximum_offset = (
-            self._model_diagonal * 0.42 * amount
-        )
+        # Deliberately substantial displacement for visible separation.
+        maximum_offset = self._model_diagonal * 0.55 * amount
 
-        for actor, position, direction in zip(
-            self._actors,
-            self._actor_positions,
-            self._actor_explosion_vectors,
-        ):
+        for index, actor in enumerate(self._actors):
 
-            actor.SetPosition(
-                position[0] + direction[0] * maximum_offset,
-                position[1] + direction[1] * maximum_offset,
-                position[2] + direction[2] * maximum_offset,
+            node_id = self._actor_node_ids[index]
+
+            if node_id in self.FIXED_COMPONENTS:
+                actor.SetPosition(*self._actor_positions[index])
+                continue
+
+            base = self._actor_positions[index]
+            direction = self._actor_explosion_vectors[index]
+            scale = self._actor_explosion_scales[index]
+
+            offset = maximum_offset * scale
+
+            new_position = (
+                base[0] + direction[0] * offset,
+                base[1] + direction[1] * offset,
+                base[2] + direction[2] * offset,
             )
 
-        self.explode_button.blockSignals(True)
-        self.explode_button.setChecked(value > 0)
-        self.explode_button.blockSignals(False)
+            actor.SetPosition(*new_position)
+            actor.Modified()
 
         self._render()
+
 
     # -----------------------------------------------------------------
     # X-RAY MODE
@@ -1018,90 +1588,118 @@ class Engine3DPanel(GlassPanel):
         if not self._vtk_ready:
             return
 
-        if not self._actor_mapping_valid:
-            self.model_status_label.setText(
-                "X-RAY UNAVAILABLE · COMPONENT MAP INVALID"
-            )
-            self._render()
+        self._apply_xray_properties()
+        self._render()
+
+    def _set_xray_state(self, enabled):
+
+        self._xray_enabled = bool(enabled)
+
+        self.xray_button.blockSignals(True)
+        self.xray_button.setChecked(self._xray_enabled)
+        self.xray_button.blockSignals(False)
+
+        self._apply_xray_properties()
+
+    def _apply_xray_properties(self):
+
+        if not self._vtk_ready:
             return
 
-        for index, actor in enumerate(self._actors):
+        for actor_index, actor in enumerate(self._actors):
 
-            if index not in self.CASING_COMPONENTS:
+            node_id = self._actor_node_ids[actor_index]
+
+            if node_id not in self.XRAY_COMPONENTS:
                 continue
 
             prop = actor.GetProperty()
 
             if self._xray_enabled:
-                prop.SetOpacity(0.13)
-                prop.SetSpecular(0.05)
+                prop.SetOpacity(0.15)
+                prop.SetSpecular(0.08)
+                prop.SetAmbient(0.35)
             else:
                 prop.SetOpacity(
-                    self._actor_base_opacities[index]
+                    self._actor_base_opacities[actor_index]
                 )
-                prop.SetSpecular(0.35)
-
-        self._render()
+                prop.SetSpecular(
+                    self._actor_base_specular[actor_index]
+                )
+                prop.SetAmbient(
+                    self._actor_base_ambient[actor_index]
+                )
 
     # -----------------------------------------------------------------
-    # ENGINE ANIMATION
+    # LP AND HP SPOOL ANIMATION
     # -----------------------------------------------------------------
 
     def _animate_engine(self):
-        """
-        Procedural spool animation.
+        """Animate LP and HP assemblies using RUL and health signals."""
 
-        RUL controls the visualization speed only.
-        This is not a physical RPM prediction.
-        """
+        if not self._analysis_active:
+            return
 
-        if not self._analysis_active or not self._vtk_ready:
+        if not self._vtk_ready:
             return
 
         if not self._actor_mapping_valid:
             return
 
-        if self._predicted_rul is None:
+        if (
+            self._predicted_rul is None
+            or self._health_score is None
+        ):
             return
 
-        self._animation_angle += self._animation_speed
+        now = perf_counter()
 
-        self._animation_angle %= 360.0
+        if self._last_animation_time is None:
+            self._last_animation_time = now
+            return
+
+        delta_time = min(
+            max(now - self._last_animation_time, 0.0),
+            0.1,
+        )
+
+        self._last_animation_time = now
+
+        self._lp_angle = (
+            self._lp_angle + self._lp_speed * delta_time
+        ) % 360.0
+
+        self._hp_angle = (
+            self._hp_angle + self._hp_speed * delta_time
+        ) % 360.0
 
         self._apply_spool_rotations()
-
         self._render()
 
     def _apply_spool_rotations(self):
 
-        angle = self._animation_angle
+        for actor_index, actor in enumerate(self._actors):
 
-        for index, actor in enumerate(self._actors):
+            node_id = self._actor_node_ids[actor_index]
 
-            if index in self.LP_SPOOL_COMPONENTS:
+            base = self._actor_orientations[actor_index]
 
-                base = self._actor_orientations[index]
+            if node_id in self.LP_SPOOL_COMPONENTS:
 
-                actor.SetOrigin(
-                    *self._shaft_axis_pivot
-                )
+                actor.SetOrigin(*self._shaft_axis_pivot)
 
                 actor.SetOrientation(
-                    base[0] + angle,
+                    base[0] + self._lp_angle,
                     base[1],
                     base[2],
                 )
 
-            elif index in self.HP_SPOOL_COMPONENTS:
+            elif node_id in self.HP_SPOOL_COMPONENTS:
 
-                base = self._actor_orientations[index]
-
-                actor.SetOrigin(
-                    *self._shaft_axis_pivot
-                )
+                actor.SetOrigin(*self._shaft_axis_pivot)
 
                 actor.SetOrientation(
-                    base[0] + angle * 1.35,
+                    base[0] + self._hp_angle,
                     base[1],
                     base[2],
                 )
@@ -1110,9 +1708,7 @@ class Engine3DPanel(GlassPanel):
 
         for index, actor in enumerate(self._actors):
 
-            actor.SetOrigin(
-                *self._actor_origins[index]
-            )
+            actor.SetOrigin(*self._actor_origins[index])
 
             actor.SetOrientation(
                 *self._actor_orientations[index]
@@ -1137,6 +1733,7 @@ class Engine3DPanel(GlassPanel):
         }
 
     def _restore_camera(self):
+        """Restore camera parameters without changing model state."""
 
         if not self._vtk_ready:
             return
@@ -1175,24 +1772,19 @@ class Engine3DPanel(GlassPanel):
         )
 
         self.renderer.ResetCameraClippingRange()
-
         self._render()
 
     def reset_view(self):
-        """Restore the original camera and default exploded layout."""
+        """
+        Reset only the camera.
 
-        if not self._vtk_ready:
-            return
-
-        self._animation_angle = 0.0
-
-        self._restore_actor_rotations()
-
-        self._set_explosion_value(100)
-
-        self.explode_button.blockSignals(True)
-        self.explode_button.setChecked(True)
-        self.explode_button.blockSignals(False)
+        Intentionally does not modify:
+            - exploded-view slider
+            - component positions
+            - X-ray state
+            - component colours
+            - spool animation angles
+        """
 
         self._restore_camera()
 
@@ -1202,7 +1794,10 @@ class Engine3DPanel(GlassPanel):
 
     def _show_loaded_model(self):
 
-        if not self._analysis_active or not self._vtk_ready:
+        if not self._analysis_active:
+            return
+
+        if not self._vtk_ready:
             return
 
         self.placeholder.hide()
@@ -1210,13 +1805,27 @@ class Engine3DPanel(GlassPanel):
         self.vtk_widget.show()
         self.toolbar.show()
 
+        health_description = ""
+
+        if self._health_score_source == "sensor_stability_proxy":
+            health_description = "  ·  STABILITY PROXY"
+        elif self._health_score_source == "health_score":
+            health_description = "  ·  HEALTH SCORE"
+        else:
+            health_description = "  ·  HEALTH UNAVAILABLE"
+
         self.model_status_label.setText(
             f"{self._engine_context_text}"
             f"  ·  {self._condition_level}"
+            f"{health_description}"
             f"  ·  MODEL READY"
         )
 
-        if self._predicted_rul is not None:
+        if (
+            self._predicted_rul is not None
+            and self._health_score is not None
+        ):
+            self._last_animation_time = None
             self.animation_timer.start()
         else:
             self.animation_timer.stop()
@@ -1231,12 +1840,13 @@ class Engine3DPanel(GlassPanel):
         if self.renderer is None:
             return
 
-        self.renderer.ResetCameraClippingRange()
-
         render_window = self.vtk_widget.GetRenderWindow()
 
-        if render_window is not None:
-            render_window.Render()
+        if render_window is None:
+            return
+
+        self.renderer.ResetCameraClippingRange()
+        render_window.Render()
 
     # -----------------------------------------------------------------
     # ERROR HANDLING
@@ -1297,14 +1907,12 @@ class Engine3DPanel(GlassPanel):
     def _finite_number(value):
 
         try:
-
             number = float(value)
 
-            return (
-                number
-                if math.isfinite(number)
-                else None
-            )
+            if math.isfinite(number):
+                return number
+
+            return None
 
         except (TypeError, ValueError):
             return None
