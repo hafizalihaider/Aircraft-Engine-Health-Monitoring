@@ -2381,6 +2381,9 @@ class DashboardPanel(QWidget):
         layout.addWidget(self.engine_view, 1)
 
     def set_result(self, result):
+        """Pass the successful prediction to the 3D digital-twin panel."""
+        self.engine_view.set_analysis_result(result)
+
         self.log_message(
             f"Analysis complete: "
             f"{result.get('subset')} / "
@@ -2391,6 +2394,9 @@ class DashboardPanel(QWidget):
         )
 
     def clear(self):
+        """Hide the digital twin when the current analysis is cleared."""
+        self.engine_view.clear_analysis()
+
         self.log_message(
             "Displayed engine selection and measurements reset."
         )
