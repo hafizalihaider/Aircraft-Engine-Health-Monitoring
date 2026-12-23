@@ -10,8 +10,7 @@ from src.health_monitor import HealthMonitor
 from src.maintenance_manager import MaintenanceManager
 from src.rul_predictor import RULPredictor
 from src.database import Database
-from PySide6.QtGui import QSurfaceFormat
-from PySide6.QtWidgets import QApplication
+
 
 # ============================================================
 # PROJECT CONFIGURATION
@@ -462,8 +461,6 @@ def check_model_assets(dataset_results):
             )
             continue
 
-        # A valid model is not evidence of successful inference.
-        # But an invalid dataset also cannot prove model inference failed.
         if not dataset_results.get(subset, False):
             analysis_results[subset] = None
 
@@ -517,7 +514,6 @@ def check_model_assets(dataset_results):
     return model_results, analysis_results
 
 
-
 # ============================================================
 # RUNTIME HEALTH INITIALIZATION
 # ============================================================
@@ -533,7 +529,6 @@ def initialize_runtime():
 
     global runtime_health_report
 
-    # Prevent notifications from a previous check appearing again.
     startup_issues.clear()
 
     database_ok = initialize_database()
@@ -554,8 +549,6 @@ def initialize_runtime():
         and all(model_results.values())
     )
 
-    # Analysis is READY only when every required inference test passes.
-    # A subset that could not be tested is not considered READY.
     analysis_ok = (
         bool(analysis_results)
         and all(
@@ -566,8 +559,6 @@ def initialize_runtime():
 
     analysis_status = analysis_ok
 
-    # Database initialization alone is not enough.
-    # Execute an actual history query before declaring History READY.
     history_ok = False
     history_error = None
 
@@ -577,7 +568,6 @@ def initialize_runtime():
                 limit=1
             )
 
-            # The query must return a valid collection.
             if history_records is None:
                 raise RuntimeError(
                     "The prediction-history query returned no valid result."
@@ -601,7 +591,9 @@ def initialize_runtime():
             )
 
     else:
-        history_error = str(database_error or "Database initialization failed.")
+        history_error = str(
+            database_error or "Database initialization failed."
+        )
 
     online = (
         database_ok
@@ -861,21 +853,26 @@ def delete_all_prediction_records():
 # APPLICATION LAUNCHER
 # ============================================================
 
-
 def launch_application():
     """
     Start the GUI after configuring the OpenGL surface format.
+
+    The default format must be set before QApplication is created.
+    This requests an alpha-capable OpenGL surface for VTK rendering.
     """
 
     from PySide6.QtGui import QSurfaceFormat
     from PySide6.QtWidgets import QApplication
 
-    # Configure OpenGL before QApplication initialization.
     surface_format = QSurfaceFormat()
+
     surface_format.setRenderableType(
         QSurfaceFormat.RenderableType.OpenGL
     )
+
     surface_format.setAlphaBufferSize(8)
+    surface_format.setDepthBufferSize(24)
+    surface_format.setStencilBufferSize(8)
     surface_format.setSamples(0)
 
     QSurfaceFormat.setDefaultFormat(surface_format)
