@@ -213,7 +213,7 @@ class Engine3DPanel(GlassPanel):
 
         self._actor_mapping_valid = False
 
-        self._explosion_amount = 100
+        self._explosion_amount = 0
         self._xray_enabled = False
         self._component_colors_enabled = True
 
@@ -258,22 +258,27 @@ class Engine3DPanel(GlassPanel):
         )
 
         self.viewport_frame = QFrame(self)
-        self.viewport_frame.setObjectName(
-            "engine3DViewport"
-        )
+        self.viewport_frame.setObjectName("engine3DViewport")
 
-        self.viewport_frame.setStyleSheet(
-            "QFrame#engine3DViewport{"
-            "background:transparent;"
-            "border:1px solid rgba(105,170,205,48);"
-            "border-radius:10px;"
-            "}"
+        # Empty state: let the dashboard background show through.
+        # The blue viewport background is enabled only after the model
+        # has loaded successfully. Qt border-radius does not guarantee
+        # clipping of a native VTK/OpenGL surface to rounded corners.
+        self.viewport_frame.setAttribute(
+            Qt.WidgetAttribute.WA_TranslucentBackground,
+            True,
         )
+        self.viewport_frame.setAttribute(
+            Qt.WidgetAttribute.WA_NoSystemBackground,
+            True,
+        )
+        self.viewport_frame.setAutoFillBackground(False)
+        self._set_viewport_model_style(False)
 
         self.viewport_layout = QVBoxLayout(
             self.viewport_frame
         )
-        self.viewport_layout.setContentsMargins(5, 5, 5, 5)
+        self.viewport_layout.setContentsMargins(0, 0, 0, 0)
         self.viewport_layout.setSpacing(0)
 
         self.placeholder = QLabel(
@@ -342,6 +347,7 @@ class Engine3DPanel(GlassPanel):
         footer.addWidget(self.rul_label)
 
         layout.addLayout(footer)
+
 
     def _build_toolbar(self):
 
@@ -433,8 +439,9 @@ class Engine3DPanel(GlassPanel):
             Qt.Orientation.Horizontal
         )
         self.explosion_slider.setRange(0, 100)
-        self.explosion_slider.setValue(100)
-        self.explosion_slider.setFixedWidth(95)
+        # 0% keeps the engine assembled; moving right increases separation.
+        self.explosion_slider.setValue(0)
+        self.explosion_slider.setFixedWidth(140)
         self.explosion_slider.setToolTip(
             "Adjust the separation distance between components."
         )
@@ -553,6 +560,7 @@ class Engine3DPanel(GlassPanel):
         if self.vtk_widget is not None:
             self.vtk_widget.hide()
 
+        self._set_viewport_model_style(False)
         self.toolbar.hide()
 
         self.placeholder.setText(
@@ -571,7 +579,7 @@ class Engine3DPanel(GlassPanel):
             self._hp_angle = 0.0
 
             self._restore_actor_rotations()
-            self._set_explosion_value(100)
+            self._set_explosion_value(0)
             self._set_xray_state(False)
 
             self._component_colors_enabled = True
@@ -657,44 +665,28 @@ class Engine3DPanel(GlassPanel):
         self._health_score_source = "sensor_stability_proxy"
 
     def _update_condition(self):
+        """Map predicted RUL directly to visual LP/HP spool speed."""
 
         if self._predicted_rul is None:
             self._condition_level = "UNKNOWN"
-        else:
-            rul = max(0.0, self._predicted_rul)
-
-            if rul <= 15:
-                self._condition_level = "CRITICAL"
-            elif rul <= 40:
-                self._condition_level = "WARNING"
-            else:
-                self._condition_level = "HEALTHY"
-
-        if (
-            self._predicted_rul is None
-            or self._health_score is None
-        ):
             self._lp_speed = 0.0
             self._hp_speed = 0.0
             return
 
-        normalized_rul = min(
-            max(self._predicted_rul / self.MAX_RUL, 0.0),
-            1.0,
-        )
+        rul = max(0.0, self._predicted_rul)
 
-        # Both RUL and the available health signal contribute.
-        # This is a visualization formula, not a physical engine model.
-        condition_factor = (
-            0.5 * normalized_rul
-            + 0.5 * self._health_score
-        )
+        if rul <= 15:
+            self._condition_level = "CRITICAL"
+        elif rul <= 40:
+            self._condition_level = "WARNING"
+        else:
+            self._condition_level = "HEALTHY"
 
-        self._lp_speed = (
-            12.0 + 108.0 * condition_factor
-        )
-
-        self._hp_speed = self._lp_speed * 1.28
+        # RUL alone controls visual speed; this is not physical engine RPM.
+        # 0 RUL -> 45 deg/s; MAX_RUL (125 cycles) -> 540 deg/s.
+        normalized_rul = min(max(rul / self.MAX_RUL, 0.0), 1.0)
+        self._lp_speed = 45.0 + 495.0 * normalized_rul
+        self._hp_speed = self._lp_speed * 1.25
 
     # -----------------------------------------------------------------
     # GLB METADATA
@@ -992,17 +984,20 @@ class Engine3DPanel(GlassPanel):
 
             self.vtk_widget.setAttribute(
                 Qt.WidgetAttribute.WA_TranslucentBackground,
-                True,
+                False,
             )
             self.vtk_widget.setStyleSheet(
-                "background:transparent;"
+                "background:#061426;"
                 "border:0;"
+                "border-radius:20px;"
             )
 
             self.viewport_layout.addWidget(
                 self.vtk_widget,
                 1,
             )
+            # Keep the native VTK surface hidden while it initializes.
+            self.vtk_widget.hide()
 
             render_window = self.vtk_widget.GetRenderWindow()
 
@@ -1011,7 +1006,7 @@ class Engine3DPanel(GlassPanel):
                     "VTK did not provide a render window."
                 )
 
-            render_window.SetAlphaBitPlanes(1)
+            render_window.SetAlphaBitPlanes(0)
             render_window.SetMultiSamples(0)
 
             self.vtk_widget.Initialize()
@@ -1034,9 +1029,13 @@ class Engine3DPanel(GlassPanel):
                     "The GLB importer did not create a renderer."
                 )
 
-            # Transparent renderer background.
-            self.renderer.SetBackground(0.0, 0.0, 0.0)
-            self.renderer.SetBackgroundAlpha(0.0)
+            # Blue gradient background for the 3D engine viewport.
+            self.renderer.SetGradientBackground(True)
+
+            self.renderer.SetBackground(0.020, 0.055, 0.095)
+            self.renderer.SetBackground2(0.065, 0.155, 0.235)
+
+            self.renderer.SetBackgroundAlpha(1.0)
 
             self.renderer.SetUseDepthPeeling(True)
             self.renderer.SetMaximumNumberOfPeels(100)
@@ -1056,7 +1055,7 @@ class Engine3DPanel(GlassPanel):
             self._apply_component_colors()
             self._apply_condition_colors()
 
-            self._set_explosion_value(100)
+            self._set_explosion_value(0)
 
             self.renderer.ResetCamera()
             self.renderer.GetActiveCamera().Zoom(1.10)
@@ -1241,14 +1240,13 @@ class Engine3DPanel(GlassPanel):
     # -----------------------------------------------------------------
 
     def _calculate_model_geometry(self):
-        """Calculate robust axial and radial exploded-view directions."""
+        """Build deterministic axial/radial vectors for a visible exploded view."""
 
         engine_bounds = [
             bounds
             for index, bounds in enumerate(self._actor_bounds)
             if self._actor_node_ids[index] not in self.FIXED_COMPONENTS
         ]
-
         if not engine_bounds:
             raise RuntimeError("No engine geometry was found.")
 
@@ -1260,13 +1258,11 @@ class Engine3DPanel(GlassPanel):
             min(b[4] for b in engine_bounds),
             max(b[5] for b in engine_bounds),
         )
-
         center = (
-            (overall[0] + overall[1]) / 2,
-            (overall[2] + overall[3]) / 2,
-            (overall[4] + overall[5]) / 2,
+            (overall[0] + overall[1]) / 2.0,
+            (overall[2] + overall[3]) / 2.0,
+            (overall[4] + overall[5]) / 2.0,
         )
-
         self._assembly_center = center
 
         diagonal = math.sqrt(
@@ -1274,84 +1270,49 @@ class Engine3DPanel(GlassPanel):
             + (overall[3] - overall[2]) ** 2
             + (overall[5] - overall[4]) ** 2
         )
-
         self._model_diagonal = max(diagonal, 1e-6)
-
         self._actor_explosion_vectors = []
         self._actor_explosion_scales = []
 
-        # Engine axis is X.
-        # Each component receives a deterministic axial direction.
-        axial_groups = {
-            "front": set(range(0, 30)) | set(range(45, 49)),
-            "middle": set(range(30, 63)),
-            "combustion": set(range(63, 88)),
-            "rear": set(range(88, 107)),
-            "accessory": set(range(107, 112)),
-        }
-
         for index, bounds in enumerate(self._actor_bounds):
-
             node_id = self._actor_node_ids[index]
-
             if node_id in self.FIXED_COMPONENTS:
                 self._actor_explosion_vectors.append((0.0, 0.0, 0.0))
                 self._actor_explosion_scales.append(0.0)
                 continue
 
             component_center = (
-                (bounds[0] + bounds[1]) / 2,
-                (bounds[2] + bounds[3]) / 2,
-                (bounds[4] + bounds[5]) / 2,
+                (bounds[0] + bounds[1]) / 2.0,
+                (bounds[2] + bounds[3]) / 2.0,
+                (bounds[4] + bounds[5]) / 2.0,
             )
-
             dx = component_center[0] - center[0]
             dy = component_center[1] - center[1]
             dz = component_center[2] - center[2]
 
+            # X is the engine shaft axis. Separate components longitudinally,
+            # while also moving off-axis parts radially away from the core.
+            if abs(dx) > self._model_diagonal * 0.015:
+                axial_sign = 1.0 if dx >= 0.0 else -1.0
+            else:
+                axial_sign = 1.0 if node_id % 2 == 0 else -1.0
+
             radial_length = math.hypot(dy, dz)
-
             if radial_length > 1e-8:
-                radial = (
-                    0.0,
-                    dy / radial_length,
-                    dz / radial_length,
-                )
+                radial_y = dy / radial_length
+                radial_z = dz / radial_length
             else:
-                radial = self._central_component_direction(node_id)
+                fallback = self._central_component_direction(node_id)
+                radial_y, radial_z = fallback[1], fallback[2]
 
-            # Alternate axial direction by assembly group.
-            if node_id in axial_groups["front"]:
-                axial_sign = -1.0
-            elif node_id in axial_groups["middle"]:
-                axial_sign = 1.0
-            elif node_id in axial_groups["combustion"]:
-                axial_sign = -1.0
-            elif node_id in axial_groups["rear"]:
-                axial_sign = 1.0
-            else:
-                axial_sign = -1.0
-
-            # Use radial movement for outer components and axial
-            # movement to separate components along the shaft.
-            axial_weight = 0.70
-            radial_weight = 0.90
-
-            vector = (
-                axial_sign * axial_weight,
-                radial[1] * radial_weight,
-                radial[2] * radial_weight,
+            vector = (axial_sign * 0.85, radial_y * 0.65, radial_z * 0.65)
+            length = math.sqrt(sum(component * component for component in vector))
+            self._actor_explosion_vectors.append(
+                tuple(component / length for component in vector)
             )
-
-            length = math.sqrt(sum(v * v for v in vector))
-
-            direction = tuple(v / length for v in vector)
-
-            self._actor_explosion_vectors.append(direction)
             self._actor_explosion_scales.append(
                 self._component_explosion_scale(node_id)
             )
-
 
     @staticmethod
     def _central_component_direction(node_id):
@@ -1537,41 +1498,37 @@ class Engine3DPanel(GlassPanel):
         self._apply_explosion(value)
 
     def _apply_explosion(self, value):
+        """Move each GLB component from its original position."""
 
         value = max(0, min(100, int(value)))
-
         self._explosion_amount = value
         self.explosion_value_label.setText(f"{value}%")
 
-        if not self._vtk_ready:
+        if not self._vtk_ready or not self._actor_mapping_valid:
             return
 
         amount = value / 100.0
-
-        # Deliberately substantial displacement for visible separation.
-        maximum_offset = self._model_diagonal * 0.55 * amount
+        # Increased from 0.55 to 0.85 so separation is clearly visible.
+        maximum_offset = self._model_diagonal * 0.85 * amount
 
         for index, actor in enumerate(self._actors):
-
             node_id = self._actor_node_ids[index]
+            base = self._actor_positions[index]
 
             if node_id in self.FIXED_COMPONENTS:
-                actor.SetPosition(*self._actor_positions[index])
+                actor.SetPosition(*base)
+                actor.Modified()
                 continue
 
-            base = self._actor_positions[index]
             direction = self._actor_explosion_vectors[index]
             scale = self._actor_explosion_scales[index]
-
             offset = maximum_offset * scale
 
-            new_position = (
+            actor.SetPosition(
                 base[0] + direction[0] * offset,
                 base[1] + direction[1] * offset,
                 base[2] + direction[2] * offset,
             )
-
-            actor.SetPosition(*new_position)
             actor.Modified()
 
         self._render()
@@ -1635,7 +1592,7 @@ class Engine3DPanel(GlassPanel):
     # -----------------------------------------------------------------
 
     def _animate_engine(self):
-        """Animate LP and HP assemblies using RUL and health signals."""
+        """Animate the LP and HP rotor assemblies using predicted RUL."""
 
         if not self._analysis_active:
             return
@@ -1646,10 +1603,7 @@ class Engine3DPanel(GlassPanel):
         if not self._actor_mapping_valid:
             return
 
-        if (
-            self._predicted_rul is None
-            or self._health_score is None
-        ):
+        if self._predicted_rul is None:
             return
 
         now = perf_counter()
@@ -1792,6 +1746,45 @@ class Engine3DPanel(GlassPanel):
     # DISPLAY
     # -----------------------------------------------------------------
 
+    def _set_viewport_model_style(self, model_visible):
+        """Switch the viewport between transparent and loaded-model states."""
+
+        if model_visible:
+            self.viewport_frame.setAttribute(
+                Qt.WidgetAttribute.WA_TranslucentBackground,
+                False,
+            )
+            self.viewport_frame.setAttribute(
+                Qt.WidgetAttribute.WA_NoSystemBackground,
+                False,
+            )
+            self.viewport_frame.setStyleSheet(
+                "QFrame#engine3DViewport{"
+                "background:#061426;"
+                "border:0;"
+                "border-radius:20px;"
+                "}"
+            )
+        else:
+            self.viewport_frame.setAttribute(
+                Qt.WidgetAttribute.WA_TranslucentBackground,
+                True,
+            )
+            self.viewport_frame.setAttribute(
+                Qt.WidgetAttribute.WA_NoSystemBackground,
+                True,
+            )
+            self.viewport_frame.setStyleSheet(
+                "QFrame#engine3DViewport{"
+                "background:transparent;"
+                "border:0;"
+                "border-radius:20px;"
+                "}"
+            )
+
+        self.viewport_frame.setAutoFillBackground(False)
+        self.viewport_frame.update()
+
     def _show_loaded_model(self):
 
         if not self._analysis_active:
@@ -1802,6 +1795,7 @@ class Engine3DPanel(GlassPanel):
 
         self.placeholder.hide()
 
+        self._set_viewport_model_style(True)
         self.vtk_widget.show()
         self.toolbar.show()
 
@@ -1821,10 +1815,7 @@ class Engine3DPanel(GlassPanel):
             f"  ·  MODEL READY"
         )
 
-        if (
-            self._predicted_rul is not None
-            and self._health_score is not None
-        ):
+        if self._predicted_rul is not None:
             self._last_animation_time = None
             self.animation_timer.start()
         else:
@@ -1885,6 +1876,7 @@ class Engine3DPanel(GlassPanel):
         if self.vtk_widget is not None:
             self.vtk_widget.hide()
 
+        self._set_viewport_model_style(False)
         self.placeholder.setText(
             f"{title.upper()}\n\n"
             f"{message}\n\n"
