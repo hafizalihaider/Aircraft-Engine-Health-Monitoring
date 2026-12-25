@@ -118,6 +118,10 @@ class Engine3DPanel(GlassPanel):
     EXPECTED_ACTOR_COUNT = 113
     MAX_RUL = 125.0
 
+    MIN_VISUAL_SPEED = 30.0
+    MAX_VISUAL_SPEED = 360.0
+    HP_VISUAL_SPEED_RATIO = 1.12
+
     # GLB node identifiers.
 
     FAN_COMPONENTS = set(range(1, 27))
@@ -621,6 +625,22 @@ class Engine3DPanel(GlassPanel):
         self._health_score = None
         self._health_score_source = None
 
+        # Reset RPM telemetry
+        self._lp_rpm = None
+        self._hp_rpm = None
+
+        # Reset current animation speeds
+        self._lp_speed = 0.0
+        self._hp_speed = 0.0
+
+        # Reset target animation speeds
+        self._lp_target_speed = 0.0
+        self._hp_target_speed = 0.0
+
+        # Reset shaft rotation angles
+        self._lp_angle = 0.0
+        self._hp_angle = 0.0
+
         self.animation_timer.stop()
         self._last_animation_time = None
 
@@ -732,25 +752,24 @@ class Engine3DPanel(GlassPanel):
         self._health_score_source = "sensor_stability_proxy"
 
     def _update_condition(self):
-        """Update engine condition and RPM from the selected cycle."""
+        """Drive visual spool speed from the displayed predicted RUL."""
 
-        # RUL determines condition, NOT rotational speed.
-        if self._predicted_rul is None:
+        rul = self._predicted_rul
+
+        # Determine engine condition from the same RUL value.
+        if rul is None:
             self._condition_level = "UNKNOWN"
+        elif rul <= 15:
+            self._condition_level = "CRITICAL"
+        elif rul <= 40:
+            self._condition_level = "WARNING"
         else:
-            rul = max(0.0, self._predicted_rul)
+            self._condition_level = "HEALTHY"
 
-            if rul <= 15:
-                self._condition_level = "CRITICAL"
-            elif rul <= 40:
-                self._condition_level = "WARNING"
-            else:
-                self._condition_level = "HEALTHY"
-
-        # Read actual physical shaft speeds from selected-cycle sensors.
-        sensor_values = self._analysis_result.get(
-            "sensor_values", {}
-        )
+        # Preserve actual measured RPM as separate telemetry.
+        sensor_values = (
+            self._analysis_result or {}
+        ).get("sensor_values", {})
 
         self._lp_rpm = self._finite_number(
             sensor_values.get("sensor_8")
@@ -760,7 +779,6 @@ class Engine3DPanel(GlassPanel):
             sensor_values.get("sensor_9")
         )
 
-        # Display actual RPM, not animation-scaled values.
         self.lp_rpm_label.setText(
             f"LP FAN: {self._lp_rpm:,.0f} RPM"
             if self._lp_rpm is not None
@@ -773,17 +791,32 @@ class Engine3DPanel(GlassPanel):
             else "HP CORE: N/A"
         )
 
-        # Convert RPM into visual degrees per second.
-        self._lp_target_speed = (
-            self._lp_rpm * 6.0 * self.RPM_VISUAL_SCALE
-            if self._lp_rpm is not None
-            else 0.0
+        # No valid prediction: stop the visual animation.
+        if rul is None or rul <= 0:
+            self._lp_target_speed = 0.0
+            self._hp_target_speed = 0.0
+            return
+
+        # Normalize the exact RUL value displayed on screen.
+        normalized_rul = min(
+            max(rul / self.MAX_RUL, 0.0),
+            1.0,
         )
 
+        # Higher RUL = faster visual rotation.
+        base_speed = (
+            self.MIN_VISUAL_SPEED
+            + normalized_rul
+            * (
+                self.MAX_VISUAL_SPEED
+                - self.MIN_VISUAL_SPEED
+            )
+        )
+
+        self._lp_target_speed = base_speed
+
         self._hp_target_speed = (
-            self._hp_rpm * 6.0 * self.RPM_VISUAL_SCALE
-            if self._hp_rpm is not None
-            else 0.0
+            base_speed * self.HP_VISUAL_SPEED_RATIO
         )
 
     # -----------------------------------------------------------------
@@ -2017,49 +2050,15 @@ class Engine3DPanel(GlassPanel):
     # -----------------------------------------------------------------
 
     def _animate_engine(self):
-        """Animate LP and HP shafts using selected-cycle RPM."""
+        """Animate both shafts using the current predicted RUL."""
 
-        if not self._analysis_active:
+        if (
+            not self._analysis_active
+            or self._predicted_rul is None
+            or not self._vtk_ready
+            or not self._actor_mapping_valid
+        ):
             return
-
-        if not self._vtk_ready or not self._actor_mapping_valid:
-            return
-
-        now = perf_counter()
-
-        if self._last_animation_time is None:
-            self._last_animation_time = now
-            return
-
-        delta_time = min(
-            max(now - self._last_animation_time, 0.0),
-            0.1,
-        )
-
-        self._last_animation_time = now
-
-        # Smooth transitions when the selected cycle changes.
-        smoothing = min(1.0, delta_time * 4.0)
-
-        self._lp_speed += (
-            self._lp_target_speed - self._lp_speed
-        ) * smoothing
-
-        self._hp_speed += (
-            self._hp_target_speed - self._hp_speed
-        ) * smoothing
-
-        # Independently rotate the two shafts.
-        self._lp_angle = (
-            self._lp_angle + self._lp_speed * delta_time
-        ) % 360.0
-
-        self._hp_angle = (
-            self._hp_angle + self._hp_speed * delta_time
-        ) % 360.0
-
-        self._apply_spool_rotations()
-        self._render()
 
     def _apply_spool_rotations(self):
 
@@ -2246,10 +2245,7 @@ class Engine3DPanel(GlassPanel):
             f"  ·  MODEL READY"
         )
 
-        if (
-            self._lp_rpm is not None
-            or self._hp_rpm is not None
-        ):
+        if self._predicted_rul is not None:
             self._last_animation_time = None
             self.animation_timer.start()
         else:
