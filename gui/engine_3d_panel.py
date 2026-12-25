@@ -4,7 +4,9 @@ import math
 import struct
 from pathlib import Path
 from time import perf_counter
-
+from vtkmodules.vtkCommonMath import vtkMatrix4x4
+from vtkmodules.vtkCommonTransforms import vtkTransform
+from vtkmodules.vtkFiltersGeneral import vtkTransformPolyDataFilter
 from PySide6.QtCore import Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QFrame,
@@ -188,6 +190,11 @@ class Engine3DPanel(GlassPanel):
         self._actor_positions = []
         self._actor_origins = []
         self._actor_orientations = []
+
+        # Original GLTF transformations and geometry filters.
+        self._actor_base_matrices = []
+        self._actor_geometry_transforms = []
+        self._actor_geometry_filters = []
 
         self._actor_base_colors = []
         self._actor_base_opacities = []
@@ -1089,6 +1096,10 @@ class Engine3DPanel(GlassPanel):
         self._actor_origins = []
         self._actor_orientations = []
 
+        self._actor_base_matrices = []
+        self._actor_geometry_transforms = []
+        self._actor_geometry_filters = []
+
         self._actor_base_colors = []
         self._actor_base_opacities = []
         self._actor_base_specular = []
@@ -1114,6 +1125,46 @@ class Engine3DPanel(GlassPanel):
             ):
                 continue
 
+            mapper = actor.GetMapper()
+
+            if mapper is None:
+                raise RuntimeError(
+                    "A GLB component has no VTK mapper."
+                )
+
+            polydata = mapper.GetInput()
+
+            if polydata is None:
+                raise RuntimeError(
+                    "A GLB component has no polygonal input."
+                )
+
+            # Preserve the complete original GLTF transformation.
+            base_matrix = vtkMatrix4x4()
+            base_matrix.DeepCopy(actor.GetMatrix())
+
+            # Bake the original actor transformation into its geometry.
+            geometry_transform = vtkTransform()
+            geometry_transform.SetMatrix(base_matrix)
+
+            geometry_filter = vtkTransformPolyDataFilter()
+            geometry_filter.SetInputData(polydata)
+            geometry_filter.SetTransform(geometry_transform)
+            geometry_filter.Update()
+
+            # The mapper now renders transformed geometry.
+            mapper.SetInputConnection(
+                geometry_filter.GetOutputPort()
+            )
+
+            # Clear the original actor transformation.
+            # Future movement will happen through the geometry filter.
+            actor.SetUserMatrix(None)
+            actor.SetPosition(0.0, 0.0, 0.0)
+            actor.SetOrigin(0.0, 0.0, 0.0)
+            actor.SetOrientation(0.0, 0.0, 0.0)
+            actor.SetScale(1.0, 1.0, 1.0)
+
             self._actors.append(actor)
 
             self._actor_bounds.append(
@@ -1121,15 +1172,27 @@ class Engine3DPanel(GlassPanel):
             )
 
             self._actor_positions.append(
-                tuple(float(v) for v in actor.GetPosition())
+                (0.0, 0.0, 0.0)
             )
 
             self._actor_origins.append(
-                tuple(float(v) for v in actor.GetOrigin())
+                (0.0, 0.0, 0.0)
             )
 
             self._actor_orientations.append(
-                tuple(float(v) for v in actor.GetOrientation())
+                (0.0, 0.0, 0.0)
+            )
+
+            self._actor_base_matrices.append(
+                base_matrix
+            )
+
+            self._actor_geometry_transforms.append(
+                geometry_transform
+            )
+
+            self._actor_geometry_filters.append(
+                geometry_filter
             )
 
             prop = actor.GetProperty()
@@ -1150,12 +1213,21 @@ class Engine3DPanel(GlassPanel):
                 float(prop.GetAmbient())
             )
 
+            actor.Modified()
+
         if len(self._actors) != self.EXPECTED_ACTOR_COUNT:
             raise RuntimeError(
                 "Unexpected VTK actor count: "
                 f"{len(self._actors)} actors found; "
                 f"{self.EXPECTED_ACTOR_COUNT} expected."
             )
+
+        print(
+            "[EXPLODED VIEW] Geometry transformation filters created:",
+            len(self._actor_geometry_filters),
+            flush=True
+        )
+
 
     @staticmethod
     def _bounds_error(first, second):
@@ -1579,11 +1651,15 @@ class Engine3DPanel(GlassPanel):
         self._apply_explosion(value)
 
     def _apply_explosion(self, value):
+
         """
-        Move components relative to their original positions.
+        Explode actual GLTF component geometry.
 
         0%   = Original assembled engine.
         100% = Maximum component separation.
+
+        Component movement is applied after the original
+        GLTF transformation using vtkTransformPolyDataFilter.
         """
 
         value = max(0, min(100, int(value)))
@@ -1597,44 +1673,86 @@ class Engine3DPanel(GlassPanel):
         if not self._actor_mapping_valid:
             return
 
-        if len(self._actors) != len(self._actor_positions):
-            return
+        actor_count = len(self._actors)
 
-        if len(self._actors) != len(self._actor_explosion_vectors):
+        if not (
+            actor_count == len(self._actor_base_matrices)
+            == len(self._actor_geometry_transforms)
+            == len(self._actor_geometry_filters)
+            == len(self._actor_explosion_vectors)
+            == len(self._actor_explosion_scales)
+            == len(self._actor_node_ids)
+        ):
+            print(
+                "[EXPLODED VIEW] ERROR: Component transformation arrays "
+                "have inconsistent lengths.",
+                flush=True
+            )
             return
 
         amount = value / 100.0
 
-        # Maximum displacement at 100%.
         maximum_offset = self._model_diagonal * 0.25 * amount
 
         for index, actor in enumerate(self._actors):
 
             node_id = self._actor_node_ids[index]
-            base_position = self._actor_positions[index]
-
-            # Preserve the fixed reference component.
-            if node_id in self.FIXED_COMPONENTS:
-                actor.SetPosition(*base_position)
-                actor.Modified()
-                continue
 
             direction = self._actor_explosion_vectors[index]
             scale = self._actor_explosion_scales[index]
 
-            offset = maximum_offset * scale
+            # The reference stand remains stationary.
+            if node_id in self.FIXED_COMPONENTS:
+                offset = (0.0, 0.0, 0.0)
 
-            new_position = (
-                base_position[0] + direction[0] * offset,
-                base_position[1] + direction[1] * offset,
-                base_position[2] + direction[2] * offset,
+            else:
+                distance = maximum_offset * scale
+
+                offset = (
+                    direction[0] * distance,
+                    direction[1] * distance,
+                    direction[2] * distance,
+                )
+
+            # Construct a world-space translation matrix.
+            translation = vtkMatrix4x4()
+            translation.Identity()
+
+            translation.SetElement(0, 3, offset[0])
+            translation.SetElement(1, 3, offset[1])
+            translation.SetElement(2, 3, offset[2])
+
+            # Apply translation AFTER the original GLTF transformation.
+            final_matrix = vtkMatrix4x4()
+
+            vtkMatrix4x4.Multiply4x4(
+                translation,
+                self._actor_base_matrices[index],
+                final_matrix
             )
 
-            actor.SetPosition(*new_position)
+            geometry_transform = (
+                self._actor_geometry_transforms[index]
+            )
+
+            geometry_filter = (
+                self._actor_geometry_filters[index]
+            )
+
+            geometry_transform.SetMatrix(final_matrix)
+
+            geometry_filter.Update()
+
             actor.Modified()
 
         self._render()
 
+        if value in (0, 100):
+            print(
+                f"[EXPLODED VIEW] Applied {value}% to "
+                f"{actor_count} components.",
+                flush=True
+            )
 
 
     # -----------------------------------------------------------------
