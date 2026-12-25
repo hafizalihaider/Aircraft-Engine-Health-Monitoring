@@ -2050,7 +2050,7 @@ class Engine3DPanel(GlassPanel):
     # -----------------------------------------------------------------
 
     def _animate_engine(self):
-        """Animate both shafts using the current predicted RUL."""
+        """Animate LP and HP shafts using predicted RUL."""
 
         if (
             not self._analysis_active
@@ -2059,6 +2059,45 @@ class Engine3DPanel(GlassPanel):
             or not self._actor_mapping_valid
         ):
             return
+
+        now = perf_counter()
+
+        if self._last_animation_time is None:
+            self._last_animation_time = now
+            return
+
+        delta_time = min(
+            max(now - self._last_animation_time, 0.0),
+            0.1,
+        )
+
+        self._last_animation_time = now
+
+        # Smooth speed transitions.
+        smoothing = min(1.0, delta_time * 4.0)
+
+        self._lp_speed += (
+            self._lp_target_speed - self._lp_speed
+        ) * smoothing
+
+        self._hp_speed += (
+            self._hp_target_speed - self._hp_speed
+        ) * smoothing
+
+        # Update both shaft angles.
+        self._lp_angle = (
+            self._lp_angle + self._lp_speed * delta_time
+        ) % 360.0
+
+        self._hp_angle = (
+            self._hp_angle + self._hp_speed * delta_time
+        ) % 360.0
+
+        # Apply the new rotations to the VTK actors.
+        self._apply_spool_rotations()
+
+        # Display the updated frame.
+        self._render()
 
     def _apply_spool_rotations(self):
 
