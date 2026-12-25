@@ -468,7 +468,7 @@ class Engine3DPanel(GlassPanel):
             "}"
         )
 
-        self.explosion_value_label = QLabel("100%")
+        self.explosion_value_label = QLabel("0%")
         self.explosion_value_label.setMinimumWidth(27)
         self.explosion_value_label.setStyleSheet(
             "color:#B8D5E4;"
@@ -1240,13 +1240,20 @@ class Engine3DPanel(GlassPanel):
     # -----------------------------------------------------------------
 
     def _calculate_model_geometry(self):
-        """Build deterministic axial/radial vectors for a visible exploded view."""
+        """
+        Calculate deterministic exploded-view directions.
+
+        The engine shaft runs along the X axis.
+        External components move radially outward.
+        Internal components separate along the shaft and radially.
+        """
 
         engine_bounds = [
             bounds
             for index, bounds in enumerate(self._actor_bounds)
             if self._actor_node_ids[index] not in self.FIXED_COMPONENTS
         ]
+
         if not engine_bounds:
             raise RuntimeError("No engine geometry was found.")
 
@@ -1258,11 +1265,13 @@ class Engine3DPanel(GlassPanel):
             min(b[4] for b in engine_bounds),
             max(b[5] for b in engine_bounds),
         )
+
         center = (
-            (overall[0] + overall[1]) / 2.0,
-            (overall[2] + overall[3]) / 2.0,
-            (overall[4] + overall[5]) / 2.0,
+            (overall[0] + overall[1]) / 2,
+            (overall[2] + overall[3]) / 2,
+            (overall[4] + overall[5]) / 2,
         )
+
         self._assembly_center = center
 
         diagonal = math.sqrt(
@@ -1270,49 +1279,121 @@ class Engine3DPanel(GlassPanel):
             + (overall[3] - overall[2]) ** 2
             + (overall[5] - overall[4]) ** 2
         )
+
         self._model_diagonal = max(diagonal, 1e-6)
+
         self._actor_explosion_vectors = []
         self._actor_explosion_scales = []
 
         for index, bounds in enumerate(self._actor_bounds):
+
             node_id = self._actor_node_ids[index]
+
             if node_id in self.FIXED_COMPONENTS:
-                self._actor_explosion_vectors.append((0.0, 0.0, 0.0))
+                self._actor_explosion_vectors.append(
+                    (0.0, 0.0, 0.0)
+                )
                 self._actor_explosion_scales.append(0.0)
                 continue
 
             component_center = (
-                (bounds[0] + bounds[1]) / 2.0,
-                (bounds[2] + bounds[3]) / 2.0,
-                (bounds[4] + bounds[5]) / 2.0,
+                (bounds[0] + bounds[1]) / 2,
+                (bounds[2] + bounds[3]) / 2,
+                (bounds[4] + bounds[5]) / 2,
             )
+
             dx = component_center[0] - center[0]
             dy = component_center[1] - center[1]
             dz = component_center[2] - center[2]
 
-            # X is the engine shaft axis. Separate components longitudinally,
-            # while also moving off-axis parts radially away from the core.
-            if abs(dx) > self._model_diagonal * 0.015:
-                axial_sign = 1.0 if dx >= 0.0 else -1.0
-            else:
-                axial_sign = 1.0 if node_id % 2 == 0 else -1.0
-
             radial_length = math.hypot(dy, dz)
+
+            # Radial direction in the Y-Z plane.
             if radial_length > 1e-8:
                 radial_y = dy / radial_length
                 radial_z = dz / radial_length
             else:
-                fallback = self._central_component_direction(node_id)
-                radial_y, radial_z = fallback[1], fallback[2]
+                # Give centered components deterministic directions.
+                angle = (node_id * 137.508) % 360
+                angle = math.radians(angle)
 
-            vector = (axial_sign * 0.85, radial_y * 0.65, radial_z * 0.65)
-            length = math.sqrt(sum(component * component for component in vector))
-            self._actor_explosion_vectors.append(
-                tuple(component / length for component in vector)
+                radial_y = math.cos(angle)
+                radial_z = math.sin(angle)
+
+            # External components should move away from the engine.
+            if (
+                node_id in self.CASING_COMPONENTS
+                or node_id in self.BEARING_COMPONENTS
+                or node_id in self.ACCESSORY_COMPONENTS
+            ):
+                direction = (
+                    0.0,
+                    radial_y,
+                    radial_z,
+                )
+
+            # Fan and front assembly.
+            elif 0 <= node_id <= 29:
+                direction = (
+                    -0.85,
+                    radial_y * 0.45,
+                    radial_z * 0.45,
+                )
+
+            # LP turbine.
+            elif 30 <= node_id <= 33:
+                direction = (
+                    1.0,
+                    radial_y * 0.35,
+                    radial_z * 0.35,
+                )
+
+            # HP compressor and turbine.
+            elif 34 <= node_id <= 44:
+                direction = (
+                    -1.0 if node_id % 2 else 1.0,
+                    radial_y * 0.50,
+                    radial_z * 0.50,
+                )
+
+            # Intermediate engine components.
+            elif 45 <= node_id <= 62:
+                direction = (
+                    0.0,
+                    radial_y,
+                    radial_z,
+                )
+
+            # Combustion assembly.
+            elif 63 <= node_id <= 87:
+                direction = (
+                    0.25,
+                    radial_y,
+                    radial_z,
+                )
+
+            else:
+                direction = (
+                    0.0,
+                    radial_y,
+                    radial_z,
+                )
+
+            length = math.sqrt(
+                sum(component ** 2 for component in direction)
             )
+
+            direction = tuple(
+                component / max(length, 1e-8)
+                for component in direction
+            )
+
+            self._actor_explosion_vectors.append(direction)
+
             self._actor_explosion_scales.append(
                 self._component_explosion_scale(node_id)
             )
+
 
     @staticmethod
     def _central_component_direction(node_id):
@@ -1498,40 +1579,62 @@ class Engine3DPanel(GlassPanel):
         self._apply_explosion(value)
 
     def _apply_explosion(self, value):
-        """Move each GLB component from its original position."""
+        """
+        Move components relative to their original positions.
+
+        0%   = Original assembled engine.
+        100% = Maximum component separation.
+        """
 
         value = max(0, min(100, int(value)))
+
         self._explosion_amount = value
         self.explosion_value_label.setText(f"{value}%")
 
-        if not self._vtk_ready or not self._actor_mapping_valid:
+        if not self._vtk_ready:
+            return
+
+        if not self._actor_mapping_valid:
+            return
+
+        if len(self._actors) != len(self._actor_positions):
+            return
+
+        if len(self._actors) != len(self._actor_explosion_vectors):
             return
 
         amount = value / 100.0
-        # Increased from 0.55 to 0.85 so separation is clearly visible.
-        maximum_offset = self._model_diagonal * 0.85 * amount
+
+        # Maximum displacement at 100%.
+        maximum_offset = self._model_diagonal * 0.25 * amount
 
         for index, actor in enumerate(self._actors):
-            node_id = self._actor_node_ids[index]
-            base = self._actor_positions[index]
 
+            node_id = self._actor_node_ids[index]
+            base_position = self._actor_positions[index]
+
+            # Preserve the fixed reference component.
             if node_id in self.FIXED_COMPONENTS:
-                actor.SetPosition(*base)
+                actor.SetPosition(*base_position)
                 actor.Modified()
                 continue
 
             direction = self._actor_explosion_vectors[index]
             scale = self._actor_explosion_scales[index]
+
             offset = maximum_offset * scale
 
-            actor.SetPosition(
-                base[0] + direction[0] * offset,
-                base[1] + direction[1] * offset,
-                base[2] + direction[2] * offset,
+            new_position = (
+                base_position[0] + direction[0] * offset,
+                base_position[1] + direction[1] * offset,
+                base_position[2] + direction[2] * offset,
             )
+
+            actor.SetPosition(*new_position)
             actor.Modified()
 
         self._render()
+
 
 
     # -----------------------------------------------------------------
