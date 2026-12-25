@@ -204,6 +204,13 @@ class Engine3DPanel(GlassPanel):
         self._actor_explosion_vectors = []
         self._actor_explosion_scales = []
 
+        # Hierarchical matrix explosion.
+        self._actor_explosion_axial_vectors = []
+        self._actor_explosion_radial_vectors = []
+
+        self._actor_explosion_axial_scales = []
+        self._actor_explosion_radial_scales = []
+
         self._assembly_center = (0.0, 0.0, 0.0)
         self._model_diagonal = 1.0
 
@@ -1313,11 +1320,15 @@ class Engine3DPanel(GlassPanel):
 
     def _calculate_model_geometry(self):
         """
-        Calculate deterministic exploded-view directions.
+        Calculate hierarchical explosion directions.
 
-        The engine shaft runs along the X axis.
-        External components move radially outward.
-        Internal components separate along the shaft and radially.
+        X-axis:
+            Main engine shaft and axial assembly separation.
+
+        Y-Z plane:
+            Radial component separation.
+
+        Each component retains its original GLB transformation.
         """
 
         engine_bounds = [
@@ -1354,18 +1365,45 @@ class Engine3DPanel(GlassPanel):
 
         self._model_diagonal = max(diagonal, 1e-6)
 
+        front_nodes = (
+            self.FAN_COMPONENTS
+            | self.BOOSTER_COMPONENTS
+            | self.HPC_COMPONENTS
+        )
+
+        rear_nodes = (
+            self.LPT_COMPONENTS
+            | self.HPT_COMPONENTS
+        )
+
         self._actor_explosion_vectors = []
         self._actor_explosion_scales = []
+
+        self._actor_explosion_axial_vectors = []
+        self._actor_explosion_radial_vectors = []
+
+        self._actor_explosion_axial_scales = []
+        self._actor_explosion_radial_scales = []
 
         for index, bounds in enumerate(self._actor_bounds):
 
             node_id = self._actor_node_ids[index]
 
             if node_id in self.FIXED_COMPONENTS:
-                self._actor_explosion_vectors.append(
+
+                self._actor_explosion_vectors.append((0.0, 0.0, 0.0))
+                self._actor_explosion_scales.append(0.0)
+
+                self._actor_explosion_axial_vectors.append(
                     (0.0, 0.0, 0.0)
                 )
-                self._actor_explosion_scales.append(0.0)
+                self._actor_explosion_radial_vectors.append(
+                    (0.0, 0.0, 0.0)
+                )
+
+                self._actor_explosion_axial_scales.append(0.0)
+                self._actor_explosion_radial_scales.append(0.0)
+
                 continue
 
             component_center = (
@@ -1378,94 +1416,131 @@ class Engine3DPanel(GlassPanel):
             dy = component_center[1] - center[1]
             dz = component_center[2] - center[2]
 
+            # ---------------------------------------------------------
+            # AXIAL DIRECTION
+            # ---------------------------------------------------------
+
+            if node_id in front_nodes:
+                axial_direction = -1.0
+
+            elif node_id in rear_nodes:
+                axial_direction = 1.0
+
+            elif node_id == 0:
+                axial_direction = -1.0
+
+            elif node_id == 34:
+                axial_direction = 1.0
+
+            elif abs(dx) > self._model_diagonal * 0.015:
+                axial_direction = 1.0 if dx > 0 else -1.0
+
+            else:
+                axial_direction = 0.0
+
+            # ---------------------------------------------------------
+            # RADIAL DIRECTION
+            # ---------------------------------------------------------
+
             radial_length = math.hypot(dy, dz)
 
-            # Radial direction in the Y-Z plane.
             if radial_length > 1e-8:
                 radial_y = dy / radial_length
                 radial_z = dz / radial_length
             else:
-                # Give centered components deterministic directions.
-                angle = (node_id * 137.508) % 360
-                angle = math.radians(angle)
+                radial_y = 0.0
+                radial_z = 0.0
 
-                radial_y = math.cos(angle)
-                radial_z = math.sin(angle)
+            # ---------------------------------------------------------
+            # ASSEMBLY MOVEMENT PROFILES
+            # ---------------------------------------------------------
 
-            # External components should move away from the engine.
-            if (
-                node_id in self.CASING_COMPONENTS
-                or node_id in self.BEARING_COMPONENTS
-                or node_id in self.ACCESSORY_COMPONENTS
-            ):
-                direction = (
-                    0.0,
-                    radial_y,
-                    radial_z,
-                )
+            if node_id in front_nodes:
+                axial_scale = 1.00
+                radial_scale = 0.10
 
-            # Fan and front assembly.
-            elif 0 <= node_id <= 29:
-                direction = (
-                    -0.85,
-                    radial_y * 0.45,
-                    radial_z * 0.45,
-                )
+            elif node_id in rear_nodes:
+                axial_scale = 1.00
+                radial_scale = 0.12
 
-            # LP turbine.
-            elif 30 <= node_id <= 33:
-                direction = (
-                    1.0,
-                    radial_y * 0.35,
-                    radial_z * 0.35,
-                )
+            elif node_id in {0, 34}:
+                axial_scale = 0.90
+                radial_scale = 0.0
 
-            # HP compressor and turbine.
-            elif 34 <= node_id <= 44:
-                direction = (
-                    -1.0 if node_id % 2 else 1.0,
-                    radial_y * 0.50,
-                    radial_z * 0.50,
-                )
+            elif node_id in self.CASING_COMPONENTS:
+                axial_scale = 0.05
+                radial_scale = 1.20
 
-            # Intermediate engine components.
+            elif node_id in self.BEARING_COMPONENTS:
+                axial_scale = 0.55
+                radial_scale = 0.65
+
+            elif node_id in self.ACCESSORY_COMPONENTS:
+                axial_scale = 0.20
+                radial_scale = 1.10
+
+            elif node_id in self.COMBUSTOR_COMPONENTS:
+                axial_scale = 0.25
+                radial_scale = 0.95
+
             elif 45 <= node_id <= 62:
-                direction = (
-                    0.0,
-                    radial_y,
-                    radial_z,
-                )
-
-            # Combustion assembly.
-            elif 63 <= node_id <= 87:
-                direction = (
-                    0.25,
-                    radial_y,
-                    radial_z,
-                )
+                axial_scale = 0.55
+                radial_scale = 0.45
 
             else:
-                direction = (
-                    0.0,
-                    radial_y,
-                    radial_z,
-                )
+                axial_scale = 0.40
+                radial_scale = 0.40
+
+            axial_vector = (
+                axial_direction,
+                0.0,
+                0.0,
+            )
+
+            radial_vector = (
+                0.0,
+                radial_y,
+                radial_z,
+            )
+
+            self._actor_explosion_axial_vectors.append(
+                axial_vector
+            )
+
+            self._actor_explosion_radial_vectors.append(
+                radial_vector
+            )
+
+            self._actor_explosion_axial_scales.append(
+                axial_scale
+            )
+
+            self._actor_explosion_radial_scales.append(
+                radial_scale
+            )
+
+            # Preserve the existing compatibility arrays.
+            combined = (
+                axial_direction * axial_scale,
+                radial_y * radial_scale,
+                radial_z * radial_scale,
+            )
 
             length = math.sqrt(
-                sum(component ** 2 for component in direction)
+                sum(component ** 2 for component in combined)
             )
 
-            direction = tuple(
-                component / max(length, 1e-8)
-                for component in direction
-            )
+            if length > 1e-8:
+                combined = tuple(
+                    component / length
+                    for component in combined
+                )
 
-            self._actor_explosion_vectors.append(direction)
+            self._actor_explosion_vectors.append(combined)
 
             self._actor_explosion_scales.append(
                 self._component_explosion_scale(node_id)
             )
-
 
     @staticmethod
     def _central_component_direction(node_id):
@@ -1653,13 +1728,10 @@ class Engine3DPanel(GlassPanel):
     def _apply_explosion(self, value):
 
         """
-        Explode actual GLTF component geometry.
+        Apply hierarchical matrix-based exploded view.
 
         0%   = Original assembled engine.
-        100% = Maximum component separation.
-
-        Component movement is applied after the original
-        GLTF transformation using vtkTransformPolyDataFilter.
+        100% = Maximum axial and radial separation.
         """
 
         value = max(0, min(100, int(value)))
@@ -1675,61 +1747,110 @@ class Engine3DPanel(GlassPanel):
 
         actor_count = len(self._actors)
 
-        if not (
-            actor_count == len(self._actor_base_matrices)
-            == len(self._actor_geometry_transforms)
-            == len(self._actor_geometry_filters)
-            == len(self._actor_explosion_vectors)
-            == len(self._actor_explosion_scales)
-            == len(self._actor_node_ids)
-        ):
+        arrays = (
+            self._actor_base_matrices,
+            self._actor_geometry_transforms,
+            self._actor_geometry_filters,
+            self._actor_explosion_scales,
+            self._actor_explosion_axial_vectors,
+            self._actor_explosion_radial_vectors,
+            self._actor_explosion_axial_scales,
+            self._actor_explosion_radial_scales,
+            self._actor_node_ids,
+        )
+
+        if any(len(array) != actor_count for array in arrays):
             print(
-                "[EXPLODED VIEW] ERROR: Component transformation arrays "
-                "have inconsistent lengths.",
+                "[EXPLODED VIEW] ERROR: Inconsistent component arrays.",
                 flush=True
             )
             return
 
-        amount = value / 100.0
+        # Slightly nonlinear slider response.
+        amount = (value / 100.0) ** 0.90
 
-        maximum_offset = self._model_diagonal * 0.25 * amount
+        maximum_offset = self._model_diagonal * 0.30 * amount
 
         for index, actor in enumerate(self._actors):
 
             node_id = self._actor_node_ids[index]
 
-            direction = self._actor_explosion_vectors[index]
-            scale = self._actor_explosion_scales[index]
-
-            # The reference stand remains stationary.
             if node_id in self.FIXED_COMPONENTS:
-                offset = (0.0, 0.0, 0.0)
-
+                distance = 0.0
             else:
-                distance = maximum_offset * scale
-
-                offset = (
-                    direction[0] * distance,
-                    direction[1] * distance,
-                    direction[2] * distance,
+                distance = (
+                    maximum_offset
+                    * self._actor_explosion_scales[index]
                 )
 
-            # Construct a world-space translation matrix.
-            translation = vtkMatrix4x4()
-            translation.Identity()
+            axial_direction = (
+                self._actor_explosion_axial_vectors[index]
+            )
 
-            translation.SetElement(0, 3, offset[0])
-            translation.SetElement(1, 3, offset[1])
-            translation.SetElement(2, 3, offset[2])
+            radial_direction = (
+                self._actor_explosion_radial_vectors[index]
+            )
 
-            # Apply translation AFTER the original GLTF transformation.
+            axial_scale = (
+                self._actor_explosion_axial_scales[index]
+            )
+
+            radial_scale = (
+                self._actor_explosion_radial_scales[index]
+            )
+
+            # ---------------------------------------------------------
+            # AXIAL TRANSLATION MATRIX
+            # ---------------------------------------------------------
+
+            axial_matrix = vtkMatrix4x4()
+            axial_matrix.Identity()
+
+            axial_matrix.SetElement(
+                0, 3,
+                axial_direction[0] * distance * axial_scale
+            )
+
+            # ---------------------------------------------------------
+            # RADIAL TRANSLATION MATRIX
+            # ---------------------------------------------------------
+
+            radial_matrix = vtkMatrix4x4()
+            radial_matrix.Identity()
+
+            radial_matrix.SetElement(
+                1, 3,
+                radial_direction[1] * distance * radial_scale
+            )
+
+            radial_matrix.SetElement(
+                2, 3,
+                radial_direction[2] * distance * radial_scale
+            )
+
+            # ---------------------------------------------------------
+            # COMPOSE MATRICES
+            # ---------------------------------------------------------
+
+            component_matrix = vtkMatrix4x4()
+
+            vtkMatrix4x4.Multiply4x4(
+                axial_matrix,
+                radial_matrix,
+                component_matrix
+            )
+
             final_matrix = vtkMatrix4x4()
 
             vtkMatrix4x4.Multiply4x4(
-                translation,
+                component_matrix,
                 self._actor_base_matrices[index],
                 final_matrix
             )
+
+            # ---------------------------------------------------------
+            # UPDATE ORIGINAL COMPONENT GEOMETRY
+            # ---------------------------------------------------------
 
             geometry_transform = (
                 self._actor_geometry_transforms[index]
@@ -1749,11 +1870,10 @@ class Engine3DPanel(GlassPanel):
 
         if value in (0, 100):
             print(
-                f"[EXPLODED VIEW] Applied {value}% to "
-                f"{actor_count} components.",
+                f"[EXPLODED VIEW] Matrix separation applied: "
+                f"{value}% | {actor_count} components.",
                 flush=True
             )
-
 
     # -----------------------------------------------------------------
     # X-RAY MODE
