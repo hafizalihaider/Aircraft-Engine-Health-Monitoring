@@ -41,11 +41,10 @@ class OneEuroFilter:
     Reduces landmark jitter when the hand is stationary while
     remaining responsive when the hand moves quickly.
     """
-
     def __init__(
         self,
-        min_cutoff=1.5,
-        beta=0.035,
+        min_cutoff=1.0,
+        beta=0.025,
         derivative_cutoff=1.0,
     ):
 
@@ -802,14 +801,38 @@ class HandGestureWorker(QThread):
 
         if self.is_index_pointing(hand):
             self._previous_zoom_ratio = None
-            self._reset_rotation()
+
+            # Initialize filters only when entering rotation mode.
+            # Do not reset them on every camera frame.
+            if (
+                self._active_mode != "rotation"
+                or self._rotation_x_filter is None
+                or self._rotation_y_filter is None
+            ):
+                self._rotation_x_filter = OneEuroFilter()
+                self._rotation_y_filter = OneEuroFilter()
+                self._active_mode = "rotation"
+
+            now = time.monotonic()
+
+            raw_x = float(hand[8].x)
+            raw_y = float(hand[8].y)
+
+            filtered_x = self._rotation_x_filter.filter(
+                raw_x,
+                now,
+            )
+
+            filtered_y = self._rotation_y_filter.filter(
+                raw_y,
+                now,
+            )
 
             output["rotation_active"] = True
-            output["finger_x"] = float(hand[8].x)
-            output["finger_y"] = float(hand[8].y)
+            output["finger_x"] = filtered_x
+            output["finger_y"] = filtered_y
             output["mode"] = "rotation"
 
-            self._active_mode = "rotation"
             return output
 
         # --------------------------------------------------
