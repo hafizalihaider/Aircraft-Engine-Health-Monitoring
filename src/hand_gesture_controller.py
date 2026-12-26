@@ -281,6 +281,106 @@ class HandGestureWorker(QThread):
 
         return tip_distance > pip_distance * 1.12
 
+
+    @staticmethod
+    def joint_angle(point_a, point_b, point_c):
+        """Return the 3D angle at point_b in degrees."""
+        vector_a = tuple(
+            a - b for a, b in zip(point_a, point_b)
+        )
+        vector_c = tuple(
+            c - b for c, b in zip(point_c, point_b)
+        )
+
+        magnitude_a = math.sqrt(
+            sum(value * value for value in vector_a)
+        )
+        magnitude_c = math.sqrt(
+            sum(value * value for value in vector_c)
+        )
+
+        if magnitude_a < 1e-6 or magnitude_c < 1e-6:
+            return 0.0
+
+        dot_product = sum(
+            a * c for a, c in zip(vector_a, vector_c)
+        )
+
+        cosine = dot_product / (
+            magnitude_a * magnitude_c
+        )
+
+        cosine = max(-1.0, min(1.0, cosine))
+
+        return math.degrees(math.acos(cosine))
+
+    @classmethod
+    def palm_openness(cls, landmarks):
+        """
+        Estimate continuous hand openness from 0.0 (closed)
+        to 1.0 (fully extended).
+
+        Uses the joint angles of all five fingers.
+        """
+        finger_joints = (
+            (5, 6, 7),       # Index
+            (9, 10, 11),     # Middle
+            (13, 14, 15),   # Ring
+            (17, 18, 19),   # Little
+            (2, 3, 4),       # Thumb
+        )
+
+        scores = []
+
+        for proximal, joint, distal in finger_joints:
+            angle = cls.joint_angle(
+                cls.point(landmarks, proximal),
+                cls.point(landmarks, joint),
+                cls.point(landmarks, distal),
+            )
+
+            # Calibrate folded and extended joint positions.
+            score = (angle - 75.0) / (165.0 - 75.0)
+            score = max(0.0, min(1.0, score))
+
+            scores.append(score)
+
+        return sum(scores) / len(scores)
+
+    def _filter_palm_openness(self, openness):
+        """Smooth continuous palm-openness measurements."""
+
+        if self._palm_openness_filter is None:
+            self._palm_openness_filter = OneEuroFilter(
+                min_cutoff=1.5,
+                beta=0.05,
+                derivative_cutoff=1.0,
+            )
+
+        return self._palm_openness_filter.filter(
+            openness,
+            time.monotonic(),
+        )
+    
+    def filtered_palm_openness(self, landmarks):
+        """Return a smoothed palm-openness score from 0.0 to 1.0."""
+
+        if self._palm_openness_filter is None:
+            self._palm_openness_filter = OneEuroFilter(
+                min_cutoff=1.2,
+                beta=0.05,
+                derivative_cutoff=1.0,
+            )
+
+        raw_openness = self.palm_openness(landmarks)
+
+        filtered_openness = self._palm_openness_filter.filter(
+            raw_openness,
+            time.monotonic(),
+        )
+
+        return max(0.0, min(1.0, filtered_openness))
+
     @classmethod
     def is_open_palm(cls, landmarks):
         fingers = (
@@ -467,12 +567,14 @@ class HandGestureWorker(QThread):
 
     def _reset_tracking_state(self):
         self._reset_rotation()
-
+        self._palm_openness_filter = None
         self._smoothed_explosion = None
+        self._palm_openness_filter = None
         self._previous_zoom_ratio = None
-
+        self._palm_openness_filter = None
         self._open_palm_count = 0
         self._fist_count = 0
+        self._palm_openness_filter = None
 
         self._active_mode = None
 
@@ -760,40 +862,28 @@ class HandGestureWorker(QThread):
 
         hand = hands[0]
 
+
         # --------------------------------------------------
-        # ONE HAND: OPEN PALM / FIST EXPLOSION
+        # ONE HAND: CONTINUOUS PALM-OPENNESS EXPLOSION
         # --------------------------------------------------
 
-        if self.is_open_palm(hand):
-            self._open_palm_count += 1
-            self._fist_count = 0
+        openness = self.palm_openness(hand)
+        filtered_openness = self._filter_palm_openness(
+            openness
+        )
 
-            self._reset_rotation()
-            self._previous_zoom_ratio = None
+        self._reset_rotation()
+        self._previous_zoom_ratio = None
 
-            if self._open_palm_count >= self.open_palm_frames:
-                output["explosion"] = 1.0
-                output["mode"] = "single_hand_open"
+        output["explosion"] = max(
+            0.0,
+            min(1.0, filtered_openness),
+        )
+        output["mode"] = "single_hand_openness"
 
-            self._active_mode = "single_hand_open"
-            return output
+        self._active_mode = "single_hand_openness"
+        return output
 
-        if self.is_fist(hand):
-            self._fist_count += 1
-            self._open_palm_count = 0
-
-            self._reset_rotation()
-            self._previous_zoom_ratio = None
-
-            if self._fist_count >= self.fist_frames:
-                output["explosion"] = 0.0
-                output["mode"] = "single_hand_fist"
-
-            self._active_mode = "single_hand_fist"
-            return output
-
-        self._open_palm_count = 0
-        self._fist_count = 0
 
         # --------------------------------------------------
         # ONE HAND: INDEX-ONLY ROTATION
