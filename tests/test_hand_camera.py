@@ -1,16 +1,20 @@
 
-import sys
-from pathlib import Path
+"""
+Synthetic tests for HandGestureWorker.
 
-from PySide6.QtWidgets import (
-    QApplication,
-    QLabel,
-    QWidget,
-    QVBoxLayout,
-    QHBoxLayout,
-)
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QPixmap
+These tests do not require:
+- A webcam
+- MediaPipe model inference
+- VTK rendering
+
+They test the gesture-processing logic using synthetic landmarks.
+"""
+
+import sys
+import unittest
+
+from pathlib import Path
+from types import SimpleNamespace
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 
@@ -20,133 +24,305 @@ if str(PROJECT_ROOT) not in sys.path:
 from src.hand_gesture_controller import HandGestureWorker
 
 
-# --------------------------------------------------
-# Application
-# --------------------------------------------------
+def make_hand(
+    index_x=0.50,
+    thumb_x=0.10,
+    open_palm=False,
+    shift_x=0.0,
+):
+    """Create 21 synthetic MediaPipe-style landmarks."""
 
-app = QApplication(sys.argv)
+    points = [
+        [0.50, 0.50]
+        for _ in range(21)
+    ]
 
-window = QWidget()
-window.setWindowTitle("Hand Gesture Camera Test")
-window.resize(1000, 650)
+    # Wrist and palm landmarks.
+    points[0] = [0.50, 0.70]
+    points[5] = [0.40, 0.45]
+    points[9] = [0.45, 0.40]
+    points[13] = [0.55, 0.40]
+    points[17] = [0.60, 0.45]
 
-layout = QVBoxLayout(window)
+    # Thumb.
+    points[1] = [0.30, 0.55]
+    points[2] = [0.25, 0.45]
+    points[3] = [thumb_x, 0.30]
+    points[4] = [thumb_x, 0.20]
 
-preview = QLabel("WAITING FOR CAMERA")
-preview.setAlignment(Qt.AlignmentFlag.AlignCenter)
-preview.setMinimumSize(800, 450)
+    # Index finger.
+    points[6] = [0.40, 0.35]
+    points[7] = [index_x, 0.28]
+    points[8] = [
+        index_x,
+        0.20 if open_palm else 0.20,
+    ]
 
-preview.setStyleSheet("""
-    QLabel {
-        background-color: #17212B;
-        color: white;
-        border: 1px solid #34495E;
-        border-radius: 10px;
-        font-size: 18px;
-    }
-""")
+    # Middle finger.
+    points[10] = [0.45, 0.35]
+    points[11] = [0.45, 0.30]
+    points[12] = [
+        0.45,
+        0.20 if open_palm else 0.50,
+    ]
 
-status = QLabel("INITIALIZING")
-gesture = QLabel("NO GESTURE DETECTED")
+    # Ring finger.
+    points[14] = [0.55, 0.35]
+    points[15] = [0.55, 0.30]
+    points[16] = [
+        0.55,
+        0.20 if open_palm else 0.50,
+    ]
 
-status.setAlignment(Qt.AlignmentFlag.AlignCenter)
-gesture.setAlignment(Qt.AlignmentFlag.AlignCenter)
+    # Pinky.
+    points[18] = [0.60, 0.35]
+    points[19] = [0.60, 0.30]
+    points[20] = [
+        0.60,
+        0.20 if open_palm else 0.50,
+    ]
 
-layout.addWidget(preview)
-layout.addWidget(status)
-layout.addWidget(gesture)
-
-
-# --------------------------------------------------
-# Model and camera
-# --------------------------------------------------
-
-MODEL_PATH = (
-    PROJECT_ROOT
-    / "assets"
-    / "gestures"
-    / "hand_landmarker.task"
-)
-
-if not MODEL_PATH.is_file():
-    raise FileNotFoundError(
-        f"Hand Landmarker model not found: {MODEL_PATH}"
-    )
-
-worker = HandGestureWorker(
-    model_path=MODEL_PATH,
-    camera_index=0,
-)
-
-
-# --------------------------------------------------
-# Signal handlers
-# --------------------------------------------------
-
-def update_preview(image):
-
-    preview.setPixmap(
-        QPixmap.fromImage(image).scaled(
-            preview.size(),
-            Qt.AspectRatioMode.KeepAspectRatio,
-            Qt.TransformationMode.SmoothTransformation,
+    # Shift the complete hand horizontally.
+    return [
+        SimpleNamespace(
+            x=float(x + shift_x),
+            y=float(y),
+            z=0.0,
         )
-    )
+        for x, y in points
+    ]
 
 
-def update_gesture(data):
+class TestHandGestureLogic(unittest.TestCase):
 
-    gesture.setText(
-        f"Gesture Data: {data}"
-    )
+    def setUp(self):
+
+        self.worker = HandGestureWorker(
+            model_path=PROJECT_ROOT
+            / "assets"
+            / "gestures"
+            / "hand_landmarker.task",
+            preview_enabled=False,
+        )
+
+    # --------------------------------------------------
+    # PINCH ZOOM
+    # --------------------------------------------------
+
+    def test_pinch_activation(self):
+
+        hand = make_hand(
+            thumb_x=0.51,
+        )
+
+        result = self.worker.process_gestures([hand])
+
+        self.assertTrue(result["pinch_active"])
+        self.assertIsNotNone(result["pinch_ratio"])
+
+    def test_pinch_release(self):
+
+        close_hand = make_hand(
+            thumb_x=0.51,
+        )
+
+        open_hand = make_hand(
+            thumb_x=0.75,
+        )
+
+        first = self.worker.process_gestures([close_hand])
+
+        self.assertTrue(first["pinch_active"])
+
+        second = self.worker.process_gestures([open_hand])
+
+        self.assertFalse(second["pinch_active"])
+
+    def test_pinch_hysteresis(self):
+
+        # Activate pinch.
+        close_hand = make_hand(thumb_x=0.51)
+
+        result = self.worker.process_gestures([close_hand])
+
+        self.assertTrue(result["pinch_active"])
+
+        # A ratio between engage and release thresholds
+        # should not deactivate an existing pinch.
+        middle_hand = make_hand(thumb_x=0.59)
+
+        result = self.worker.process_gestures([middle_hand])
+
+        self.assertTrue(result["pinch_active"])
+
+    # --------------------------------------------------
+    # OPEN PALM PAUSE
+    # --------------------------------------------------
+
+    def test_pause_requires_three_frames(self):
+
+        hand = make_hand(open_palm=True)
+
+        first = self.worker.process_gestures([hand])
+        second = self.worker.process_gestures([hand])
+        third = self.worker.process_gestures([hand])
+
+        self.assertFalse(first["paused"])
+        self.assertFalse(second["paused"])
+        self.assertTrue(third["paused"])
+
+    def test_pause_release_requires_two_frames(self):
+
+        open_hand = make_hand(open_palm=True)
+        closed_hand = make_hand(open_palm=False)
+
+        for _ in range(3):
+            result = self.worker.process_gestures([open_hand])
+
+        self.assertTrue(result["paused"])
+
+        first_release = self.worker.process_gestures(
+            [closed_hand]
+        )
+
+        self.assertTrue(first_release["paused"])
+
+        second_release = self.worker.process_gestures(
+            [closed_hand]
+        )
+
+        self.assertFalse(second_release["paused"])
+
+    # --------------------------------------------------
+    # TWO-HAND EXPLOSION
+    # --------------------------------------------------
+
+    def test_two_hand_explosion_output(self):
+
+        left = make_hand(shift_x=0.0)
+        right = make_hand(shift_x=0.40)
+
+        result = self.worker.process_gestures(
+            [left, right]
+        )
+
+        self.assertEqual(result["hand_count"], 2)
+        self.assertIsNotNone(result["explosion"])
+
+        self.assertGreaterEqual(
+            result["explosion"],
+            0.0,
+        )
+
+        self.assertLessEqual(
+            result["explosion"],
+            1.0,
+        )
+
+    def test_explosion_smoothing(self):
+
+        close_left = make_hand(shift_x=0.0)
+        close_right = make_hand(shift_x=0.20)
+
+        far_left = make_hand(shift_x=0.0)
+        far_right = make_hand(shift_x=0.72)
+
+        first = self.worker.process_gestures(
+            [close_left, close_right]
+        )
+
+        second = self.worker.process_gestures(
+            [far_left, far_right]
+        )
+
+        self.assertGreater(
+            second["explosion"],
+            first["explosion"],
+        )
+
+        # EMA should prevent an immediate jump to 1.0.
+        self.assertLess(
+            second["explosion"],
+            1.0,
+        )
+
+    # --------------------------------------------------
+    # INDEX FINGER ROTATION
+    # --------------------------------------------------
+
+    def test_rotation_requires_baseline_frame(self):
+
+        hand = make_hand(
+            index_x=0.50,
+            thumb_x=0.10,
+        )
+
+        result = self.worker.process_gestures([hand])
+
+        self.assertFalse(result["rotation_active"])
+
+    def test_index_finger_movement_generates_rotation(self):
+
+        first_hand = make_hand(
+            index_x=0.50,
+            thumb_x=0.10,
+        )
+
+        second_hand = make_hand(
+            index_x=0.53,
+            thumb_x=0.10,
+        )
+
+        self.worker.process_gestures([first_hand])
+
+        result = self.worker.process_gestures([second_hand])
+
+        self.assertTrue(result["rotation_active"])
+
+        self.assertGreater(
+            result["rotate_dx"],
+            0.0,
+        )
+
+    def test_rotation_is_limited(self):
+
+        first_hand = make_hand(
+            index_x=0.50,
+            thumb_x=0.10,
+        )
+
+        second_hand = make_hand(
+            index_x=0.95,
+            thumb_x=0.10,
+        )
+
+        self.worker.process_gestures([first_hand])
+
+        result = self.worker.process_gestures([second_hand])
+
+        self.assertLessEqual(
+            abs(result["rotate_dx"]),
+            self.worker.rotation_limit,
+        )
+
+    # --------------------------------------------------
+    # TRACKING LOSS
+    # --------------------------------------------------
+
+    def test_tracking_loss_resets_state(self):
+
+        hand = make_hand(thumb_x=0.51)
+
+        result = self.worker.process_gestures([hand])
+
+        self.assertTrue(result["pinch_active"])
+
+        self.worker.process_gestures([])
+
+        self.assertFalse(self.worker._pinch_active)
+        self.assertIsNone(self.worker.previous_index)
+        self.assertIsNone(self.worker._smoothed_explosion)
 
 
-def update_status(message):
-
-    status.setText(message)
-
-    print("[STATUS]", message)
-
-
-def show_error(message):
-
-    status.setText(f"ERROR: {message}")
-
-    print("[ERROR]", message)
-
-
-worker.preview_ready.connect(update_preview)
-worker.status_changed.connect(update_status)
-worker.gesture_ready.connect(update_gesture)
-worker.error_occurred.connect(show_error)
-
-
-# --------------------------------------------------
-# Shutdown
-# --------------------------------------------------
-
-def shutdown():
-
-    print("[TEST] Stopping camera worker...")
-
-    if not worker.stop(3000):
-        print("[ERROR] Worker did not stop within 3 seconds.")
-
-    else:
-        print("[TEST] Camera worker stopped.")
-
-
-app.aboutToQuit.connect(shutdown)
-
-
-# --------------------------------------------------
-# Start
-# --------------------------------------------------
-
-window.show()
-
-print("[TEST] Starting hand gesture controller...")
-
-worker.start()
-
-sys.exit(app.exec())
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

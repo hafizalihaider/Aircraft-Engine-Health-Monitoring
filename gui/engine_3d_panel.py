@@ -246,19 +246,20 @@ class Engine3DPanel(GlassPanel):
         self._explosion_amount = 0
         self._xray_enabled = False
         self._component_colors_enabled = True
+
+
         # Hand gesture controller
         self._gesture_worker = None
         self._gesture_zoom_previous = None
         self._gesture_error_state = False
-        # Limit expensive 3D exploded-view updates to 15 FPS.
+
+        # Limit expensive exploded-view updates to 15 FPS.
         self._gesture_last_explosion_update = 0.0
         self._gesture_explosion_interval = 1.0 / 15.0
 
         self._gesture_rotation_sensitivity = 900.0
-        self._gesture_zoom_enabled = True
-
         self._gesture_status = "HAND CONTROL OFF"
-        self._lp_angle = 0.0
+
         self._hp_angle = 0.0
 
         # Actual RPM from the selected C-MAPSS cycle
@@ -1892,72 +1893,83 @@ class Engine3DPanel(GlassPanel):
     # HAND GESTURE CONTROL
     # -----------------------------------------------------------------
 
+
     def toggle_hand_gesture_control(self, enabled):
         """Start or stop the webcam gesture controller."""
 
-        if enabled:
-            self._gesture_error_state = False
-            if (
-                self._gesture_worker is not None
-                and self._gesture_worker.isRunning()
-            ):
-                return
-
-            model_path = (
-                Path(__file__).resolve().parent.parent
-                / "assets"
-                / "gestures"
-                / "hand_landmarker.task"
-            )
-
-            if not model_path.is_file():
-
-                self.hand_control_button.blockSignals(True)
-                self.hand_control_button.setChecked(False)
-                self.hand_control_button.blockSignals(False)
-
-                self.hand_status_label.setText("MODEL NOT FOUND")
-
-                self.error_occurred.emit(
-                    "Hand Gesture Model Missing",
-                    f"Model not found: {model_path}"
-                )
-                return
-
-            self._gesture_zoom_previous = None
-
-            self._gesture_worker = HandGestureWorker(
-                model_path=model_path,
-                camera_index=0,
-                parent=self,
-            )
-
-            self._gesture_worker.status_changed.connect(
-                self._on_hand_gesture_status
-            )
-
-            self._gesture_worker.gesture_ready.connect(
-                self._apply_hand_gesture
-            )
-
-            self._gesture_worker.error_occurred.connect(
-                self._on_hand_gesture_error
-            )
-
-            self.hand_control_button.setText("STOP HAND CONTROL")
-
-            self.hand_status_label.setText(
-                "STARTING CAMERA..."
-            )
-
-            self._gesture_worker.start()
-
-        else:
-
+        if not enabled:
             self.stop_hand_gesture_control()
+            return
 
+        self._gesture_error_state = False
+
+        # Prevent multiple webcam workers and clean up
+        # a previously terminated worker.
+        if self._gesture_worker is not None:
+
+            if self._gesture_worker.isRunning():
+                return
+
+            old_worker = self._gesture_worker
+            self._gesture_worker = None
+            old_worker.deleteLater()
+
+        model_path = (
+            Path(__file__).resolve().parent.parent
+            / "assets"
+            / "gestures"
+            / "hand_landmarker.task"
+        )
+
+        if not model_path.is_file():
+
+            self.hand_control_button.blockSignals(True)
+            self.hand_control_button.setChecked(False)
+            self.hand_control_button.blockSignals(False)
+
+            self.hand_status_label.setText("MODEL NOT FOUND")
+
+            self.error_occurred.emit(
+                "Hand Gesture Model Missing",
+                f"Model not found: {model_path}"
+            )
+            return
+
+        self._gesture_zoom_previous = None
+        self._gesture_last_explosion_update = 0.0
+
+        self._gesture_worker = HandGestureWorker(
+            model_path=model_path,
+            camera_index=0,
+            parent=self,
+            preview_enabled=False,
+        )
+
+        self._gesture_worker.status_changed.connect(
+            self._on_hand_gesture_status
+        )
+
+        self._gesture_worker.gesture_ready.connect(
+            self._apply_hand_gesture
+        )
+
+        self._gesture_worker.error_occurred.connect(
+            self._on_hand_gesture_error
+        )
+
+        self.hand_control_button.setText("STOP HAND CONTROL")
+
+        self.hand_status_label.setText(
+            "STARTING CAMERA..."
+        )
+
+        self._gesture_worker.start()
 
     def _on_hand_gesture_status(self, message):
+        """Update camera status without overwriting an error."""
+
+        if self._gesture_error_state:
+            return
 
         self._gesture_status = message
 
@@ -1966,25 +1978,36 @@ class Engine3DPanel(GlassPanel):
 
 
     def _on_hand_gesture_error(self, message):
+        """Handle worker errors without blocking the GUI unnecessarily."""
 
         self._gesture_error_state = True
+        self._gesture_status = "GESTURE ERROR"
 
-        self.hand_status_label.setText("GESTURE ERROR")
+        if hasattr(self, "hand_status_label"):
+            self.hand_status_label.setText("GESTURE ERROR")
 
         self.error_occurred.emit(
             "Hand Gesture Controller Error",
             message,
         )
 
-        self.hand_control_button.blockSignals(True)
-        self.hand_control_button.setChecked(False)
-        self.hand_control_button.blockSignals(False)
+        if hasattr(self, "hand_control_button"):
 
-        self.stop_hand_gesture_control()
+            self.hand_control_button.blockSignals(True)
+            self.hand_control_button.setChecked(False)
+            self.hand_control_button.blockSignals(False)
+
+        # The worker is already exiting after its exception.
+        # Request interruption without starting another blocking wait.
+        worker = self._gesture_worker
+
+        if worker is not None and worker.isRunning():
+            worker.requestInterruption()
+
 
 
     def stop_hand_gesture_control(self):
-        """Stop the worker and release the webcam safely."""
+        """Stop the worker and safely release the webcam."""
 
         worker = self._gesture_worker
 
@@ -1995,19 +2018,24 @@ class Engine3DPanel(GlassPanel):
                 stopped = worker.stop(5000)
 
                 if not stopped:
-                    # Do not destroy a running QThread.
+                    # Never destroy a running QThread.
+                    # Wait until it has actually terminated.
                     worker.wait()
 
             self._gesture_worker = None
+            worker.deleteLater()
 
         self._gesture_zoom_previous = None
 
-        if hasattr(self, "hand_status_label"):
+        if self._gesture_error_state:
+            status = "GESTURE ERROR"
+        else:
+            status = "CAMERA OFF"
 
-            if self._gesture_error_state:
-                self.hand_status_label.setText("GESTURE ERROR")
-            else:
-                self.hand_status_label.setText("CAMERA OFF")
+        self._gesture_status = status
+
+        if hasattr(self, "hand_status_label"):
+            self.hand_status_label.setText(status)
 
         if hasattr(self, "hand_control_button"):
 
