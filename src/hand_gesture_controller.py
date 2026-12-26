@@ -30,6 +30,103 @@ from mediapipe.tasks import python
 from mediapipe.tasks.python import vision
 
 
+# ==========================================================
+# ADAPTIVE LANDMARK FILTER
+# ==========================================================
+
+class OneEuroFilter:
+    """
+    Adaptive low-pass filter.
+
+    Reduces landmark jitter when the hand is stationary while
+    remaining responsive when the hand moves quickly.
+    """
+
+    def __init__(
+        self,
+        min_cutoff=1.5,
+        beta=0.035,
+        derivative_cutoff=1.0,
+    ):
+
+        self.min_cutoff = float(min_cutoff)
+        self.beta = float(beta)
+        self.derivative_cutoff = float(derivative_cutoff)
+
+        self.last_time = None
+        self.last_raw = None
+        self.last_filtered = None
+        self.last_derivative = 0.0
+
+    @staticmethod
+    def _alpha(cutoff, delta_time):
+
+        tau = 1.0 / (2.0 * math.pi * cutoff)
+
+        return 1.0 / (
+            1.0 + tau / max(delta_time, 1e-6)
+        )
+
+    def filter(self, value, timestamp):
+
+        value = float(value)
+        timestamp = float(timestamp)
+
+        if self.last_time is None:
+
+            self.last_time = timestamp
+            self.last_raw = value
+            self.last_filtered = value
+
+            return value
+
+        delta_time = max(
+            timestamp - self.last_time,
+            1e-4,
+        )
+
+        derivative = (
+            value - self.last_raw
+        ) / delta_time
+
+        derivative_alpha = self._alpha(
+            self.derivative_cutoff,
+            delta_time,
+        )
+
+        filtered_derivative = (
+            derivative_alpha * derivative
+            + (1.0 - derivative_alpha)
+            * self.last_derivative
+        )
+
+        cutoff = (
+            self.min_cutoff
+            + self.beta * abs(filtered_derivative)
+        )
+
+        alpha = self._alpha(
+            cutoff,
+            delta_time,
+        )
+
+        filtered = (
+            alpha * value
+            + (1.0 - alpha) * self.last_filtered
+        )
+
+        self.last_time = timestamp
+        self.last_raw = value
+        self.last_filtered = filtered
+        self.last_derivative = filtered_derivative
+
+        return filtered
+
+
+# ==========================================================
+# HAND GESTURE WORKER
+# ==========================================================
+
 class HandGestureWorker(QThread):
 
     status_changed = Signal(str)
@@ -53,6 +150,7 @@ class HandGestureWorker(QThread):
         parent=None,
         preview_enabled=True,
     ):
+
         super().__init__(parent)
 
         self.model_path = Path(model_path)
@@ -102,7 +200,21 @@ class HandGestureWorker(QThread):
         self._smoothed_dx = 0.0
         self._smoothed_dy = 0.0
 
+        self._rotation_x_filter = None
+        self._rotation_y_filter = None
+
         self._active_mode = None
+
+        # --------------------------------------------------
+        # TRACKING STABILITY
+        # --------------------------------------------------
+
+        # Ignore brief detection losses rather than resetting
+        # every gesture state on a single missed frame.
+        self.tracking_loss_grace_seconds = 0.18
+
+        self._last_hand_seen_at = None
+        self._tracking_was_lost = False
 
         # --------------------------------------------------
         # CAMERA / WORKER
@@ -246,6 +358,9 @@ class HandGestureWorker(QThread):
         self._smoothed_dx = 0.0
         self._smoothed_dy = 0.0
 
+        self._rotation_x_filter = None
+        self._rotation_y_filter = None
+
     def _reset_tracking_state(self):
 
         self._reset_rotation()
@@ -382,7 +497,7 @@ class HandGestureWorker(QThread):
 
             return True
 
-        # Pause candidate: suppress all other gestures
+        # Pause candidate: suppress other gestures
         # immediately, but do not report paused until confirmed.
         if open_palm:
 
@@ -424,12 +539,16 @@ class HandGestureWorker(QThread):
 
             return
 
-        current = self.point(landmarks, 8)
+        raw_current = self.point(landmarks, 8)
+        now = time.monotonic()
 
-        # Establish a baseline when entering rotation mode.
+        # Establish a fresh baseline when entering rotation.
         if self._active_mode != "rotation":
 
-            self.previous_index = current
+            self._rotation_x_filter = OneEuroFilter()
+            self._rotation_y_filter = OneEuroFilter()
+
+            self.previous_index = raw_current
 
             self._smoothed_dx = 0.0
             self._smoothed_dy = 0.0
@@ -438,16 +557,38 @@ class HandGestureWorker(QThread):
 
             return
 
-        if self.previous_index is None:
+        if (
+            self._rotation_x_filter is None
+            or self._rotation_y_filter is None
+            or self.previous_index is None
+        ):
 
-            self.previous_index = current
+            self._rotation_x_filter = OneEuroFilter()
+            self._rotation_y_filter = OneEuroFilter()
+
+            self.previous_index = raw_current
+
             return
+
+        # Filter absolute landmark coordinates before
+        # calculating movement.
+        current = (
+            self._rotation_x_filter.filter(
+                raw_current[0],
+                now,
+            ),
+            self._rotation_y_filter.filter(
+                raw_current[1],
+                now,
+            ),
+        )
 
         dx = current[0] - self.previous_index[0]
         dy = current[1] - self.previous_index[1]
 
         self.previous_index = current
 
+        # Retain the existing secondary smoothing stage.
         alpha = self.rotation_smoothing
 
         self._smoothed_dx += (
@@ -486,10 +627,65 @@ class HandGestureWorker(QThread):
     def process_gestures(self, hands):
 
         hand_count = len(hands)
+        now = time.monotonic()
 
         output = self._empty_output(hand_count)
 
-        # Two hands: exploded view.
+        # --------------------------------------------------
+        # TEMPORARY HAND DETECTION LOSS
+        # --------------------------------------------------
+
+        if hand_count == 0:
+
+            if self._last_hand_seen_at is None:
+                return output
+
+            missing_for = (
+                now - self._last_hand_seen_at
+            )
+
+            if (
+                missing_for
+                <= self.tracking_loss_grace_seconds
+            ):
+
+                # Do not emit stale movement commands.
+                # Preserve state briefly to avoid flicker.
+                self._tracking_was_lost = True
+
+                output["paused"] = self._paused
+
+                return output
+
+            # The detection loss exceeded the grace period.
+            self._reset_tracking_state()
+
+            self._last_hand_seen_at = None
+            self._tracking_was_lost = True
+
+            return output
+
+        # --------------------------------------------------
+        # HAND REACQUISITION
+        # --------------------------------------------------
+
+        if self._tracking_was_lost:
+
+            # Never calculate rotation against a landmark
+            # from before a detection gap.
+            self._reset_rotation()
+
+            if self._active_mode == "rotation":
+                self._active_mode = None
+
+            self._tracking_was_lost = False
+
+        self._last_hand_seen_at = now
+
+        # --------------------------------------------------
+        # TWO HANDS: EXPLODED VIEW
+        # --------------------------------------------------
+
         if hand_count >= 2:
 
             self._process_explosion(
@@ -499,21 +695,19 @@ class HandGestureWorker(QThread):
 
             return output
 
-        # No hands: clear stale gesture state.
-        if hand_count == 0:
-
-            self._reset_tracking_state()
-
-            return output
+        # --------------------------------------------------
+        # ONE HAND: PAUSE GESTURE
+        # --------------------------------------------------
 
         hand = hands[0]
 
-        # One hand: pause gesture.
         if self._process_pause(hand, output):
-
             return output
 
-        # One hand: pinch zoom.
+        # --------------------------------------------------
+        # ONE HAND: PINCH ZOOM
+        # --------------------------------------------------
+
         ratio = self.pinch_ratio(hand)
 
         output["pinch_ratio"] = round(ratio, 4)
@@ -539,7 +733,10 @@ class HandGestureWorker(QThread):
 
             return output
 
-        # One hand: index finger camera rotation.
+        # --------------------------------------------------
+        # ONE HAND: CAMERA ROTATION
+        # --------------------------------------------------
+
         self._process_rotation(
             hand,
             output,
@@ -780,6 +977,9 @@ class HandGestureWorker(QThread):
         finally:
 
             self._reset_tracking_state()
+
+            self._last_hand_seen_at = None
+            self._tracking_was_lost = False
 
             if landmarker is not None:
 

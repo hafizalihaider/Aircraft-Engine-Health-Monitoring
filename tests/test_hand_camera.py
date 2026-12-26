@@ -12,7 +12,7 @@ They test the gesture-processing logic using synthetic landmarks.
 
 import sys
 import unittest
-
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -310,19 +310,36 @@ class TestHandGestureLogic(unittest.TestCase):
     # --------------------------------------------------
 
     def test_tracking_loss_resets_state(self):
+        # Simulate an active pinch gesture.
+        self.worker._pinch_active = True
+        self.worker._smoothed_explosion = 0.75
+        self.worker._paused = True
+        self.worker._active_mode = "pinch"
 
-        hand = make_hand(thumb_x=0.51)
+        # A recent detection loss must preserve state.
+        self.worker._last_hand_seen_at = time.monotonic()
 
-        result = self.worker.process_gestures([hand])
+        self.worker.process_gestures([])
 
-        self.assertTrue(result["pinch_active"])
+        self.assertTrue(self.worker._pinch_active)
+        self.assertAlmostEqual(
+            self.worker._smoothed_explosion,
+            0.75,
+        )
+
+        # A prolonged detection loss must reset state.
+        self.worker._last_hand_seen_at = (
+            time.monotonic()
+            - self.worker.tracking_loss_grace_seconds
+            - 0.05
+        )
 
         self.worker.process_gestures([])
 
         self.assertFalse(self.worker._pinch_active)
-        self.assertIsNone(self.worker.previous_index)
         self.assertIsNone(self.worker._smoothed_explosion)
-
+        self.assertFalse(self.worker._paused)
+        self.assertIsNone(self.worker._active_mode)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
