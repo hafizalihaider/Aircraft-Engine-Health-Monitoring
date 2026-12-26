@@ -259,6 +259,9 @@ class Engine3DPanel(GlassPanel):
         self._gesture_rotation_camera_state = None
         self._gesture_rotation_sensitivity = 150.0
 
+        # Prevent hand gestures from fighting VTK mouse interaction.
+        self._vtk_mouse_interaction_active = False
+
         self._gesture_zoom_sensitivity = 1.8
         self._gesture_status = "HAND CONTROL OFF"
 
@@ -1197,6 +1200,33 @@ class Engine3DPanel(GlassPanel):
                 vtkInteractorStyleTrackballCamera()
             )
 
+            # Track mouse interaction so gesture rotation cannot
+            # overwrite a camera movement performed with the mouse.
+            interactor.AddObserver(
+                "LeftButtonPressEvent",
+                self._on_vtk_mouse_press,
+            )
+            interactor.AddObserver(
+                "LeftButtonReleaseEvent",
+                self._on_vtk_mouse_release,
+            )
+            interactor.AddObserver(
+                "MiddleButtonPressEvent",
+                self._on_vtk_mouse_press,
+            )
+            interactor.AddObserver(
+                "MiddleButtonReleaseEvent",
+                self._on_vtk_mouse_release,
+            )
+            interactor.AddObserver(
+                "RightButtonPressEvent",
+                self._on_vtk_mouse_press,
+            )
+            interactor.AddObserver(
+                "RightButtonReleaseEvent",
+                self._on_vtk_mouse_release,
+            )
+
             self.importer = vtkGLTFImporter()
             self.importer.SetFileName(str(self.model_path))
             self.importer.SetRenderWindow(render_window)
@@ -2047,12 +2077,31 @@ class Engine3DPanel(GlassPanel):
             self.hand_control_button.setText("HAND CONTROL")
             self.hand_control_button.blockSignals(False)
 
+    def _on_vtk_mouse_press(self, _interactor, _event):
+        """Suspend gesture rotation while the user controls the mouse."""
+
+        self._vtk_mouse_interaction_active = True
+
+        # Discard the old gesture reference. The next gesture frame
+        # after mouse release will capture the updated camera.
+        self._gesture_rotation_anchor = None
+        self._gesture_rotation_camera_state = None
+
+    def _on_vtk_mouse_release(self, _interactor, _event):
+        """Allow gesture rotation to resume after mouse interaction."""
+
+        self._vtk_mouse_interaction_active = False
+
+        # Force a fresh camera reference on the next rotation frame.
+        self._gesture_rotation_anchor = None
+        self._gesture_rotation_camera_state = None
 
     def _apply_hand_gesture(self, data):
         """
         Apply mutually exclusive hand gesture controls.
 
         All VTK operations execute in the GUI thread.
+        Mouse interaction has priority over gesture rotation.
         """
 
         if not self._analysis_active or not self._vtk_ready:
@@ -2094,7 +2143,6 @@ class Engine3DPanel(GlassPanel):
 
             current = self.explosion_slider.value()
 
-            # Follow hand movement without large sudden jumps.
             new_value = int(round(
                 current + (target - current) * 0.45
             ))
@@ -2112,6 +2160,10 @@ class Engine3DPanel(GlassPanel):
         # --------------------------------------------------
 
         if data.get("zoom_active", False):
+
+            self._gesture_rotation_anchor = None
+            self._gesture_rotation_camera_state = None
+
             ratio = data.get("zoom_ratio")
 
             if ratio is None:
@@ -2128,8 +2180,8 @@ class Engine3DPanel(GlassPanel):
 
             delta = ratio - previous
 
-            # Increasing finger separation zooms IN.
-            # Decreasing finger separation zooms OUT.
+            # Increasing thumb-index separation zooms IN.
+            # Decreasing separation zooms OUT.
             factor = 1.0 + (
                 delta * self._gesture_zoom_sensitivity
             )
@@ -2150,6 +2202,10 @@ class Engine3DPanel(GlassPanel):
         # --------------------------------------------------
 
         if data.get("rotation_active", False):
+
+            if self._vtk_mouse_interaction_active:
+                return
+
             finger_x = data.get("finger_x")
             finger_y = data.get("finger_y")
 
@@ -2161,18 +2217,22 @@ class Engine3DPanel(GlassPanel):
 
             camera = self.renderer.GetActiveCamera()
 
+            # Capture the camera only once per continuous gesture.
             if self._gesture_rotation_camera_state is None:
+
                 self._gesture_rotation_camera_state = {
                     "position": camera.GetPosition(),
                     "focal_point": camera.GetFocalPoint(),
                     "view_up": camera.GetViewUp(),
                 }
 
+                # Fixed screen-center reference.
                 self._gesture_rotation_anchor = (0.5, 0.5)
 
             base = self._gesture_rotation_camera_state
 
-            # Reconstruct the same reference camera each frame.
+            # Reconstruct the gesture-start camera so the fingertip
+            # position maps consistently to the same screen reference.
             camera.SetPosition(*base["position"])
             camera.SetFocalPoint(*base["focal_point"])
             camera.SetViewUp(*base["view_up"])
@@ -2196,10 +2256,12 @@ class Engine3DPanel(GlassPanel):
             self._render()
             return
 
-        # Gesture ended: next rotation starts with a fresh reference.
+        # --------------------------------------------------
+        # NO ACTIVE GESTURE
+        # --------------------------------------------------
+
         self._gesture_rotation_anchor = None
         self._gesture_rotation_camera_state = None
-
 
     def _apply_explosion(self, value):
 
