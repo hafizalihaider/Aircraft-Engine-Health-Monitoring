@@ -314,23 +314,22 @@ class HandGestureWorker(QThread):
 
         return math.degrees(math.acos(cosine))
 
+
     @classmethod
     def palm_openness(cls, landmarks):
         """
-        Estimate continuous hand openness from 0.0 (closed)
-        to 1.0 (fully extended).
-
-        Uses the joint angles of all five fingers.
+        Estimate hand openness from 0.0 (closed) to 1.0 (open).
+        Uses four finger joint angles and thumb separation.
         """
+
         finger_joints = (
             (5, 6, 7),       # Index
             (9, 10, 11),     # Middle
-            (13, 14, 15),   # Ring
-            (17, 18, 19),   # Little
-            (2, 3, 4),       # Thumb
+            (13, 14, 15),    # Ring
+            (17, 18, 19),    # Little
         )
 
-        scores = []
+        finger_scores = []
 
         for proximal, joint, distal in finger_joints:
             angle = cls.joint_angle(
@@ -339,28 +338,42 @@ class HandGestureWorker(QThread):
                 cls.point(landmarks, distal),
             )
 
-            # Calibrate folded and extended joint positions.
-            score = (angle - 75.0) / (165.0 - 75.0)
+            score = (angle - 75.0) / 90.0
             score = max(0.0, min(1.0, score))
 
-            scores.append(score)
+            finger_scores.append(score)
 
-        return sum(scores) / len(scores)
-
-    def _filter_palm_openness(self, openness):
-        """Smooth continuous palm-openness measurements."""
-
-        if self._palm_openness_filter is None:
-            self._palm_openness_filter = OneEuroFilter(
-                min_cutoff=1.5,
-                beta=0.05,
-                derivative_cutoff=1.0,
-            )
-
-        return self._palm_openness_filter.filter(
-            openness,
-            time.monotonic(),
+        finger_openness = (
+            sum(finger_scores) / len(finger_scores)
         )
+
+        thumb_tip = cls.point(landmarks, 4)
+        index_mcp = cls.point(landmarks, 5)
+        pinky_mcp = cls.point(landmarks, 17)
+
+        palm_width = cls.distance(index_mcp, pinky_mcp)
+
+        if palm_width < 1e-6:
+            return finger_openness
+
+        thumb_separation = cls.distance(
+            thumb_tip,
+            index_mcp,
+        )
+
+        thumb_openness = max(
+            0.0,
+            min(
+                1.0,
+                thumb_separation / (palm_width * 1.5),
+            ),
+        )
+
+        return (
+            finger_openness * 0.85
+            + thumb_openness * 0.15
+        )
+
     
     def filtered_palm_openness(self, landmarks):
         """Return a smoothed palm-openness score from 0.0 to 1.0."""
@@ -817,6 +830,7 @@ class HandGestureWorker(QThread):
     # MAIN GESTURE PROCESSING
     # ======================================================
 
+
     def process_gestures(self, hands):
         hand_count = len(hands)
         now = time.monotonic()
@@ -857,43 +871,20 @@ class HandGestureWorker(QThread):
         # --------------------------------------------------
 
         if hand_count >= 2:
+            self._palm_openness_filter = None
             self._process_explosion(hands[:2], output)
             return output
 
         hand = hands[0]
-
-
-        # --------------------------------------------------
-        # ONE HAND: CONTINUOUS PALM-OPENNESS EXPLOSION
-        # --------------------------------------------------
-
-        openness = self.palm_openness(hand)
-        filtered_openness = self._filter_palm_openness(
-            openness
-        )
-
-        self._reset_rotation()
-        self._previous_zoom_ratio = None
-
-        output["explosion"] = max(
-            0.0,
-            min(1.0, filtered_openness),
-        )
-        output["mode"] = "single_hand_openness"
-
-        self._active_mode = "single_hand_openness"
-        return output
-
 
         # --------------------------------------------------
         # ONE HAND: INDEX-ONLY ROTATION
         # --------------------------------------------------
 
         if self.is_index_pointing(hand):
+            self._palm_openness_filter = None
             self._previous_zoom_ratio = None
 
-            # Initialize filters only when entering rotation mode.
-            # Do not reset them on every camera frame.
             if (
                 self._active_mode != "rotation"
                 or self._rotation_x_filter is None
@@ -903,19 +894,24 @@ class HandGestureWorker(QThread):
                 self._rotation_y_filter = OneEuroFilter()
                 self._active_mode = "rotation"
 
+                self.previous_index = (
+                    float(hand[8].x),
+                    float(hand[8].y),
+                )
+
+                return output
+
             now = time.monotonic()
 
             raw_x = float(hand[8].x)
             raw_y = float(hand[8].y)
 
             filtered_x = self._rotation_x_filter.filter(
-                raw_x,
-                now,
+                raw_x, now
             )
 
             filtered_y = self._rotation_y_filter.filter(
-                raw_y,
-                now,
+                raw_y, now
             )
 
             output["rotation_active"] = True
@@ -926,10 +922,12 @@ class HandGestureWorker(QThread):
             return output
 
         # --------------------------------------------------
-        # ONE HAND: CONTINUOUS THUMB-INDEX ZOOM
+        # ONE HAND: THUMB-INDEX PINCH ZOOM
         # --------------------------------------------------
 
         if self.is_pinch_control(hand):
+            self._palm_openness_filter = None
+
             ratio = self.pinch_ratio(hand)
 
             output["zoom_active"] = True
@@ -941,17 +939,31 @@ class HandGestureWorker(QThread):
 
             self._active_mode = "zoom"
             self._reset_rotation()
+
             return output
 
         # --------------------------------------------------
-        # NO VALID CONTROL GESTURE
+        # ONE HAND: CONTINUOUS PALM-OPENNESS EXPLOSION
         # --------------------------------------------------
 
-        self._previous_zoom_ratio = None
         self._reset_rotation()
-        self._active_mode = None
+        self._previous_zoom_ratio = None
+
+        if self._active_mode != "single_hand_openness":
+            self._palm_openness_filter = None
+
+        filtered_openness = self.filtered_palm_openness(hand)
+
+        output["explosion"] = max(
+            0.0,
+            min(1.0, filtered_openness),
+        )
+
+        output["mode"] = "single_hand_openness"
+        self._active_mode = "single_hand_openness"
 
         return output
+
 
 
     # ======================================================
