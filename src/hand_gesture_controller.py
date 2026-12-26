@@ -310,6 +310,21 @@ class HandGestureWorker(QThread):
             for tip, pip in fingers
         )
 
+
+    @classmethod
+    def is_thumb_folded(cls, landmarks):
+        """Estimate whether the thumb is folded toward the palm."""
+
+        thumb_tip = cls.point(landmarks, 4)
+        palm = cls.palm_center(landmarks)
+
+        normalized_distance = (
+            cls.distance(thumb_tip, palm)
+            / cls.palm_width(landmarks)
+        )
+
+        return normalized_distance <= 0.85
+
     @classmethod
     def is_index_pointing(cls, landmarks):
         return (
@@ -317,6 +332,37 @@ class HandGestureWorker(QThread):
             and not cls.finger_extended(landmarks, 12, 10)
             and not cls.finger_extended(landmarks, 16, 14)
             and not cls.finger_extended(landmarks, 20, 18)
+        )
+
+
+    @classmethod
+    def is_index_pointing(cls, landmarks):
+        """Recognize index-only pointing with the thumb folded."""
+
+        index_extended = cls.finger_extended(
+            landmarks, 8, 6
+        )
+
+        middle_folded = not cls.finger_extended(
+            landmarks, 12, 10
+        )
+
+        ring_folded = not cls.finger_extended(
+            landmarks, 16, 14
+        )
+
+        pinky_folded = not cls.finger_extended(
+            landmarks, 20, 18
+        )
+
+        thumb_folded = cls.is_thumb_folded(landmarks)
+
+        return (
+            index_extended
+            and middle_folded
+            and ring_folded
+            and pinky_folded
+            and thumb_folded
         )
 
     @classmethod
@@ -331,24 +377,34 @@ class HandGestureWorker(QThread):
 
     @classmethod
     def is_pinch_control(cls, landmarks):
+        """Recognize thumb-index zoom with the other fingers folded."""
+
+        index_extended = cls.finger_extended(
+            landmarks, 8, 6
+        )
+
+        thumb_extended = not cls.is_thumb_folded(landmarks)
+
         middle_folded = not cls.finger_extended(
             landmarks, 12, 10
         )
+
         ring_folded = not cls.finger_extended(
             landmarks, 16, 14
         )
+
         pinky_folded = not cls.finger_extended(
             landmarks, 20, 18
         )
 
         return (
-            middle_folded
+            index_extended
+            and thumb_extended
+            and middle_folded
             and ring_folded
             and pinky_folded
-            and not cls.is_open_palm(landmarks)
         )
-
-
+    
     # ======================================================
     # PINCH DETECTION
     # ======================================================
