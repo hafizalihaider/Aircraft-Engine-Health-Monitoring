@@ -174,7 +174,14 @@ class HandGestureWorker(QThread):
         self.pinch_engage_threshold = 0.42
         self.pinch_release_threshold = 0.56
 
+        # A pinch must be stable for several frames before zoom starts.
+        # This prevents a brief landmark error from stealing rotation input.
+        self.pinch_enter_frames = 3
+        self.pinch_release_frames = 2
+
         self._pinch_active = False
+        self._pinch_candidate_count = 0
+        self._pinch_release_count = 0
 
         # --------------------------------------------------
         # OPEN PALM PAUSE
@@ -339,13 +346,39 @@ class HandGestureWorker(QThread):
         if self._pinch_active:
 
             if ratio >= self.pinch_release_threshold:
-                self._pinch_active = False
+                self._pinch_release_count += 1
+
+                if (
+                    self._pinch_release_count
+                    >= self.pinch_release_frames
+                ):
+                    self._pinch_active = False
+                    self._pinch_release_count = 0
+                    self._pinch_candidate_count = 0
+            else:
+                self._pinch_release_count = 0
 
         elif ratio <= self.pinch_engage_threshold:
 
-            self._pinch_active = True
+            self._pinch_candidate_count += 1
+
+            if (
+                self._pinch_candidate_count
+                >= self.pinch_enter_frames
+            ):
+                self._pinch_active = True
+                self._pinch_release_count = 0
+
+        else:
+            self._pinch_candidate_count = 0
 
         return self._pinch_active
+
+    def _reset_pinch_state(self):
+
+        self._pinch_active = False
+        self._pinch_candidate_count = 0
+        self._pinch_release_count = 0
 
     # ======================================================
     # STATE RESET
@@ -367,7 +400,7 @@ class HandGestureWorker(QThread):
 
         self._smoothed_explosion = None
 
-        self._pinch_active = False
+        self._reset_pinch_state()
 
         self._open_palm_frames = 0
         self._pause_release_count = 0
@@ -442,7 +475,7 @@ class HandGestureWorker(QThread):
 
         self._reset_rotation()
 
-        self._pinch_active = False
+        self._reset_pinch_state()
 
         self._open_palm_frames = 0
         self._pause_release_count = 0
@@ -488,7 +521,7 @@ class HandGestureWorker(QThread):
             self._open_palm_frames = 0
 
             self._active_mode = None
-            self._pinch_active = False
+            self._reset_pinch_state()
 
             self._reset_rotation()
 
@@ -504,7 +537,7 @@ class HandGestureWorker(QThread):
             self._open_palm_frames += 1
 
             self._reset_rotation()
-            self._pinch_active = False
+            self._reset_pinch_state()
 
             self._active_mode = "pause_candidate"
 
@@ -702,6 +735,24 @@ class HandGestureWorker(QThread):
         hand = hands[0]
 
         if self._process_pause(hand, output):
+            return output
+
+        # --------------------------------------------------
+        # ONE HAND: INDEX-POINTING HAS PRIORITY
+        # --------------------------------------------------
+        # An index-pointing pose is never allowed to become a pinch,
+        # even if thumb/index landmarks momentarily appear close.
+        # This is essential when the thumb is folded into the palm.
+
+        if self.is_index_pointing(hand):
+
+            self._reset_pinch_state()
+
+            self._process_rotation(
+                hand,
+                output,
+            )
+
             return output
 
         # --------------------------------------------------

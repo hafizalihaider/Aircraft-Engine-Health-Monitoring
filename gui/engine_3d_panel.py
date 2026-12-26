@@ -257,7 +257,7 @@ class Engine3DPanel(GlassPanel):
         self._gesture_last_explosion_update = 0.0
         self._gesture_explosion_interval = 1.0 / 15.0
 
-        self._gesture_rotation_sensitivity = 900.0
+        self._gesture_rotation_sensitivity = 240.0
         self._gesture_status = "HAND CONTROL OFF"
 
         self._hp_angle = 0.0
@@ -2044,23 +2044,21 @@ class Engine3DPanel(GlassPanel):
             self.hand_control_button.setText("HAND CONTROL")
             self.hand_control_button.blockSignals(False)
 
-
     def _apply_hand_gesture(self, data):
         """
-        Apply normalized gesture data to the existing engine controls.
+        Apply gesture commands to the engine digital twin.
 
-        This slot runs through Qt signal delivery in the GUI thread.
-        All VTK operations therefore remain on the GUI thread.
+        This method runs in the GUI thread through Qt signal delivery.
+        All VTK operations remain on the GUI thread.
         """
 
         if not self._analysis_active or not self._vtk_ready:
             return
 
-        if not self._actor_mapping_valid:
+        if self.renderer is None:
             return
 
         if data.get("paused", False):
-
             self._gesture_zoom_previous = None
             return
 
@@ -2072,38 +2070,35 @@ class Engine3DPanel(GlassPanel):
 
         if explosion is not None:
 
-            # Reset pinch tracking while controlling explosion.
             self._gesture_zoom_previous = None
 
-            # Limit expensive VTK geometry updates to 15 FPS.
+            # Explosion requires a valid actor-to-node mapping.
+            if not self._actor_mapping_valid:
+                return
+
             now = perf_counter()
 
-            elapsed = (
+            if (
                 now - self._gesture_last_explosion_update
-            )
-
-            if elapsed < self._gesture_explosion_interval:
+                < self._gesture_explosion_interval
+            ):
                 return
 
             self._gesture_last_explosion_update = now
 
             target = max(
                 0.0,
-                min(100.0, float(explosion) * 100.0)
+                min(100.0, float(explosion) * 100.0),
             )
 
             current = self.explosion_slider.value()
 
-            # Smooth the incoming gesture signal.
-            smoothed = current + (
-                target - current
-            ) * 0.35
+            # Smooth incoming hand movement.
+            smoothed = current + (target - current) * 0.35
 
             new_value = int(round(smoothed))
 
-            # Avoid unnecessary slider signals and VTK updates.
-            if abs(new_value - current) >= 1:
-
+            if new_value != current:
                 self.explosion_slider.setValue(new_value)
 
             return
@@ -2121,25 +2116,22 @@ class Engine3DPanel(GlassPanel):
 
             ratio = max(
                 0.05,
-                min(2.0, float(ratio))
+                min(2.0, float(ratio)),
             )
 
             if self._gesture_zoom_previous is None:
-
                 self._gesture_zoom_previous = ratio
                 return
 
             previous = self._gesture_zoom_previous
-
             self._gesture_zoom_previous = ratio
 
-            # Pinching closer zooms in.
-            # Separating fingers zooms out.
             factor = previous / ratio
 
+            # Prevent sudden zoom jumps.
             factor = max(
-                0.92,
-                min(1.08, factor)
+                0.96,
+                min(1.04, factor),
             )
 
             camera = self.renderer.GetActiveCamera()
@@ -2159,6 +2151,9 @@ class Engine3DPanel(GlassPanel):
         # ---------------------------------------------------------
 
         if data.get("rotation_active", False):
+
+            if not self._actor_mapping_valid:
+                return
 
             dx = float(data.get("rotate_dx", 0.0))
             dy = float(data.get("rotate_dy", 0.0))
