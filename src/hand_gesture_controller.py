@@ -161,67 +161,43 @@ class HandGestureWorker(QThread):
         # EXPLODED VIEW
         # --------------------------------------------------
 
-        self.explosion_close = 0.20
-        self.explosion_far = 0.72
-        self.explosion_smoothing = 0.25
-
+        self.explosion_close = 1.5
+        self.explosion_far = 4.0
+        self.explosion_smoothing = 0.30
         self._smoothed_explosion = None
 
         # --------------------------------------------------
-        # PINCH ZOOM
+        # ZOOM
         # --------------------------------------------------
 
-        self.pinch_engage_threshold = 0.42
-        self.pinch_release_threshold = 0.56
-
-        # A pinch must be stable for several frames before zoom starts.
-        # This prevents a brief landmark error from stealing rotation input.
-        self.pinch_enter_frames = 3
-        self.pinch_release_frames = 2
-
-        self._pinch_active = False
-        self._pinch_candidate_count = 0
-        self._pinch_release_count = 0
+        self._previous_zoom_ratio = None
+        self.zoom_max_ratio = 2.5
 
         # --------------------------------------------------
-        # OPEN PALM PAUSE
+        # ROTATION
         # --------------------------------------------------
-
-        self.pause_enter_frames = 3
-        self.pause_release_frames = 2
-
-        self._open_palm_frames = 0
-        self._pause_release_count = 0
-        self._paused = False
-
-        # --------------------------------------------------
-        # CAMERA ROTATION
-        # --------------------------------------------------
-
-        self.rotation_deadband = 0.002
-        self.rotation_limit = 0.05
-        self.rotation_smoothing = 0.35
-
-        self.previous_index = None
-
-        self._smoothed_dx = 0.0
-        self._smoothed_dy = 0.0
 
         self._rotation_x_filter = None
         self._rotation_y_filter = None
-
         self._active_mode = None
+
+        # --------------------------------------------------
+        # SINGLE-HAND EXPLOSION STABILITY
+        # --------------------------------------------------
+
+        self.open_palm_frames = 3
+        self.fist_frames = 3
+        self._open_palm_count = 0
+        self._fist_count = 0
 
         # --------------------------------------------------
         # TRACKING STABILITY
         # --------------------------------------------------
 
-        # Ignore brief detection losses rather than resetting
-        # every gesture state on a single missed frame.
         self.tracking_loss_grace_seconds = 0.18
-
         self._last_hand_seen_at = None
         self._tracking_was_lost = False
+
 
         # --------------------------------------------------
         # CAMERA / WORKER
@@ -248,54 +224,66 @@ class HandGestureWorker(QThread):
     # GEOMETRY
     # ======================================================
 
+
     @staticmethod
     def distance(point_a, point_b):
-
-        return math.hypot(
-            point_a[0] - point_b[0],
-            point_a[1] - point_b[1],
+        return math.sqrt(
+            sum(
+                (a - b) ** 2
+                for a, b in zip(point_a, point_b)
+            )
         )
 
     @staticmethod
     def point(landmarks, index):
-
         landmark = landmarks[index]
-
         return (
             float(landmark.x),
             float(landmark.y),
+            float(landmark.z),
         )
 
     @classmethod
     def palm_center(cls, landmarks):
-
         indices = (0, 5, 9, 13, 17)
-
         points = [
             cls.point(landmarks, index)
             for index in indices
         ]
 
-        return (
-            sum(p[0] for p in points) / len(points),
-            sum(p[1] for p in points) / len(points),
-        )
-
-    # ======================================================
-    # FINGER RECOGNITION
-    # ======================================================
-
-    @staticmethod
-    def finger_extended(landmarks, tip, pip):
-
-        return (
-            float(landmarks[tip].y)
-            < float(landmarks[pip].y) - 0.015
+        return tuple(
+            sum(point[axis] for point in points) / len(points)
+            for axis in range(3)
         )
 
     @classmethod
-    def is_open_palm(cls, landmarks):
+    def palm_width(cls, landmarks):
+        return max(
+            cls.distance(
+                cls.point(landmarks, 5),
+                cls.point(landmarks, 17),
+            ),
+            1e-6,
+        )
 
+    @classmethod
+    def finger_extended(cls, landmarks, tip, pip):
+        wrist = cls.point(landmarks, 0)
+
+        tip_distance = cls.distance(
+            cls.point(landmarks, tip),
+            wrist,
+        )
+
+        pip_distance = cls.distance(
+            cls.point(landmarks, pip),
+            wrist,
+        )
+
+        return tip_distance > pip_distance * 1.12
+
+    @classmethod
+    def is_open_palm(cls, landmarks):
         fingers = (
             (8, 6),
             (12, 10),
@@ -309,14 +297,57 @@ class HandGestureWorker(QThread):
         )
 
     @classmethod
-    def is_index_pointing(cls, landmarks):
+    def is_fist(cls, landmarks):
+        fingers = (
+            (8, 6),
+            (12, 10),
+            (16, 14),
+            (20, 18),
+        )
 
+        return not any(
+            cls.finger_extended(landmarks, tip, pip)
+            for tip, pip in fingers
+        )
+
+    @classmethod
+    def is_index_pointing(cls, landmarks):
         return (
             cls.finger_extended(landmarks, 8, 6)
             and not cls.finger_extended(landmarks, 12, 10)
             and not cls.finger_extended(landmarks, 16, 14)
             and not cls.finger_extended(landmarks, 20, 18)
         )
+
+    @classmethod
+    def pinch_ratio(cls, landmarks):
+        thumb_tip = cls.point(landmarks, 4)
+        index_tip = cls.point(landmarks, 8)
+
+        return (
+            cls.distance(thumb_tip, index_tip)
+            / cls.palm_width(landmarks)
+        )
+
+    @classmethod
+    def is_pinch_control(cls, landmarks):
+        middle_folded = not cls.finger_extended(
+            landmarks, 12, 10
+        )
+        ring_folded = not cls.finger_extended(
+            landmarks, 16, 14
+        )
+        pinky_folded = not cls.finger_extended(
+            landmarks, 20, 18
+        )
+
+        return (
+            middle_folded
+            and ring_folded
+            and pinky_folded
+            and not cls.is_open_palm(landmarks)
+        )
+
 
     # ======================================================
     # PINCH DETECTION
@@ -384,60 +415,53 @@ class HandGestureWorker(QThread):
     # STATE RESET
     # ======================================================
 
+
     def _reset_rotation(self):
-
-        self.previous_index = None
-
-        self._smoothed_dx = 0.0
-        self._smoothed_dy = 0.0
-
         self._rotation_x_filter = None
         self._rotation_y_filter = None
 
     def _reset_tracking_state(self):
-
         self._reset_rotation()
 
         self._smoothed_explosion = None
+        self._previous_zoom_ratio = None
 
-        self._reset_pinch_state()
+        self._open_palm_count = 0
+        self._fist_count = 0
 
-        self._open_palm_frames = 0
-        self._pause_release_count = 0
-
-        self._paused = False
         self._active_mode = None
-
-    # ======================================================
-    # OUTPUT
-    # ======================================================
 
     @staticmethod
     def _empty_output(hand_count):
-
         return {
             "hand_count": hand_count,
-            "paused": False,
+            "mode": None,
             "explosion": None,
-            "pinch_active": False,
-            "pinch_ratio": None,
-            "rotate_dx": 0.0,
-            "rotate_dy": 0.0,
+            "zoom_active": False,
+            "zoom_ratio": None,
             "rotation_active": False,
+            "finger_x": None,
+            "finger_y": None,
         }
 
     # ======================================================
     # EXPLOSION PROCESSING
     # ======================================================
 
-    def _process_explosion(self, hands, output):
 
+    def _process_explosion(self, hands, output):
         center_a = self.palm_center(hands[0])
         center_b = self.palm_center(hands[1])
 
-        separation = self.distance(
-            center_a,
-            center_b,
+        separation = self.distance(center_a, center_b)
+
+        average_width = (
+            self.palm_width(hands[0])
+            + self.palm_width(hands[1])
+        ) / 2.0
+
+        normalized_separation = separation / max(
+            average_width, 1e-6
         )
 
         span = max(
@@ -446,40 +470,29 @@ class HandGestureWorker(QThread):
         )
 
         raw_value = (
-            separation - self.explosion_close
+            normalized_separation - self.explosion_close
         ) / span
 
-        raw_value = max(
-            0.0,
-            min(1.0, raw_value),
-        )
+        raw_value = max(0.0, min(1.0, raw_value))
 
         if self._smoothed_explosion is None:
-
             self._smoothed_explosion = raw_value
-
         else:
-
             alpha = self.explosion_smoothing
-
             self._smoothed_explosion += (
                 raw_value - self._smoothed_explosion
             ) * alpha
 
-        output["explosion"] = max(
-            0.0,
-            min(1.0, self._smoothed_explosion),
-        )
+        output["explosion"] = self._smoothed_explosion
+        output["mode"] = "two_hand_explosion"
 
-        self._active_mode = "explosion"
-
+        self._active_mode = "two_hand_explosion"
+        self._previous_zoom_ratio = None
         self._reset_rotation()
 
-        self._reset_pinch_state()
+        self._open_palm_count = 0
+        self._fist_count = 0
 
-        self._open_palm_frames = 0
-        self._pause_release_count = 0
-        self._paused = False
 
     # ======================================================
     # OPEN PALM PAUSE
@@ -658,44 +671,28 @@ class HandGestureWorker(QThread):
     # ======================================================
 
     def process_gestures(self, hands):
-
         hand_count = len(hands)
         now = time.monotonic()
 
         output = self._empty_output(hand_count)
 
         # --------------------------------------------------
-        # TEMPORARY HAND DETECTION LOSS
+        # TEMPORARY TRACKING LOSS
         # --------------------------------------------------
 
         if hand_count == 0:
-
             if self._last_hand_seen_at is None:
                 return output
 
-            missing_for = (
-                now - self._last_hand_seen_at
-            )
+            missing_for = now - self._last_hand_seen_at
 
-            if (
-                missing_for
-                <= self.tracking_loss_grace_seconds
-            ):
-
-                # Do not emit stale movement commands.
-                # Preserve state briefly to avoid flicker.
+            if missing_for <= self.tracking_loss_grace_seconds:
                 self._tracking_was_lost = True
-
-                output["paused"] = self._paused
-
                 return output
 
-            # The detection loss exceeded the grace period.
             self._reset_tracking_state()
-
             self._last_hand_seen_at = None
             self._tracking_was_lost = True
-
             return output
 
         # --------------------------------------------------
@@ -703,14 +700,7 @@ class HandGestureWorker(QThread):
         # --------------------------------------------------
 
         if self._tracking_was_lost:
-
-            # Never calculate rotation against a landmark
-            # from before a detection gap.
-            self._reset_rotation()
-
-            if self._active_mode == "rotation":
-                self._active_mode = None
-
+            self._reset_tracking_state()
             self._tracking_was_lost = False
 
         self._last_hand_seen_at = now
@@ -720,80 +710,90 @@ class HandGestureWorker(QThread):
         # --------------------------------------------------
 
         if hand_count >= 2:
-
-            self._process_explosion(
-                hands,
-                output,
-            )
-
+            self._process_explosion(hands[:2], output)
             return output
-
-        # --------------------------------------------------
-        # ONE HAND: PAUSE GESTURE
-        # --------------------------------------------------
 
         hand = hands[0]
 
-        if self._process_pause(hand, output):
+        # --------------------------------------------------
+        # ONE HAND: OPEN PALM / FIST EXPLOSION
+        # --------------------------------------------------
+
+        if self.is_open_palm(hand):
+            self._open_palm_count += 1
+            self._fist_count = 0
+
+            self._reset_rotation()
+            self._previous_zoom_ratio = None
+
+            if self._open_palm_count >= self.open_palm_frames:
+                output["explosion"] = 1.0
+                output["mode"] = "single_hand_open"
+
+            self._active_mode = "single_hand_open"
             return output
 
+        if self.is_fist(hand):
+            self._fist_count += 1
+            self._open_palm_count = 0
+
+            self._reset_rotation()
+            self._previous_zoom_ratio = None
+
+            if self._fist_count >= self.fist_frames:
+                output["explosion"] = 0.0
+                output["mode"] = "single_hand_fist"
+
+            self._active_mode = "single_hand_fist"
+            return output
+
+        self._open_palm_count = 0
+        self._fist_count = 0
+
         # --------------------------------------------------
-        # ONE HAND: INDEX-POINTING HAS PRIORITY
+        # ONE HAND: INDEX-ONLY ROTATION
         # --------------------------------------------------
-        # An index-pointing pose is never allowed to become a pinch,
-        # even if thumb/index landmarks momentarily appear close.
-        # This is essential when the thumb is folded into the palm.
 
         if self.is_index_pointing(hand):
+            self._previous_zoom_ratio = None
+            self._reset_rotation()
 
-            self._reset_pinch_state()
+            output["rotation_active"] = True
+            output["finger_x"] = float(hand[8].x)
+            output["finger_y"] = float(hand[8].y)
+            output["mode"] = "rotation"
 
-            self._process_rotation(
-                hand,
-                output,
+            self._active_mode = "rotation"
+            return output
+
+        # --------------------------------------------------
+        # ONE HAND: CONTINUOUS THUMB-INDEX ZOOM
+        # --------------------------------------------------
+
+        if self.is_pinch_control(hand):
+            ratio = self.pinch_ratio(hand)
+
+            output["zoom_active"] = True
+            output["zoom_ratio"] = max(
+                0.0,
+                min(self.zoom_max_ratio, ratio),
             )
+            output["mode"] = "zoom"
 
-            return output
-
-        # --------------------------------------------------
-        # ONE HAND: PINCH ZOOM
-        # --------------------------------------------------
-
-        ratio = self.pinch_ratio(hand)
-
-        output["pinch_ratio"] = round(ratio, 4)
-
-        pinch_active = self._update_pinch_state(ratio)
-
-        if pinch_active:
-
-            self._active_mode = "pinch"
-
+            self._active_mode = "zoom"
             self._reset_rotation()
-
-            output["pinch_active"] = True
-
-            return output
-
-        # Do not switch directly from pinch to rotation.
-        if self._active_mode == "pinch":
-
-            self._active_mode = None
-
-            self._reset_rotation()
-
             return output
 
         # --------------------------------------------------
-        # ONE HAND: CAMERA ROTATION
+        # NO VALID CONTROL GESTURE
         # --------------------------------------------------
 
-        self._process_rotation(
-            hand,
-            output,
-        )
+        self._previous_zoom_ratio = None
+        self._reset_rotation()
+        self._active_mode = None
 
         return output
+
 
     # ======================================================
     # LANDMARK VISUALIZATION

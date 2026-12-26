@@ -247,18 +247,21 @@ class Engine3DPanel(GlassPanel):
         self._xray_enabled = False
         self._component_colors_enabled = True
 
-
         # Hand gesture controller
         self._gesture_worker = None
         self._gesture_zoom_previous = None
         self._gesture_error_state = False
 
-        # Limit expensive exploded-view updates to 15 FPS.
         self._gesture_last_explosion_update = 0.0
         self._gesture_explosion_interval = 1.0 / 15.0
 
-        self._gesture_rotation_sensitivity = 240.0
+        self._gesture_rotation_anchor = None
+        self._gesture_rotation_camera_state = None
+        self._gesture_rotation_sensitivity = 150.0
+
+        self._gesture_zoom_sensitivity = 1.8
         self._gesture_status = "HAND CONTROL OFF"
+
 
         self._hp_angle = 0.0
 
@@ -2044,12 +2047,12 @@ class Engine3DPanel(GlassPanel):
             self.hand_control_button.setText("HAND CONTROL")
             self.hand_control_button.blockSignals(False)
 
+
     def _apply_hand_gesture(self, data):
         """
-        Apply gesture commands to the engine digital twin.
+        Apply mutually exclusive hand gesture controls.
 
-        This method runs in the GUI thread through Qt signal delivery.
-        All VTK operations remain on the GUI thread.
+        All VTK operations execute in the GUI thread.
         """
 
         if not self._analysis_active or not self._vtk_ready:
@@ -2058,21 +2061,19 @@ class Engine3DPanel(GlassPanel):
         if self.renderer is None:
             return
 
-        if data.get("paused", False):
-            self._gesture_zoom_previous = None
-            return
+        mode = data.get("mode")
 
-        # ---------------------------------------------------------
-        # TWO HANDS: EXPLODED VIEW
-        # ---------------------------------------------------------
+        # --------------------------------------------------
+        # EXPLODED VIEW
+        # --------------------------------------------------
 
         explosion = data.get("explosion")
 
         if explosion is not None:
-
             self._gesture_zoom_previous = None
+            self._gesture_rotation_anchor = None
+            self._gesture_rotation_camera_state = None
 
-            # Explosion requires a valid actor-to-node mapping.
             if not self._actor_mapping_valid:
                 return
 
@@ -2093,31 +2094,30 @@ class Engine3DPanel(GlassPanel):
 
             current = self.explosion_slider.value()
 
-            # Smooth incoming hand movement.
-            smoothed = current + (target - current) * 0.35
+            # Follow hand movement without large sudden jumps.
+            new_value = int(round(
+                current + (target - current) * 0.45
+            ))
 
-            new_value = int(round(smoothed))
+            if mode in ("single_hand_open", "single_hand_fist"):
+                new_value = int(round(target))
 
             if new_value != current:
                 self.explosion_slider.setValue(new_value)
 
             return
 
-        # ---------------------------------------------------------
-        # ONE HAND: PINCH ZOOM
-        # ---------------------------------------------------------
+        # --------------------------------------------------
+        # CAMERA ZOOM
+        # --------------------------------------------------
 
-        if data.get("pinch_active", False):
-
-            ratio = data.get("pinch_ratio")
+        if data.get("zoom_active", False):
+            ratio = data.get("zoom_ratio")
 
             if ratio is None:
                 return
 
-            ratio = max(
-                0.05,
-                min(2.0, float(ratio)),
-            )
+            ratio = max(0.0, min(2.5, float(ratio)))
 
             if self._gesture_zoom_previous is None:
                 self._gesture_zoom_previous = ratio
@@ -2126,53 +2126,80 @@ class Engine3DPanel(GlassPanel):
             previous = self._gesture_zoom_previous
             self._gesture_zoom_previous = ratio
 
-            factor = previous / ratio
+            delta = ratio - previous
 
-            # Prevent sudden zoom jumps.
-            factor = max(
-                0.96,
-                min(1.04, factor),
+            # Increasing finger separation zooms IN.
+            # Decreasing finger separation zooms OUT.
+            factor = 1.0 + (
+                delta * self._gesture_zoom_sensitivity
             )
 
-            camera = self.renderer.GetActiveCamera()
+            factor = max(0.94, min(1.06, factor))
 
+            camera = self.renderer.GetActiveCamera()
             camera.Dolly(factor)
 
             self.renderer.ResetCameraClippingRange()
-
             self._render()
-
             return
 
         self._gesture_zoom_previous = None
 
-        # ---------------------------------------------------------
-        # ONE HAND: INDEX FINGER CAMERA ROTATION
-        # ---------------------------------------------------------
+        # --------------------------------------------------
+        # INDEX-FINGER ROTATION
+        # --------------------------------------------------
 
         if data.get("rotation_active", False):
+            finger_x = data.get("finger_x")
+            finger_y = data.get("finger_y")
 
-            if not self._actor_mapping_valid:
+            if finger_x is None or finger_y is None:
                 return
 
-            dx = float(data.get("rotate_dx", 0.0))
-            dy = float(data.get("rotate_dy", 0.0))
+            finger_x = float(finger_x)
+            finger_y = float(finger_y)
 
             camera = self.renderer.GetActiveCamera()
 
-            camera.Azimuth(
-                -dx * self._gesture_rotation_sensitivity
+            if self._gesture_rotation_camera_state is None:
+                self._gesture_rotation_camera_state = {
+                    "position": camera.GetPosition(),
+                    "focal_point": camera.GetFocalPoint(),
+                    "view_up": camera.GetViewUp(),
+                }
+
+                self._gesture_rotation_anchor = (0.5, 0.5)
+
+            base = self._gesture_rotation_camera_state
+
+            # Reconstruct the same reference camera each frame.
+            camera.SetPosition(*base["position"])
+            camera.SetFocalPoint(*base["focal_point"])
+            camera.SetViewUp(*base["view_up"])
+
+            dx = finger_x - self._gesture_rotation_anchor[0]
+            dy = finger_y - self._gesture_rotation_anchor[1]
+
+            horizontal_angle = (
+                dx * self._gesture_rotation_sensitivity
             )
 
-            camera.Elevation(
+            vertical_angle = (
                 -dy * self._gesture_rotation_sensitivity
             )
 
+            camera.Azimuth(horizontal_angle)
+            camera.Elevation(vertical_angle)
             camera.OrthogonalizeViewUp()
 
             self.renderer.ResetCameraClippingRange()
-
             self._render()
+            return
+
+        # Gesture ended: next rotation starts with a fresh reference.
+        self._gesture_rotation_anchor = None
+        self._gesture_rotation_camera_state = None
+
 
     def _apply_explosion(self, value):
 
