@@ -4,17 +4,14 @@ Hand Gesture Controller
 Aircraft Engine Health Monitoring System
 
 Responsibilities:
-- Webcam capture in a dedicated QThread
-- MediaPipe Tasks hand detection
-- Stable gesture recognition
-- Optional hand-landmark preview
-- Normalized gesture output
+- Webcam capture in a dedicated QThread.
+- MediaPipe Tasks hand detection.
+- Gesture recognition with temporal stabilization.
+- Optional hand-landmark preview.
+- Normalized gesture output.
 
-IMPORTANT:
-- No VTK operations are performed here.
-- All VTK updates must happen in the GUI thread.
-- Gesture processing is independent of webcam capture and can
-  be tested using synthetic landmarks.
+No VTK operations belong in this module.
+All VTK updates must happen in the GUI thread.
 """
 
 from __future__ import annotations
@@ -63,24 +60,20 @@ class HandGestureWorker(QThread):
         self.preview_enabled = bool(preview_enabled)
 
         # --------------------------------------------------
-        # EXPLOSION CALIBRATION
+        # EXPLODED VIEW
         # --------------------------------------------------
 
         self.explosion_close = 0.20
         self.explosion_far = 0.72
-
         self.explosion_smoothing = 0.25
+
         self._smoothed_explosion = None
 
         # --------------------------------------------------
-        # PINCH HYSTERESIS
+        # PINCH ZOOM
         # --------------------------------------------------
 
-        # Pinch activates below this value.
         self.pinch_engage_threshold = 0.42
-
-        # Pinch deactivates above this value.
-        # The gap prevents rapid state switching.
         self.pinch_release_threshold = 0.56
 
         self._pinch_active = False
@@ -102,21 +95,20 @@ class HandGestureWorker(QThread):
 
         self.rotation_deadband = 0.002
         self.rotation_limit = 0.05
-
         self.rotation_smoothing = 0.35
 
         self.previous_index = None
+
         self._smoothed_dx = 0.0
         self._smoothed_dy = 0.0
 
         self._active_mode = None
 
         # --------------------------------------------------
-        # CAMERA / WORKER STATE
+        # CAMERA / WORKER
         # --------------------------------------------------
 
         self.previous_timestamp_ms = 0
-
         self.max_consecutive_frame_failures = 30
 
         self._last_status = None
@@ -134,7 +126,7 @@ class HandGestureWorker(QThread):
         self.status_changed.emit(message)
 
     # ======================================================
-    # GEOMETRY UTILITIES
+    # GEOMETRY
     # ======================================================
 
     @staticmethod
@@ -166,8 +158,8 @@ class HandGestureWorker(QThread):
         ]
 
         return (
-            sum(point[0] for point in points) / len(points),
-            sum(point[1] for point in points) / len(points),
+            sum(p[0] for p in points) / len(points),
+            sum(p[1] for p in points) / len(points),
         )
 
     # ======================================================
@@ -193,11 +185,7 @@ class HandGestureWorker(QThread):
         )
 
         return all(
-            cls.finger_extended(
-                landmarks,
-                tip,
-                pip,
-            )
+            cls.finger_extended(landmarks, tip, pip)
             for tip, pip in fingers
         )
 
@@ -241,10 +229,9 @@ class HandGestureWorker(QThread):
             if ratio >= self.pinch_release_threshold:
                 self._pinch_active = False
 
-        else:
+        elif ratio <= self.pinch_engage_threshold:
 
-            if ratio <= self.pinch_engage_threshold:
-                self._pinch_active = True
+            self._pinch_active = True
 
         return self._pinch_active
 
@@ -261,10 +248,7 @@ class HandGestureWorker(QThread):
 
     def _reset_tracking_state(self):
 
-        self.previous_index = None
-
-        self._smoothed_dx = 0.0
-        self._smoothed_dy = 0.0
+        self._reset_rotation()
 
         self._smoothed_explosion = None
 
@@ -286,12 +270,9 @@ class HandGestureWorker(QThread):
         return {
             "hand_count": hand_count,
             "paused": False,
-
             "explosion": None,
-
             "pinch_active": False,
             "pinch_ratio": None,
-
             "rotate_dx": 0.0,
             "rotate_dy": 0.0,
             "rotation_active": False,
@@ -353,7 +334,7 @@ class HandGestureWorker(QThread):
         self._paused = False
 
     # ======================================================
-    # OPEN PALM PAUSE PROCESSING
+    # OPEN PALM PAUSE
     # ======================================================
 
     def _process_pause(self, landmarks, output):
@@ -366,7 +347,6 @@ class HandGestureWorker(QThread):
             if open_palm:
 
                 self._pause_release_count = 0
-
                 output["paused"] = True
 
                 self._reset_rotation()
@@ -386,28 +366,29 @@ class HandGestureWorker(QThread):
 
                 return True
 
-            # Resume only after the required stable frames.
+            # Confirmed release.
             self._paused = False
 
             self._pause_release_count = 0
             self._open_palm_frames = 0
 
             self._active_mode = None
-
             self._pinch_active = False
 
             self._reset_rotation()
 
-            # Do not execute another gesture on the same frame.
+            # Do not activate another gesture on this frame.
+            output["paused"] = False
+
             return True
 
-        # Not paused: confirm an open palm over multiple frames.
+        # Pause candidate: suppress all other gestures
+        # immediately, but do not report paused until confirmed.
         if open_palm:
 
             self._open_palm_frames += 1
 
             self._reset_rotation()
-
             self._pinch_active = False
 
             self._active_mode = "pause_candidate"
@@ -419,17 +400,19 @@ class HandGestureWorker(QThread):
 
                 self._paused = True
                 self._pause_release_count = 0
-
-            output["paused"] = True
+                output["paused"] = True
 
             return True
 
         self._open_palm_frames = 0
 
+        if self._active_mode == "pause_candidate":
+            self._active_mode = None
+
         return False
 
     # ======================================================
-    # ROTATION PROCESSING
+    # ROTATION
     # ======================================================
 
     def _process_rotation(self, landmarks, output):
@@ -437,14 +420,13 @@ class HandGestureWorker(QThread):
         if not self.is_index_pointing(landmarks):
 
             self._reset_rotation()
-
             self._active_mode = None
 
             return
 
         current = self.point(landmarks, 8)
 
-        # Establish a fresh baseline when entering rotation mode.
+        # Establish a baseline when entering rotation mode.
         if self._active_mode != "rotation":
 
             self.previous_index = current
@@ -461,13 +443,8 @@ class HandGestureWorker(QThread):
             self.previous_index = current
             return
 
-        dx = (
-            current[0] - self.previous_index[0]
-        )
-
-        dy = (
-            current[1] - self.previous_index[1]
-        )
+        dx = current[0] - self.previous_index[0]
+        dy = current[1] - self.previous_index[1]
 
         self.previous_index = current
 
@@ -512,10 +489,7 @@ class HandGestureWorker(QThread):
 
         output = self._empty_output(hand_count)
 
-        # --------------------------------------------------
-        # TWO HANDS: EXPLODED VIEW
-        # --------------------------------------------------
-
+        # Two hands: exploded view.
         if hand_count >= 2:
 
             self._process_explosion(
@@ -525,10 +499,7 @@ class HandGestureWorker(QThread):
 
             return output
 
-        # --------------------------------------------------
-        # NO HANDS: RESET
-        # --------------------------------------------------
-
+        # No hands: clear stale gesture state.
         if hand_count == 0:
 
             self._reset_tracking_state()
@@ -537,24 +508,15 @@ class HandGestureWorker(QThread):
 
         hand = hands[0]
 
-        # --------------------------------------------------
-        # ONE HAND: OPEN PALM PAUSE
-        # --------------------------------------------------
-
+        # One hand: pause gesture.
         if self._process_pause(hand, output):
 
             return output
 
-        # --------------------------------------------------
-        # ONE HAND: PINCH ZOOM
-        # --------------------------------------------------
-
+        # One hand: pinch zoom.
         ratio = self.pinch_ratio(hand)
 
-        output["pinch_ratio"] = round(
-            ratio,
-            4,
-        )
+        output["pinch_ratio"] = round(ratio, 4)
 
         pinch_active = self._update_pinch_state(ratio)
 
@@ -568,7 +530,7 @@ class HandGestureWorker(QThread):
 
             return output
 
-        # Reset the zoom baseline when leaving pinch mode.
+        # Do not switch directly from pinch to rotation.
         if self._active_mode == "pinch":
 
             self._active_mode = None
@@ -577,10 +539,7 @@ class HandGestureWorker(QThread):
 
             return output
 
-        # --------------------------------------------------
-        # ONE HAND: INDEX FINGER CAMERA ROTATION
-        # --------------------------------------------------
-
+        # One hand: index finger camera rotation.
         self._process_rotation(
             hand,
             output,
@@ -627,7 +586,7 @@ class HandGestureWorker(QThread):
                 )
 
     # ======================================================
-    # CAMERA PREVIEW
+    # OPTIONAL CAMERA PREVIEW
     # ======================================================
 
     def emit_preview(self, frame):
@@ -680,25 +639,10 @@ class HandGestureWorker(QThread):
                 "Check camera permissions or camera index."
             )
 
-        capture.set(
-            cv2.CAP_PROP_FRAME_WIDTH,
-            960,
-        )
-
-        capture.set(
-            cv2.CAP_PROP_FRAME_HEIGHT,
-            540,
-        )
-
-        capture.set(
-            cv2.CAP_PROP_FPS,
-            30,
-        )
-
-        capture.set(
-            cv2.CAP_PROP_BUFFERSIZE,
-            1,
-        )
+        capture.set(cv2.CAP_PROP_FRAME_WIDTH, 960)
+        capture.set(cv2.CAP_PROP_FRAME_HEIGHT, 540)
+        capture.set(cv2.CAP_PROP_FPS, 30)
+        capture.set(cv2.CAP_PROP_BUFFERSIZE, 1)
 
         return capture
 
@@ -707,9 +651,7 @@ class HandGestureWorker(QThread):
         options = vision.HandLandmarkerOptions(
 
             base_options=python.BaseOptions(
-                model_asset_path=str(
-                    self.model_path
-                )
+                model_asset_path=str(self.model_path)
             ),
 
             running_mode=vision.RunningMode.VIDEO,
@@ -717,15 +659,12 @@ class HandGestureWorker(QThread):
             num_hands=2,
 
             min_hand_detection_confidence=0.55,
-
             min_hand_presence_confidence=0.55,
-
             min_tracking_confidence=0.55,
         )
 
-        return (
-            vision.HandLandmarker
-            .create_from_options(options)
+        return vision.HandLandmarker.create_from_options(
+            options
         )
 
     # ======================================================
@@ -747,21 +686,12 @@ class HandGestureWorker(QThread):
                     f"MediaPipe model not found: {self.model_path}"
                 )
 
-            self._emit_status(
-                "CAMERA INITIALIZING"
-            )
+            self._emit_status("CAMERA INITIALIZING")
 
             capture = self._open_camera()
-
             landmarker = self._create_landmarker()
 
-            self._emit_status(
-                "HAND TRACKING ACTIVE"
-            )
-
-            # --------------------------------------------------
-            # DETECTION LOOP
-            # --------------------------------------------------
+            self._emit_status("HAND TRACKING ACTIVE")
 
             while not self.isInterruptionRequested():
 
@@ -822,31 +752,18 @@ class HandGestureWorker(QThread):
 
                 hands = result.hand_landmarks or []
 
-                # Process gestures before optional visualization.
-                gestures = self.process_gestures(
-                    hands
-                )
+                gestures = self.process_gestures(hands)
 
-                self.gesture_ready.emit(
-                    gestures
-                )
+                self.gesture_ready.emit(gestures)
 
-                # Preview is optional. The main application can
-                # disable it to avoid unnecessary image processing.
                 if self.preview_enabled:
 
-                    self.draw_landmarks(
-                        frame,
-                        hands,
-                    )
-
+                    self.draw_landmarks(frame, hands)
                     self.emit_preview(frame)
 
                 if not hands:
 
-                    self._emit_status(
-                        "NO HANDS DETECTED"
-                    )
+                    self._emit_status("NO HANDS DETECTED")
 
                 else:
 
@@ -856,13 +773,9 @@ class HandGestureWorker(QThread):
 
         except Exception as error:
 
-            self.error_occurred.emit(
-                str(error)
-            )
+            self.error_occurred.emit(str(error))
 
-            self._emit_status(
-                "HAND TRACKING ERROR"
-            )
+            self._emit_status("HAND TRACKING ERROR")
 
         finally:
 
@@ -872,7 +785,6 @@ class HandGestureWorker(QThread):
 
                 try:
                     landmarker.close()
-
                 except Exception:
                     pass
 
@@ -880,16 +792,13 @@ class HandGestureWorker(QThread):
 
                 try:
                     capture.release()
-
                 except Exception:
                     pass
 
-            self._emit_status(
-                "CAMERA OFF"
-            )
+            self._emit_status("CAMERA OFF")
 
     # ======================================================
-    # SAFE SHUTDOWN
+    # SHUTDOWN
     # ======================================================
 
     def stop(self, timeout_ms=3000):
@@ -897,7 +806,6 @@ class HandGestureWorker(QThread):
         self.requestInterruption()
 
         if self.isRunning():
-
             return self.wait(timeout_ms)
 
         return True
