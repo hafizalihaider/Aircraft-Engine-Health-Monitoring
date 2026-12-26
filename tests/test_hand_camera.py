@@ -1,18 +1,12 @@
 
 """
-Synthetic tests for HandGestureWorker.
+Synthetic tests for the active HandGestureWorker gesture contract.
 
-These tests do not require:
-- A webcam
-- MediaPipe model inference
-- VTK rendering
-
-They test the gesture-processing logic using synthetic landmarks.
+These tests do not require a webcam or VTK rendering.
 """
 
 import sys
 import unittest
-import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -24,20 +18,20 @@ if str(PROJECT_ROOT) not in sys.path:
 from src.hand_gesture_controller import HandGestureWorker
 
 
+
 def make_hand(
     index_x=0.50,
-    thumb_x=0.10,
+    thumb_x=0.30,
     open_palm=False,
     shift_x=0.0,
+    thumb_folded=False,
+    index_extended=True,
 ):
     """Create 21 synthetic MediaPipe-style landmarks."""
 
-    points = [
-        [0.50, 0.50]
-        for _ in range(21)
-    ]
+    points = [[0.50, 0.50] for _ in range(21)]
 
-    # Wrist and palm landmarks.
+    # Wrist and palm.
     points[0] = [0.50, 0.70]
     points[5] = [0.40, 0.45]
     points[9] = [0.45, 0.40]
@@ -46,43 +40,40 @@ def make_hand(
 
     # Thumb.
     points[1] = [0.30, 0.55]
-    points[2] = [0.25, 0.45]
-    points[3] = [thumb_x, 0.30]
-    points[4] = [thumb_x, 0.20]
+    points[2] = [0.30, 0.50]
 
-    # Index finger.
-    points[6] = [0.40, 0.35]
-    points[7] = [index_x, 0.28]
-    points[8] = [
-        index_x,
-        0.20 if open_palm else 0.20,
-    ]
+    if thumb_folded:
+        points[3] = [0.49, 0.49]
+        points[4] = [0.50, 0.48]
+    else:
+        points[3] = [thumb_x, 0.35]
+        points[4] = [thumb_x, 0.30]
 
-    # Middle finger.
+    # Index.
+    if index_extended or open_palm:
+        points[6] = [0.40, 0.35]
+        points[7] = [index_x, 0.28]
+        points[8] = [index_x, 0.20]
+    else:
+        points[6] = [0.45, 0.55]
+        points[7] = [0.46, 0.58]
+        points[8] = [0.46, 0.60]
+
+    # Middle.
     points[10] = [0.45, 0.35]
-    points[11] = [0.45, 0.30]
-    points[12] = [
-        0.45,
-        0.20 if open_palm else 0.50,
-    ]
+    points[11] = [0.45, 0.40]
+    points[12] = [0.45, 0.20 if open_palm else 0.50]
 
-    # Ring finger.
+    # Ring.
     points[14] = [0.55, 0.35]
-    points[15] = [0.55, 0.30]
-    points[16] = [
-        0.55,
-        0.20 if open_palm else 0.50,
-    ]
+    points[15] = [0.55, 0.40]
+    points[16] = [0.55, 0.20 if open_palm else 0.50]
 
     # Pinky.
     points[18] = [0.60, 0.35]
-    points[19] = [0.60, 0.30]
-    points[20] = [
-        0.60,
-        0.20 if open_palm else 0.50,
-    ]
+    points[19] = [0.60, 0.40]
+    points[20] = [0.60, 0.20 if open_palm else 0.50]
 
-    # Shift the complete hand horizontally.
     return [
         SimpleNamespace(
             x=float(x + shift_x),
@@ -93,253 +84,145 @@ def make_hand(
     ]
 
 
+
 class TestHandGestureLogic(unittest.TestCase):
 
     def setUp(self):
-
         self.worker = HandGestureWorker(
-            model_path=PROJECT_ROOT
-            / "assets"
-            / "gestures"
-            / "hand_landmarker.task",
+            model_path=(
+                PROJECT_ROOT
+                / "assets"
+                / "gestures"
+                / "hand_landmarker.task"
+            ),
             preview_enabled=False,
         )
 
-    # --------------------------------------------------
-    # PINCH ZOOM
-    # --------------------------------------------------
+    def test_output_contract(self):
+        result = self.worker.process_gestures([])
 
-    def test_pinch_activation(self):
+        expected_keys = {
+            "hand_count",
+            "mode",
+            "explosion",
+            "zoom_active",
+            "zoom_ratio",
+            "rotation_active",
+            "finger_x",
+            "finger_y",
+        }
 
-        hand = make_hand(
-            thumb_x=0.51,
-        )
+        self.assertEqual(set(result.keys()), expected_keys)
 
-        result = self.worker.process_gestures([hand])
-
-        self.assertTrue(result["pinch_active"])
-        self.assertIsNotNone(result["pinch_ratio"])
-
-    def test_pinch_release(self):
-
-        close_hand = make_hand(
-            thumb_x=0.51,
-        )
-
-        open_hand = make_hand(
-            thumb_x=0.75,
-        )
-
-        first = self.worker.process_gestures([close_hand])
-
-        self.assertTrue(first["pinch_active"])
-
-        second = self.worker.process_gestures([open_hand])
-
-        self.assertFalse(second["pinch_active"])
-
-    def test_pinch_hysteresis(self):
-
-        # Activate pinch.
-        close_hand = make_hand(thumb_x=0.51)
-
-        result = self.worker.process_gestures([close_hand])
-
-        self.assertTrue(result["pinch_active"])
-
-        # A ratio between engage and release thresholds
-        # should not deactivate an existing pinch.
-        middle_hand = make_hand(thumb_x=0.59)
-
-        result = self.worker.process_gestures([middle_hand])
-
-        self.assertTrue(result["pinch_active"])
-
-    # --------------------------------------------------
-    # OPEN PALM PAUSE
-    # --------------------------------------------------
-
-    def test_pause_requires_three_frames(self):
-
-        hand = make_hand(open_palm=True)
-
-        first = self.worker.process_gestures([hand])
-        second = self.worker.process_gestures([hand])
-        third = self.worker.process_gestures([hand])
-
-        self.assertFalse(first["paused"])
-        self.assertFalse(second["paused"])
-        self.assertTrue(third["paused"])
-
-    def test_pause_release_requires_two_frames(self):
-
-        open_hand = make_hand(open_palm=True)
-        closed_hand = make_hand(open_palm=False)
-
-        for _ in range(3):
-            result = self.worker.process_gestures([open_hand])
-
-        self.assertTrue(result["paused"])
-
-        first_release = self.worker.process_gestures(
-            [closed_hand]
-        )
-
-        self.assertTrue(first_release["paused"])
-
-        second_release = self.worker.process_gestures(
-            [closed_hand]
-        )
-
-        self.assertFalse(second_release["paused"])
-
-    # --------------------------------------------------
-    # TWO-HAND EXPLOSION
-    # --------------------------------------------------
-
-    def test_two_hand_explosion_output(self):
-
+    def test_two_hand_explosion(self):
         left = make_hand(shift_x=0.0)
         right = make_hand(shift_x=0.40)
 
-        result = self.worker.process_gestures(
-            [left, right]
-        )
+        result = self.worker.process_gestures([left, right])
 
         self.assertEqual(result["hand_count"], 2)
+        self.assertEqual(result["mode"], "two_hand_explosion")
         self.assertIsNotNone(result["explosion"])
+        self.assertGreaterEqual(result["explosion"], 0.0)
+        self.assertLessEqual(result["explosion"], 1.0)
 
-        self.assertGreaterEqual(
-            result["explosion"],
-            0.0,
-        )
+    def test_two_hand_explosion_increases_with_separation(self):
+        close = self.worker.process_gestures([
+            make_hand(shift_x=0.0),
+            make_hand(shift_x=0.20),
+        ])
 
-        self.assertLessEqual(
-            result["explosion"],
-            1.0,
-        )
-
-    def test_explosion_smoothing(self):
-
-        close_left = make_hand(shift_x=0.0)
-        close_right = make_hand(shift_x=0.20)
-
-        far_left = make_hand(shift_x=0.0)
-        far_right = make_hand(shift_x=0.72)
-
-        first = self.worker.process_gestures(
-            [close_left, close_right]
-        )
-
-        second = self.worker.process_gestures(
-            [far_left, far_right]
-        )
+        far = self.worker.process_gestures([
+            make_hand(shift_x=0.0),
+            make_hand(shift_x=0.72),
+        ])
 
         self.assertGreater(
-            second["explosion"],
-            first["explosion"],
+            far["explosion"],
+            close["explosion"],
         )
 
-        # EMA should prevent an immediate jump to 1.0.
-        self.assertLess(
-            second["explosion"],
-            1.0,
+    def test_open_palm_explosion(self):
+        hand = make_hand(open_palm=True)
+
+        for _ in range(self.worker.open_palm_frames):
+            result = self.worker.process_gestures([hand])
+
+        self.assertEqual(result["mode"], "single_hand_open")
+        self.assertEqual(result["explosion"], 1.0)
+
+    def test_fist_explosion_reset(self):
+        hand = make_hand(
+            open_palm=False,
+            index_extended=False,
         )
 
-    # --------------------------------------------------
-    # INDEX FINGER ROTATION
-    # --------------------------------------------------
+        for _ in range(self.worker.fist_frames):
+            result = self.worker.process_gestures([hand])
 
-    def test_rotation_requires_baseline_frame(self):
+        self.assertEqual(result["mode"], "single_hand_fist")
+        self.assertEqual(result["explosion"], 0.0)
 
+    def test_zoom_output_contract(self):
         hand = make_hand(
             index_x=0.50,
-            thumb_x=0.10,
+            thumb_x=0.45,
         )
 
         result = self.worker.process_gestures([hand])
 
-        self.assertFalse(result["rotation_active"])
+        self.assertTrue(result["zoom_active"])
+        self.assertIsNotNone(result["zoom_ratio"])
+        self.assertEqual(result["mode"], "zoom")
 
-    def test_index_finger_movement_generates_rotation(self):
-
-        first_hand = make_hand(
+    def test_rotation_output_contract(self):
+        hand = make_hand(
             index_x=0.50,
-            thumb_x=0.10,
+            thumb_folded=True,
         )
 
-        second_hand = make_hand(
-            index_x=0.53,
-            thumb_x=0.10,
-        )
-
-        self.worker.process_gestures([first_hand])
-
-        result = self.worker.process_gestures([second_hand])
+        result = self.worker.process_gestures([hand])
 
         self.assertTrue(result["rotation_active"])
+        self.assertEqual(result["mode"], "rotation")
+        self.assertIsNotNone(result["finger_x"])
+        self.assertIsNotNone(result["finger_y"])
 
-        self.assertGreater(
-            result["rotate_dx"],
-            0.0,
-        )
-
-    def test_rotation_is_limited(self):
-
-        first_hand = make_hand(
+    def test_rotation_and_zoom_are_mutually_exclusive(self):
+        rotation_hand = make_hand(
             index_x=0.50,
-            thumb_x=0.10,
+            thumb_folded=True,
         )
 
-        second_hand = make_hand(
-            index_x=0.95,
-            thumb_x=0.10,
+        zoom_hand = make_hand(
+            index_x=0.50,
+            thumb_x=0.45,
         )
 
-        self.worker.process_gestures([first_hand])
-
-        result = self.worker.process_gestures([second_hand])
-
-        self.assertLessEqual(
-            abs(result["rotate_dx"]),
-            self.worker.rotation_limit,
+        rotation_result = self.worker.process_gestures(
+            [rotation_hand]
         )
 
-    # --------------------------------------------------
-    # TRACKING LOSS
-    # --------------------------------------------------
-
-    def test_tracking_loss_resets_state(self):
-        # Simulate an active pinch gesture.
-        self.worker._pinch_active = True
-        self.worker._smoothed_explosion = 0.75
-        self.worker._paused = True
-        self.worker._active_mode = "pinch"
-
-        # A recent detection loss must preserve state.
-        self.worker._last_hand_seen_at = time.monotonic()
-
-        self.worker.process_gestures([])
-
-        self.assertTrue(self.worker._pinch_active)
-        self.assertAlmostEqual(
-            self.worker._smoothed_explosion,
-            0.75,
+        zoom_result = self.worker.process_gestures(
+            [zoom_hand]
         )
 
-        # A prolonged detection loss must reset state.
-        self.worker._last_hand_seen_at = (
-            time.monotonic()
-            - self.worker.tracking_loss_grace_seconds
-            - 0.05
-        )
+        self.assertTrue(rotation_result["rotation_active"])
+        self.assertFalse(rotation_result["zoom_active"])
 
-        self.worker.process_gestures([])
+        self.assertTrue(zoom_result["zoom_active"])
+        self.assertFalse(zoom_result["rotation_active"])
 
-        self.assertFalse(self.worker._pinch_active)
-        self.assertIsNone(self.worker._smoothed_explosion)
-        self.assertFalse(self.worker._paused)
-        self.assertIsNone(self.worker._active_mode)
+    def test_tracking_loss_returns_empty_control_output(self):
+        self.worker._last_hand_seen_at = None
+
+        result = self.worker.process_gestures([])
+
+        self.assertEqual(result["hand_count"], 0)
+        self.assertIsNone(result["mode"])
+        self.assertFalse(result["zoom_active"])
+        self.assertFalse(result["rotation_active"])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
