@@ -19,7 +19,6 @@ from PySide6.QtWidgets import (
 
 from gui.custom_icons import svg_icon
 from gui.glass_effect import GlassPanel
-from PySide6.QtWidgets import QApplication
 
 # ---------------------------------------------------------------------
 # PANEL HEADING
@@ -279,12 +278,7 @@ class Engine3DPanel(GlassPanel):
         )
 
         self._build_interface()
-        app = QApplication.instance()
 
-        if app is not None:
-            app.aboutToQuit.connect(
-                self.stop_hand_gesture_control
-            )
     # -----------------------------------------------------------------
     # INTERFACE
     # -----------------------------------------------------------------
