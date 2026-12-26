@@ -249,7 +249,7 @@ class Engine3DPanel(GlassPanel):
         # Hand gesture controller
         self._gesture_worker = None
         self._gesture_zoom_previous = None
-
+        self._gesture_error_state = False
         # Limit expensive 3D exploded-view updates to 15 FPS.
         self._gesture_last_explosion_update = 0.0
         self._gesture_explosion_interval = 1.0 / 15.0
@@ -1896,7 +1896,7 @@ class Engine3DPanel(GlassPanel):
         """Start or stop the webcam gesture controller."""
 
         if enabled:
-
+            self._gesture_error_state = False
             if (
                 self._gesture_worker is not None
                 and self._gesture_worker.isRunning()
@@ -1967,6 +1967,8 @@ class Engine3DPanel(GlassPanel):
 
     def _on_hand_gesture_error(self, message):
 
+        self._gesture_error_state = True
+
         self.hand_status_label.setText("GESTURE ERROR")
 
         self.error_occurred.emit(
@@ -2001,7 +2003,11 @@ class Engine3DPanel(GlassPanel):
         self._gesture_zoom_previous = None
 
         if hasattr(self, "hand_status_label"):
-            self.hand_status_label.setText("CAMERA OFF")
+
+            if self._gesture_error_state:
+                self.hand_status_label.setText("GESTURE ERROR")
+            else:
+                self.hand_status_label.setText("CAMERA OFF")
 
         if hasattr(self, "hand_control_button"):
 
