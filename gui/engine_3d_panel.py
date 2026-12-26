@@ -19,7 +19,9 @@ from PySide6.QtWidgets import (
 
 from gui.custom_icons import svg_icon
 from gui.glass_effect import GlassPanel
+from PySide6.QtWidgets import QApplication
 
+from src.hand_gesture_controller import HandGestureWorker
 
 # ---------------------------------------------------------------------
 # PANEL HEADING
@@ -244,7 +246,15 @@ class Engine3DPanel(GlassPanel):
         self._explosion_amount = 0
         self._xray_enabled = False
         self._component_colors_enabled = True
+        # Hand gesture controller
+        self._gesture_worker = None
+        self._gesture_zoom_previous = None
+        self._gesture_explosion_value = 0.0
 
+        self._gesture_rotation_sensitivity = 900.0
+        self._gesture_zoom_enabled = True
+
+        self._gesture_status = "HAND CONTROL OFF"
         self._lp_angle = 0.0
         self._hp_angle = 0.0
 
@@ -279,7 +289,12 @@ class Engine3DPanel(GlassPanel):
         )
 
         self._build_interface()
+        app = QApplication.instance()
 
+        if app is not None:
+            app.aboutToQuit.connect(
+                self.stop_hand_gesture_control
+            )
     # -----------------------------------------------------------------
     # INTERFACE
     # -----------------------------------------------------------------
@@ -438,6 +453,30 @@ class Engine3DPanel(GlassPanel):
         row.setSpacing(7)
 
         self.reset_button = QPushButton("RESET VIEW")
+
+        self.hand_control_button = QPushButton(
+            "HAND CONTROL"
+        )
+
+        self.hand_control_button.setCheckable(True)
+
+        self.hand_control_button.setToolTip(
+            "Enable webcam-based engine gesture controls."
+        )
+
+        self.hand_control_button.toggled.connect(
+            self.toggle_hand_gesture_control
+        )
+
+        self.hand_status_label = QLabel("CAMERA OFF")
+
+        self.hand_status_label.setStyleSheet(
+            "color:#91AFC2;"
+            "font-size:8px;"
+            "font-weight:800;"
+            "background:transparent;"
+            "border:0;"
+        )
         self.reset_button.setToolTip(
             "Restore the original camera position only."
         )
@@ -485,8 +524,8 @@ class Engine3DPanel(GlassPanel):
             "border-color:rgba(104,220,239,180);"
             "}"
         )
-
         for button in (
+            self.hand_control_button,
             self.reset_button,
             self.xray_button,
             self.color_button,
@@ -549,7 +588,12 @@ class Engine3DPanel(GlassPanel):
             "border:0;"
         )
 
+        row.addWidget(self.hand_control_button)
+        row.addWidget(self.hand_status_label)
+
         row.addWidget(self.reset_button)
+        row.addWidget(self.xray_button)
+        row.addWidget(self.color_button)
         row.addWidget(self.xray_button)
         row.addWidget(self.color_button)
 
@@ -1841,6 +1885,251 @@ class Engine3DPanel(GlassPanel):
         self.explosion_slider.blockSignals(False)
 
         self._apply_explosion(value)
+
+
+    # -----------------------------------------------------------------
+    # HAND GESTURE CONTROL
+    # -----------------------------------------------------------------
+
+    def toggle_hand_gesture_control(self, enabled):
+        """Start or stop the webcam gesture controller."""
+
+        if enabled:
+
+            if (
+                self._gesture_worker is not None
+                and self._gesture_worker.isRunning()
+            ):
+                return
+
+            model_path = (
+                Path(__file__).resolve().parent.parent
+                / "assets"
+                / "gestures"
+                / "hand_landmarker.task"
+            )
+
+            if not model_path.is_file():
+
+                self.hand_control_button.blockSignals(True)
+                self.hand_control_button.setChecked(False)
+                self.hand_control_button.blockSignals(False)
+
+                self.hand_status_label.setText("MODEL NOT FOUND")
+
+                self.error_occurred.emit(
+                    "Hand Gesture Model Missing",
+                    f"Model not found: {model_path}"
+                )
+                return
+
+            self._gesture_zoom_previous = None
+
+            self._gesture_worker = HandGestureWorker(
+                model_path=model_path,
+                camera_index=0,
+                parent=self,
+            )
+
+            self._gesture_worker.status_changed.connect(
+                self._on_hand_gesture_status
+            )
+
+            self._gesture_worker.gesture_ready.connect(
+                self._apply_hand_gesture
+            )
+
+            self._gesture_worker.error_occurred.connect(
+                self._on_hand_gesture_error
+            )
+
+            self.hand_control_button.setText("STOP HAND CONTROL")
+
+            self.hand_status_label.setText(
+                "STARTING CAMERA..."
+            )
+
+            self._gesture_worker.start()
+
+        else:
+
+            self.stop_hand_gesture_control()
+
+
+    def _on_hand_gesture_status(self, message):
+
+        self._gesture_status = message
+
+        if hasattr(self, "hand_status_label"):
+            self.hand_status_label.setText(message)
+
+
+    def _on_hand_gesture_error(self, message):
+
+        self.hand_status_label.setText("GESTURE ERROR")
+
+        self.error_occurred.emit(
+            "Hand Gesture Controller Error",
+            message,
+        )
+
+        self.hand_control_button.blockSignals(True)
+        self.hand_control_button.setChecked(False)
+        self.hand_control_button.blockSignals(False)
+
+        self.stop_hand_gesture_control()
+
+
+    def stop_hand_gesture_control(self):
+        """Stop the worker and release the webcam safely."""
+
+        worker = self._gesture_worker
+
+        if worker is not None:
+
+            if worker.isRunning():
+
+                stopped = worker.stop(5000)
+
+                if not stopped:
+                    # Do not destroy a running QThread.
+                    worker.wait()
+
+            self._gesture_worker = None
+
+        self._gesture_zoom_previous = None
+
+        if hasattr(self, "hand_status_label"):
+            self.hand_status_label.setText("CAMERA OFF")
+
+        if hasattr(self, "hand_control_button"):
+
+            self.hand_control_button.blockSignals(True)
+            self.hand_control_button.setChecked(False)
+            self.hand_control_button.setText("HAND CONTROL")
+            self.hand_control_button.blockSignals(False)
+
+
+    def _apply_hand_gesture(self, data):
+        """
+        Apply normalized gesture data to the existing engine controls.
+
+        This slot runs through Qt signal delivery in the GUI thread.
+        All VTK operations therefore remain on the GUI thread.
+        """
+
+        if not self._analysis_active or not self._vtk_ready:
+            return
+
+        if not self._actor_mapping_valid:
+            return
+
+        if data.get("paused", False):
+
+            self._gesture_zoom_previous = None
+            return
+
+        # ---------------------------------------------------------
+        # TWO HANDS: EXPLODED VIEW
+        # ---------------------------------------------------------
+
+        explosion = data.get("explosion")
+
+        if explosion is not None:
+
+            target = max(
+                0.0,
+                min(100.0, float(explosion) * 100.0)
+            )
+
+            current = self.explosion_slider.value()
+
+            # Smooth the incoming gesture signal.
+            smoothed = current + (
+                target - current
+            ) * 0.22
+
+            new_value = int(round(smoothed))
+
+            if abs(new_value - current) >= 1:
+
+                self.explosion_slider.setValue(
+                    new_value
+                )
+
+            self._gesture_zoom_previous = None
+            return
+
+        # ---------------------------------------------------------
+        # ONE HAND: PINCH ZOOM
+        # ---------------------------------------------------------
+
+        if data.get("pinch_active", False):
+
+            ratio = data.get("pinch_ratio")
+
+            if ratio is None:
+                return
+
+            ratio = max(
+                0.05,
+                min(2.0, float(ratio))
+            )
+
+            if self._gesture_zoom_previous is None:
+
+                self._gesture_zoom_previous = ratio
+                return
+
+            previous = self._gesture_zoom_previous
+
+            self._gesture_zoom_previous = ratio
+
+            # Pinching closer zooms in.
+            # Separating fingers zooms out.
+            factor = previous / ratio
+
+            factor = max(
+                0.92,
+                min(1.08, factor)
+            )
+
+            camera = self.renderer.GetActiveCamera()
+
+            camera.Dolly(factor)
+
+            self.renderer.ResetCameraClippingRange()
+
+            self._render()
+
+            return
+
+        self._gesture_zoom_previous = None
+
+        # ---------------------------------------------------------
+        # ONE HAND: INDEX FINGER CAMERA ROTATION
+        # ---------------------------------------------------------
+
+        if data.get("rotation_active", False):
+
+            dx = float(data.get("rotate_dx", 0.0))
+            dy = float(data.get("rotate_dy", 0.0))
+
+            camera = self.renderer.GetActiveCamera()
+
+            camera.Azimuth(
+                -dx * self._gesture_rotation_sensitivity
+            )
+
+            camera.Elevation(
+                -dy * self._gesture_rotation_sensitivity
+            )
+
+            camera.OrthogonalizeViewUp()
+
+            self.renderer.ResetCameraClippingRange()
+
+            self._render()
 
     def _apply_explosion(self, value):
 
