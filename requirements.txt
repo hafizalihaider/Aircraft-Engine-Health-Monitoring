@@ -26,7 +26,3 @@ reportlab
 
 # Testing
 pytest==9.0
-
-# Hand Gesture Recognition
-mediapipe==1.5.0
-opencv-contrib-python==5.1.0.95
