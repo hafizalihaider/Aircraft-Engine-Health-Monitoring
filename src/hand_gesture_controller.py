@@ -4,14 +4,17 @@ Hand Gesture Controller
 Aircraft Engine Health Monitoring System
 
 Responsibilities:
-- Webcam capture
-- MediaPipe hand detection
-- Gesture recognition
-- Hand landmark visualization
+- Webcam capture in a dedicated QThread
+- MediaPipe Tasks hand detection
+- Stable gesture recognition
+- Optional hand-landmark preview
 - Normalized gesture output
 
-No VTK operations are performed in this module.
-All VTK updates must happen in the GUI thread.
+IMPORTANT:
+- No VTK operations are performed here.
+- All VTK updates must happen in the GUI thread.
+- Gesture processing is independent of webcam capture and can
+  be tested using synthetic landmarks.
 """
 
 from __future__ import annotations
@@ -51,26 +54,88 @@ class HandGestureWorker(QThread):
         model_path,
         camera_index=0,
         parent=None,
+        preview_enabled=True,
     ):
         super().__init__(parent)
 
         self.model_path = Path(model_path)
         self.camera_index = camera_index
+        self.preview_enabled = bool(preview_enabled)
 
-        # Initial gesture calibration.
+        # --------------------------------------------------
+        # EXPLOSION CALIBRATION
+        # --------------------------------------------------
+
         self.explosion_close = 0.20
         self.explosion_far = 0.72
 
-        self.pinch_threshold = 0.48
+        self.explosion_smoothing = 0.25
+        self._smoothed_explosion = None
+
+        # --------------------------------------------------
+        # PINCH HYSTERESIS
+        # --------------------------------------------------
+
+        # Pinch activates below this value.
+        self.pinch_engage_threshold = 0.42
+
+        # Pinch deactivates above this value.
+        # The gap prevents rapid state switching.
+        self.pinch_release_threshold = 0.56
+
+        self._pinch_active = False
+
+        # --------------------------------------------------
+        # OPEN PALM PAUSE
+        # --------------------------------------------------
+
+        self.pause_enter_frames = 3
+        self.pause_release_frames = 2
+
+        self._open_palm_frames = 0
+        self._pause_release_count = 0
+        self._paused = False
+
+        # --------------------------------------------------
+        # CAMERA ROTATION
+        # --------------------------------------------------
+
         self.rotation_deadband = 0.002
         self.rotation_limit = 0.05
 
+        self.rotation_smoothing = 0.35
+
         self.previous_index = None
+        self._smoothed_dx = 0.0
+        self._smoothed_dy = 0.0
+
+        self._active_mode = None
+
+        # --------------------------------------------------
+        # CAMERA / WORKER STATE
+        # --------------------------------------------------
+
         self.previous_timestamp_ms = 0
 
-    # --------------------------------------------------
-    # Utility functions
-    # --------------------------------------------------
+        self.max_consecutive_frame_failures = 30
+
+        self._last_status = None
+
+    # ======================================================
+    # STATUS
+    # ======================================================
+
+    def _emit_status(self, message):
+
+        if message == self._last_status:
+            return
+
+        self._last_status = message
+        self.status_changed.emit(message)
+
+    # ======================================================
+    # GEOMETRY UTILITIES
+    # ======================================================
 
     @staticmethod
     def distance(point_a, point_b):
@@ -93,26 +158,28 @@ class HandGestureWorker(QThread):
     @classmethod
     def palm_center(cls, landmarks):
 
+        indices = (0, 5, 9, 13, 17)
+
         points = [
             cls.point(landmarks, index)
-            for index in (0, 5, 9, 13, 17)
+            for index in indices
         ]
 
         return (
-            sum(p[0] for p in points) / len(points),
-            sum(p[1] for p in points) / len(points),
+            sum(point[0] for point in points) / len(points),
+            sum(point[1] for point in points) / len(points),
         )
 
-    # --------------------------------------------------
-    # Finger recognition
-    # --------------------------------------------------
+    # ======================================================
+    # FINGER RECOGNITION
+    # ======================================================
 
     @staticmethod
     def finger_extended(landmarks, tip, pip):
 
         return (
-            landmarks[tip].y
-            < landmarks[pip].y - 0.015
+            float(landmarks[tip].y)
+            < float(landmarks[pip].y) - 0.015
         )
 
     @classmethod
@@ -144,9 +211,9 @@ class HandGestureWorker(QThread):
             and not cls.finger_extended(landmarks, 20, 18)
         )
 
-    # --------------------------------------------------
-    # Pinch detection
-    # --------------------------------------------------
+    # ======================================================
+    # PINCH DETECTION
+    # ======================================================
 
     @classmethod
     def pinch_ratio(cls, landmarks):
@@ -167,134 +234,363 @@ class HandGestureWorker(QThread):
             / palm_width
         )
 
-    # --------------------------------------------------
-    # Gesture processing
-    # --------------------------------------------------
+    def _update_pinch_state(self, ratio):
 
-    def process_gestures(self, hands):
+        if self._pinch_active:
 
-        output = {
-            "hand_count": len(hands),
+            if ratio >= self.pinch_release_threshold:
+                self._pinch_active = False
+
+        else:
+
+            if ratio <= self.pinch_engage_threshold:
+                self._pinch_active = True
+
+        return self._pinch_active
+
+    # ======================================================
+    # STATE RESET
+    # ======================================================
+
+    def _reset_rotation(self):
+
+        self.previous_index = None
+
+        self._smoothed_dx = 0.0
+        self._smoothed_dy = 0.0
+
+    def _reset_tracking_state(self):
+
+        self.previous_index = None
+
+        self._smoothed_dx = 0.0
+        self._smoothed_dy = 0.0
+
+        self._smoothed_explosion = None
+
+        self._pinch_active = False
+
+        self._open_palm_frames = 0
+        self._pause_release_count = 0
+
+        self._paused = False
+        self._active_mode = None
+
+    # ======================================================
+    # OUTPUT
+    # ======================================================
+
+    @staticmethod
+    def _empty_output(hand_count):
+
+        return {
+            "hand_count": hand_count,
             "paused": False,
 
-            # Exploded view: 0.0 to 1.0
             "explosion": None,
 
-            # Pinch zoom
             "pinch_active": False,
             "pinch_ratio": None,
 
-            # Camera rotation
             "rotate_dx": 0.0,
             "rotate_dy": 0.0,
             "rotation_active": False,
         }
 
+    # ======================================================
+    # EXPLOSION PROCESSING
+    # ======================================================
+
+    def _process_explosion(self, hands, output):
+
+        center_a = self.palm_center(hands[0])
+        center_b = self.palm_center(hands[1])
+
+        separation = self.distance(
+            center_a,
+            center_b,
+        )
+
+        span = max(
+            self.explosion_far - self.explosion_close,
+            1e-6,
+        )
+
+        raw_value = (
+            separation - self.explosion_close
+        ) / span
+
+        raw_value = max(
+            0.0,
+            min(1.0, raw_value),
+        )
+
+        if self._smoothed_explosion is None:
+
+            self._smoothed_explosion = raw_value
+
+        else:
+
+            alpha = self.explosion_smoothing
+
+            self._smoothed_explosion += (
+                raw_value - self._smoothed_explosion
+            ) * alpha
+
+        output["explosion"] = max(
+            0.0,
+            min(1.0, self._smoothed_explosion),
+        )
+
+        self._active_mode = "explosion"
+
+        self._reset_rotation()
+
+        self._pinch_active = False
+
+        self._open_palm_frames = 0
+        self._pause_release_count = 0
+        self._paused = False
+
+    # ======================================================
+    # OPEN PALM PAUSE PROCESSING
+    # ======================================================
+
+    def _process_pause(self, landmarks, output):
+
+        open_palm = self.is_open_palm(landmarks)
+
+        # Already paused: require stable release.
+        if self._paused:
+
+            if open_palm:
+
+                self._pause_release_count = 0
+
+                output["paused"] = True
+
+                self._reset_rotation()
+
+                return True
+
+            self._pause_release_count += 1
+
+            if (
+                self._pause_release_count
+                < self.pause_release_frames
+            ):
+
+                output["paused"] = True
+
+                self._reset_rotation()
+
+                return True
+
+            # Resume only after the required stable frames.
+            self._paused = False
+
+            self._pause_release_count = 0
+            self._open_palm_frames = 0
+
+            self._active_mode = None
+
+            self._pinch_active = False
+
+            self._reset_rotation()
+
+            # Do not execute another gesture on the same frame.
+            return True
+
+        # Not paused: confirm an open palm over multiple frames.
+        if open_palm:
+
+            self._open_palm_frames += 1
+
+            self._reset_rotation()
+
+            self._pinch_active = False
+
+            self._active_mode = "pause_candidate"
+
+            if (
+                self._open_palm_frames
+                >= self.pause_enter_frames
+            ):
+
+                self._paused = True
+                self._pause_release_count = 0
+
+            output["paused"] = True
+
+            return True
+
+        self._open_palm_frames = 0
+
+        return False
+
+    # ======================================================
+    # ROTATION PROCESSING
+    # ======================================================
+
+    def _process_rotation(self, landmarks, output):
+
+        if not self.is_index_pointing(landmarks):
+
+            self._reset_rotation()
+
+            self._active_mode = None
+
+            return
+
+        current = self.point(landmarks, 8)
+
+        # Establish a fresh baseline when entering rotation mode.
+        if self._active_mode != "rotation":
+
+            self.previous_index = current
+
+            self._smoothed_dx = 0.0
+            self._smoothed_dy = 0.0
+
+            self._active_mode = "rotation"
+
+            return
+
+        if self.previous_index is None:
+
+            self.previous_index = current
+            return
+
+        dx = (
+            current[0] - self.previous_index[0]
+        )
+
+        dy = (
+            current[1] - self.previous_index[1]
+        )
+
+        self.previous_index = current
+
+        alpha = self.rotation_smoothing
+
+        self._smoothed_dx += (
+            dx - self._smoothed_dx
+        ) * alpha
+
+        self._smoothed_dy += (
+            dy - self._smoothed_dy
+        ) * alpha
+
+        smoothed_dx = self._smoothed_dx
+        smoothed_dy = self._smoothed_dy
+
+        if abs(smoothed_dx) < self.rotation_deadband:
+            smoothed_dx = 0.0
+
+        if abs(smoothed_dy) < self.rotation_deadband:
+            smoothed_dy = 0.0
+
+        output["rotate_dx"] = max(
+            -self.rotation_limit,
+            min(self.rotation_limit, smoothed_dx),
+        )
+
+        output["rotate_dy"] = max(
+            -self.rotation_limit,
+            min(self.rotation_limit, smoothed_dy),
+        )
+
+        output["rotation_active"] = True
+
+    # ======================================================
+    # MAIN GESTURE PROCESSING
+    # ======================================================
+
+    def process_gestures(self, hands):
+
+        hand_count = len(hands)
+
+        output = self._empty_output(hand_count)
+
+        # --------------------------------------------------
         # TWO HANDS: EXPLODED VIEW
-        if len(hands) >= 2:
+        # --------------------------------------------------
 
-            center_a = self.palm_center(hands[0])
-            center_b = self.palm_center(hands[1])
+        if hand_count >= 2:
 
-            separation = self.distance(
-                center_a,
-                center_b,
+            self._process_explosion(
+                hands,
+                output,
             )
-
-            span = max(
-                self.explosion_far - self.explosion_close,
-                1e-6,
-            )
-
-            explosion = (
-                separation - self.explosion_close
-            ) / span
-
-            output["explosion"] = max(
-                0.0,
-                min(1.0, explosion),
-            )
-
-            self.previous_index = None
 
             return output
 
-        # NO HANDS
-        if len(hands) == 0:
+        # --------------------------------------------------
+        # NO HANDS: RESET
+        # --------------------------------------------------
 
-            self.previous_index = None
+        if hand_count == 0:
+
+            self._reset_tracking_state()
 
             return output
 
         hand = hands[0]
 
-        # OPEN PALM: PAUSE GESTURES
-        if self.is_open_palm(hand):
+        # --------------------------------------------------
+        # ONE HAND: OPEN PALM PAUSE
+        # --------------------------------------------------
 
-            output["paused"] = True
-            self.previous_index = None
+        if self._process_pause(hand, output):
 
             return output
 
-        # PINCH: ZOOM MODE
+        # --------------------------------------------------
+        # ONE HAND: PINCH ZOOM
+        # --------------------------------------------------
+
         ratio = self.pinch_ratio(hand)
 
-        output["pinch_ratio"] = round(ratio, 4)
-
-        output["pinch_active"] = (
-            ratio < self.pinch_threshold
+        output["pinch_ratio"] = round(
+            ratio,
+            4,
         )
 
-        if output["pinch_active"]:
+        pinch_active = self._update_pinch_state(ratio)
 
-            self.previous_index = None
+        if pinch_active:
+
+            self._active_mode = "pinch"
+
+            self._reset_rotation()
+
+            output["pinch_active"] = True
 
             return output
 
-        # INDEX POINTING: CAMERA ROTATION
-        if self.is_index_pointing(hand):
+        # Reset the zoom baseline when leaving pinch mode.
+        if self._active_mode == "pinch":
 
-            current = self.point(hand, 8)
+            self._active_mode = None
 
-            if self.previous_index is not None:
+            self._reset_rotation()
 
-                dx = (
-                    current[0]
-                    - self.previous_index[0]
-                )
+            return output
 
-                dy = (
-                    current[1]
-                    - self.previous_index[1]
-                )
+        # --------------------------------------------------
+        # ONE HAND: INDEX FINGER CAMERA ROTATION
+        # --------------------------------------------------
 
-                if abs(dx) >= self.rotation_deadband:
-
-                    output["rotate_dx"] = max(
-                        -self.rotation_limit,
-                        min(self.rotation_limit, dx),
-                    )
-
-                if abs(dy) >= self.rotation_deadband:
-
-                    output["rotate_dy"] = max(
-                        -self.rotation_limit,
-                        min(self.rotation_limit, dy),
-                    )
-
-                output["rotation_active"] = True
-
-            self.previous_index = current
-
-        else:
-
-            self.previous_index = None
+        self._process_rotation(
+            hand,
+            output,
+        )
 
         return output
 
-    # --------------------------------------------------
-    # Hand landmark visualization
-    # --------------------------------------------------
+    # ======================================================
+    # LANDMARK VISUALIZATION
+    # ======================================================
 
     def draw_landmarks(self, frame, hands):
 
@@ -330,11 +626,14 @@ class HandGestureWorker(QThread):
                     -1,
                 )
 
-    # --------------------------------------------------
-    # Preview signal
-    # --------------------------------------------------
+    # ======================================================
+    # CAMERA PREVIEW
+    # ======================================================
 
     def emit_preview(self, frame):
+
+        if not self.preview_enabled:
+            return
 
         rgb = cv2.cvtColor(
             frame,
@@ -353,14 +652,92 @@ class HandGestureWorker(QThread):
 
         self.preview_ready.emit(image)
 
-    # --------------------------------------------------
-    # Worker thread
-    # --------------------------------------------------
+    # ======================================================
+    # CAMERA INITIALIZATION
+    # ======================================================
+
+    def _open_camera(self):
+
+        capture = cv2.VideoCapture(
+            self.camera_index,
+            cv2.CAP_DSHOW,
+        )
+
+        if not capture.isOpened():
+
+            capture.release()
+
+            capture = cv2.VideoCapture(
+                self.camera_index
+            )
+
+        if not capture.isOpened():
+
+            capture.release()
+
+            raise RuntimeError(
+                "Unable to open webcam. "
+                "Check camera permissions or camera index."
+            )
+
+        capture.set(
+            cv2.CAP_PROP_FRAME_WIDTH,
+            960,
+        )
+
+        capture.set(
+            cv2.CAP_PROP_FRAME_HEIGHT,
+            540,
+        )
+
+        capture.set(
+            cv2.CAP_PROP_FPS,
+            30,
+        )
+
+        capture.set(
+            cv2.CAP_PROP_BUFFERSIZE,
+            1,
+        )
+
+        return capture
+
+    def _create_landmarker(self):
+
+        options = vision.HandLandmarkerOptions(
+
+            base_options=python.BaseOptions(
+                model_asset_path=str(
+                    self.model_path
+                )
+            ),
+
+            running_mode=vision.RunningMode.VIDEO,
+
+            num_hands=2,
+
+            min_hand_detection_confidence=0.55,
+
+            min_hand_presence_confidence=0.55,
+
+            min_tracking_confidence=0.55,
+        )
+
+        return (
+            vision.HandLandmarker
+            .create_from_options(options)
+        )
+
+    # ======================================================
+    # WORKER THREAD
+    # ======================================================
 
     def run(self):
 
         capture = None
         landmarker = None
+
+        consecutive_frame_failures = 0
 
         try:
 
@@ -370,94 +747,49 @@ class HandGestureWorker(QThread):
                     f"MediaPipe model not found: {self.model_path}"
                 )
 
-            self.status_changed.emit(
+            self._emit_status(
                 "CAMERA INITIALIZING"
             )
 
-            # Open Windows camera.
-            capture = cv2.VideoCapture(
-                self.camera_index,
-                cv2.CAP_DSHOW,
-            )
+            capture = self._open_camera()
 
-            if not capture.isOpened():
+            landmarker = self._create_landmarker()
 
-                capture.release()
-
-                capture = cv2.VideoCapture(
-                    self.camera_index
-                )
-
-            if not capture.isOpened():
-
-                raise RuntimeError(
-                    "Unable to open webcam. "
-                    "Check camera permissions or camera index."
-                )
-
-            capture.set(
-                cv2.CAP_PROP_FRAME_WIDTH,
-                960,
-            )
-
-            capture.set(
-                cv2.CAP_PROP_FRAME_HEIGHT,
-                540,
-            )
-
-            capture.set(
-                cv2.CAP_PROP_FPS,
-                30,
-            )
-
-            capture.set(
-                cv2.CAP_PROP_BUFFERSIZE,
-                1,
-            )
-
-            # Initialize MediaPipe Hand Landmarker.
-            options = vision.HandLandmarkerOptions(
-
-                base_options=python.BaseOptions(
-                    model_asset_path=str(
-                        self.model_path
-                    )
-                ),
-
-                running_mode=vision.RunningMode.VIDEO,
-
-                num_hands=2,
-
-                min_hand_detection_confidence=0.55,
-
-                min_hand_presence_confidence=0.55,
-
-                min_tracking_confidence=0.55,
-            )
-
-            landmarker = (
-                vision.HandLandmarker
-                .create_from_options(options)
-            )
-
-            self.status_changed.emit(
+            self._emit_status(
                 "HAND TRACKING ACTIVE"
             )
 
-            # Main detection loop.
+            # --------------------------------------------------
+            # DETECTION LOOP
+            # --------------------------------------------------
+
             while not self.isInterruptionRequested():
 
                 success, frame = capture.read()
 
                 if not success or frame is None:
 
-                    self.status_changed.emit(
+                    consecutive_frame_failures += 1
+
+                    self._emit_status(
                         "CAMERA FRAME UNAVAILABLE"
                     )
+
+                    if (
+                        consecutive_frame_failures
+                        >= self.max_consecutive_frame_failures
+                    ):
+
+                        raise RuntimeError(
+                            "Camera stopped providing frames. "
+                            "Check the webcam connection."
+                        )
 
                     self.msleep(30)
 
                     continue
+
+                consecutive_frame_failures = 0
 
                 # Mirror the camera for natural interaction.
                 frame = cv2.flip(frame, 1)
@@ -490,11 +822,7 @@ class HandGestureWorker(QThread):
 
                 hands = result.hand_landmarks or []
 
-                self.draw_landmarks(
-                    frame,
-                    hands,
-                )
-
+                # Process gestures before optional visualization.
                 gestures = self.process_gestures(
                     hands
                 )
@@ -503,17 +831,26 @@ class HandGestureWorker(QThread):
                     gestures
                 )
 
-                self.emit_preview(frame)
+                # Preview is optional. The main application can
+                # disable it to avoid unnecessary image processing.
+                if self.preview_enabled:
+
+                    self.draw_landmarks(
+                        frame,
+                        hands,
+                    )
+
+                    self.emit_preview(frame)
 
                 if not hands:
 
-                    self.status_changed.emit(
+                    self._emit_status(
                         "NO HANDS DETECTED"
                     )
 
                 else:
 
-                    self.status_changed.emit(
+                    self._emit_status(
                         f"TRACKING {len(hands)} HAND(S)"
                     )
 
@@ -523,27 +860,37 @@ class HandGestureWorker(QThread):
                 str(error)
             )
 
-            self.status_changed.emit(
+            self._emit_status(
                 "HAND TRACKING ERROR"
             )
 
         finally:
 
-            self.previous_index = None
+            self._reset_tracking_state()
 
             if landmarker is not None:
-                landmarker.close()
+
+                try:
+                    landmarker.close()
+
+                except Exception:
+                    pass
 
             if capture is not None:
-                capture.release()
 
-            self.status_changed.emit(
+                try:
+                    capture.release()
+
+                except Exception:
+                    pass
+
+            self._emit_status(
                 "CAMERA OFF"
             )
 
-    # --------------------------------------------------
-    # Safe shutdown
-    # --------------------------------------------------
+    # ======================================================
+    # SAFE SHUTDOWN
+    # ======================================================
 
     def stop(self, timeout_ms=3000):
 
