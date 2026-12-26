@@ -366,16 +366,6 @@ class HandGestureWorker(QThread):
         )
 
     @classmethod
-    def pinch_ratio(cls, landmarks):
-        thumb_tip = cls.point(landmarks, 4)
-        index_tip = cls.point(landmarks, 8)
-
-        return (
-            cls.distance(thumb_tip, index_tip)
-            / cls.palm_width(landmarks)
-        )
-
-    @classmethod
     def is_pinch_control(cls, landmarks):
         """Recognize thumb-index zoom with the other fingers folded."""
 
