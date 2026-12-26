@@ -249,7 +249,10 @@ class Engine3DPanel(GlassPanel):
         # Hand gesture controller
         self._gesture_worker = None
         self._gesture_zoom_previous = None
-        self._gesture_explosion_value = 0.0
+
+        # Limit expensive 3D exploded-view updates to 15 FPS.
+        self._gesture_last_explosion_update = 0.0
+        self._gesture_explosion_interval = 1.0 / 15.0
 
         self._gesture_rotation_sensitivity = 900.0
         self._gesture_zoom_enabled = True
@@ -592,8 +595,6 @@ class Engine3DPanel(GlassPanel):
         row.addWidget(self.hand_status_label)
 
         row.addWidget(self.reset_button)
-        row.addWidget(self.xray_button)
-        row.addWidget(self.color_button)
         row.addWidget(self.xray_button)
         row.addWidget(self.color_button)
 
@@ -2037,6 +2038,21 @@ class Engine3DPanel(GlassPanel):
 
         if explosion is not None:
 
+            # Reset pinch tracking while controlling explosion.
+            self._gesture_zoom_previous = None
+
+            # Limit expensive VTK geometry updates to 15 FPS.
+            now = perf_counter()
+
+            elapsed = (
+                now - self._gesture_last_explosion_update
+            )
+
+            if elapsed < self._gesture_explosion_interval:
+                return
+
+            self._gesture_last_explosion_update = now
+
             target = max(
                 0.0,
                 min(100.0, float(explosion) * 100.0)
@@ -2047,17 +2063,15 @@ class Engine3DPanel(GlassPanel):
             # Smooth the incoming gesture signal.
             smoothed = current + (
                 target - current
-            ) * 0.22
+            ) * 0.35
 
             new_value = int(round(smoothed))
 
+            # Avoid unnecessary slider signals and VTK updates.
             if abs(new_value - current) >= 1:
 
-                self.explosion_slider.setValue(
-                    new_value
-                )
+                self.explosion_slider.setValue(new_value)
 
-            self._gesture_zoom_previous = None
             return
 
         # ---------------------------------------------------------
