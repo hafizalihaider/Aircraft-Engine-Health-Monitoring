@@ -157,13 +157,27 @@ class HandGestureWorker(QThread):
         self.preview_enabled = bool(preview_enabled)
 
         # --------------------------------------------------
+        # GESTURE STATE MACHINE
+        # --------------------------------------------------
+
+        self._active_mode = None
+        self._candidate_mode = None
+        self._candidate_mode_frames = 0
+
+        # A gesture must be recognized consistently before
+        # it can activate or replace the current mode.
+        self.mode_confirmation_frames = 4
+
+        # --------------------------------------------------
         # EXPLODED VIEW
         # --------------------------------------------------
 
         self.explosion_close = 1.5
         self.explosion_far = 4.0
         self.explosion_smoothing = 0.30
+
         self._smoothed_explosion = None
+        self._palm_openness_filter = None
 
         # --------------------------------------------------
         # ZOOM
@@ -178,7 +192,6 @@ class HandGestureWorker(QThread):
 
         self._rotation_x_filter = None
         self._rotation_y_filter = None
-        self._active_mode = None
 
         # --------------------------------------------------
         # SINGLE-HAND EXPLOSION STABILITY
@@ -186,6 +199,7 @@ class HandGestureWorker(QThread):
 
         self.open_palm_frames = 3
         self.fist_frames = 3
+
         self._open_palm_count = 0
         self._fist_count = 0
 
@@ -196,16 +210,6 @@ class HandGestureWorker(QThread):
         self.tracking_loss_grace_seconds = 0.18
         self._last_hand_seen_at = None
         self._tracking_was_lost = False
-
-
-        # --------------------------------------------------
-        # CAMERA / WORKER
-        # --------------------------------------------------
-
-        self.previous_timestamp_ms = 0
-        self.max_consecutive_frame_failures = 30
-
-        self._last_status = None
 
     # ======================================================
     # STATUS
@@ -579,17 +583,21 @@ class HandGestureWorker(QThread):
         self._rotation_y_filter = None
 
     def _reset_tracking_state(self):
+        """Reset all gesture state after tracking is lost."""
+
         self._reset_rotation()
+
         self._palm_openness_filter = None
         self._smoothed_explosion = None
-        self._palm_openness_filter = None
+
         self._previous_zoom_ratio = None
-        self._palm_openness_filter = None
+
         self._open_palm_count = 0
         self._fist_count = 0
-        self._palm_openness_filter = None
 
         self._active_mode = None
+        self._candidate_mode = None
+        self._candidate_mode_frames = 0
 
     @staticmethod
     def _empty_output(hand_count):
@@ -830,30 +838,49 @@ class HandGestureWorker(QThread):
     # MAIN GESTURE PROCESSING
     # ======================================================
 
-
     def process_gestures(self, hands):
+        """
+        Select and execute exactly one gesture mode.
+
+        Modes:
+            rotation
+            zoom
+            single_hand_openness
+            two_hand_explosion
+
+        Uncertain transitions produce no control command.
+        """
+
         hand_count = len(hands)
         now = time.monotonic()
 
         output = self._empty_output(hand_count)
 
         # --------------------------------------------------
-        # TEMPORARY TRACKING LOSS
+        # NO HAND DETECTED
         # --------------------------------------------------
 
         if hand_count == 0:
+
             if self._last_hand_seen_at is None:
                 return output
 
-            missing_for = now - self._last_hand_seen_at
+            missing_for = (
+                now - self._last_hand_seen_at
+            )
 
-            if missing_for <= self.tracking_loss_grace_seconds:
+            if (
+                missing_for
+                <= self.tracking_loss_grace_seconds
+            ):
                 self._tracking_was_lost = True
                 return output
 
             self._reset_tracking_state()
+
             self._last_hand_seen_at = None
             self._tracking_was_lost = True
+
             return output
 
         # --------------------------------------------------
@@ -861,110 +888,180 @@ class HandGestureWorker(QThread):
         # --------------------------------------------------
 
         if self._tracking_was_lost:
+
             self._reset_tracking_state()
+
             self._tracking_was_lost = False
 
         self._last_hand_seen_at = now
 
         # --------------------------------------------------
-        # TWO HANDS: EXPLODED VIEW
+        # CLASSIFY THE INTENDED MODE
         # --------------------------------------------------
 
         if hand_count >= 2:
-            self._palm_openness_filter = None
-            self._process_explosion(hands[:2], output)
-            return output
 
-        hand = hands[0]
+            desired_mode = "two_hand_explosion"
+
+        else:
+
+            hand = hands[0]
+
+            if self.is_index_pointing(hand):
+
+                desired_mode = "rotation"
+
+            elif self.is_pinch_control(hand):
+
+                desired_mode = "zoom"
+
+            else:
+
+                desired_mode = "single_hand_openness"
 
         # --------------------------------------------------
-        # ONE HAND: INDEX-ONLY ROTATION
+        # TEMPORAL MODE CONFIRMATION
         # --------------------------------------------------
 
-        if self.is_index_pointing(hand):
-            self._palm_openness_filter = None
-            self._previous_zoom_ratio = None
+        if desired_mode != self._active_mode:
 
+            if desired_mode == self._candidate_mode:
+
+                self._candidate_mode_frames += 1
+
+            else:
+
+                self._candidate_mode = desired_mode
+                self._candidate_mode_frames = 1
+
+            # Do not execute the previous or new action while
+            # the system is uncertain about the transition.
             if (
-                self._active_mode != "rotation"
-                or self._rotation_x_filter is None
-                or self._rotation_y_filter is None
+                self._candidate_mode_frames
+                < self.mode_confirmation_frames
             ):
-                self._rotation_x_filter = OneEuroFilter()
-                self._rotation_y_filter = OneEuroFilter()
-                self._active_mode = "rotation"
-
-                self.previous_index = (
-                    float(hand[8].x),
-                    float(hand[8].y),
-                )
-
                 return output
 
-            now = time.monotonic()
+            # --------------------------------------------------
+            # CONFIRMED MODE TRANSITION
+            # --------------------------------------------------
 
-            raw_x = float(hand[8].x)
-            raw_y = float(hand[8].y)
+            self._active_mode = desired_mode
 
-            filtered_x = self._rotation_x_filter.filter(
-                raw_x, now
+            self._candidate_mode = None
+            self._candidate_mode_frames = 0
+
+            # Every new mode starts with fresh references.
+            self._reset_rotation()
+
+            self._previous_zoom_ratio = None
+
+            self._palm_openness_filter = None
+            self._smoothed_explosion = None
+
+        else:
+
+            self._candidate_mode = None
+            self._candidate_mode_frames = 0
+
+        # --------------------------------------------------
+        # ROTATION
+        # --------------------------------------------------
+
+        if self._active_mode == "rotation":
+
+            hand = hands[0]
+
+            if (
+                self._rotation_x_filter is None
+                or self._rotation_y_filter is None
+            ):
+
+                self._rotation_x_filter = OneEuroFilter(
+                    min_cutoff=1.2,
+                    beta=0.035,
+                    derivative_cutoff=1.0,
+                )
+
+                self._rotation_y_filter = OneEuroFilter(
+                    min_cutoff=1.2,
+                    beta=0.035,
+                    derivative_cutoff=1.0,
+                )
+
+            finger_x = self._rotation_x_filter.filter(
+                float(hand[8].x),
+                now,
             )
 
-            filtered_y = self._rotation_y_filter.filter(
-                raw_y, now
+            finger_y = self._rotation_y_filter.filter(
+                float(hand[8].y),
+                now,
             )
 
-            output["rotation_active"] = True
-            output["finger_x"] = filtered_x
-            output["finger_y"] = filtered_y
             output["mode"] = "rotation"
+            output["rotation_active"] = True
+
+            output["finger_x"] = finger_x
+            output["finger_y"] = finger_y
 
             return output
 
         # --------------------------------------------------
-        # ONE HAND: THUMB-INDEX PINCH ZOOM
+        # ZOOM
         # --------------------------------------------------
 
-        if self.is_pinch_control(hand):
-            self._palm_openness_filter = None
+        if self._active_mode == "zoom":
+
+            hand = hands[0]
 
             ratio = self.pinch_ratio(hand)
 
+            output["mode"] = "zoom"
             output["zoom_active"] = True
+
             output["zoom_ratio"] = max(
                 0.0,
                 min(self.zoom_max_ratio, ratio),
             )
-            output["mode"] = "zoom"
-
-            self._active_mode = "zoom"
-            self._reset_rotation()
 
             return output
 
         # --------------------------------------------------
-        # ONE HAND: CONTINUOUS PALM-OPENNESS EXPLOSION
+        # SINGLE-HAND EXPLOSION
         # --------------------------------------------------
 
-        self._reset_rotation()
-        self._previous_zoom_ratio = None
+        if self._active_mode == "single_hand_openness":
 
-        if self._active_mode != "single_hand_openness":
-            self._palm_openness_filter = None
+            hand = hands[0]
 
-        filtered_openness = self.filtered_palm_openness(hand)
+            openness = self.filtered_palm_openness(
+                hand
+            )
 
-        output["explosion"] = max(
-            0.0,
-            min(1.0, filtered_openness),
-        )
+            output["mode"] = "single_hand_openness"
 
-        output["mode"] = "single_hand_openness"
-        self._active_mode = "single_hand_openness"
+            output["explosion"] = max(
+                0.0,
+                min(1.0, openness),
+            )
+
+            return output
+
+        # --------------------------------------------------
+        # TWO-HAND EXPLOSION
+        # --------------------------------------------------
+
+        if self._active_mode == "two_hand_explosion":
+
+            self._process_explosion(
+                hands[:2],
+                output,
+            )
+
+            return output
 
         return output
-
-
 
     # ======================================================
     # LANDMARK VISUALIZATION
