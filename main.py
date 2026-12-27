@@ -3,7 +3,7 @@ import logging
 import math
 import sys
 from pathlib import Path
-
+from PySide6.QtCore import Qt
 from src.engine import Engine
 from src.engine_cycle import EngineCycle
 from src.health_monitor import HealthMonitor
@@ -929,6 +929,10 @@ def launch_application():
     QSurfaceFormat.setDefaultFormat(surface_format)
 
     app = QApplication(sys.argv)
+
+    from src.error_handler import install_global_exception_handlers
+
+    install_global_exception_handlers()
     app.setApplicationName(
         "Aircraft Engine Health Monitoring System"
     )

@@ -1,5 +1,5 @@
 
-from PySide6.QtCore import Qt, QTimer, QThread, Signal
+from PySide6.QtCore import Qt, QTimer, QThread, Signal, QObject
 from PySide6.QtWidgets import (
     QMainWindow,
     QVBoxLayout,
@@ -128,6 +128,20 @@ class MainWindow(QMainWindow):
 
     def __init__(self):
         super().__init__()
+
+        self._error_notification_bridge = ErrorNotificationBridge(self)
+
+        self._error_notification_bridge.notification_requested.connect(
+            self._show_notification
+        )
+
+        from src.error_handler import get_error_handler
+
+        self._error_handler = get_error_handler()
+
+        self._error_handler.set_notification_callback(
+            self._error_notification_bridge.notification_requested.emit
+        )
 
         self.setWindowFlags(
             self.windowFlags()
