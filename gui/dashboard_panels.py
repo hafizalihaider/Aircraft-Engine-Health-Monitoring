@@ -794,8 +794,6 @@ class SensorTrendWidget(QWidget):
         self.setAttribute(
             Qt.WidgetAttribute.WA_AcceptTouchEvents, True
         )
-        self.grabGesture(Qt.GestureType.PinchGesture)
-        self.grabGesture(Qt.GestureType.TapGesture)
 
         self.animation_timer = QTimer(self)
         self.animation_timer.setInterval(16)
@@ -1468,44 +1466,6 @@ class SensorTrendWidget(QWidget):
 
         if new_high > new_low:
             self.rangeZoomRequested.emit(new_low, new_high)
-
-    def event(self, event):
-        if event.type() == QEvent.Type.Gesture:
-            pinch = event.gesture(Qt.GestureType.PinchGesture)
-            tap = event.gesture(Qt.GestureType.TapGesture)
-            handled = False
-
-            if pinch is not None:
-                if pinch.state() == Qt.GestureState.GestureStarted:
-                    self._pinch_last_scale = 1.0
-
-                total_scale = max(
-                    1e-6, float(pinch.totalScaleFactor())
-                )
-                factor = (
-                    total_scale
-                    / max(1e-6, self._pinch_last_scale)
-                )
-                self._pinch_last_scale = total_scale
-
-                center = pinch.centerPoint()
-                self._zoom_at(center.x(), factor)
-
-                if pinch.state() == Qt.GestureState.GestureFinished:
-                    self._pinch_last_scale = 1.0
-
-                event.accept(pinch)
-                handled = True
-
-            if tap is not None:
-                self._set_hover_at(tap.position())
-                event.accept(tap)
-                handled = True
-
-            if handled:
-                return True
-
-        return super().event(event)
 
     def mouseMoveEvent(self, event):
         if (
