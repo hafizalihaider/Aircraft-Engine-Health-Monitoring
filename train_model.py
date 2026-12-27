@@ -3,12 +3,18 @@
 Train all registered RUL models on each CMAPSS training subset.
 
 Candidate artifacts:
-    models/linear_regression/FD001.joblib
-    models/random_forest/FD001.joblib
-    models/svr/FD001.joblib
-    models/xgboost/FD001.joblib
+    models/
+        linear_regression/
+            FD001_linear_regression.joblib
+            FD002_linear_regression.joblib
+            FD003_linear_regression.joblib
+            FD004_linear_regression.joblib
+        random_forest/
+            FD001_random_forest.joblib
+            ...
 
-Each algorithm has its own directory.
+Each algorithm has its own directory. Each candidate filename
+identifies both its dataset subset and algorithm.
 
 Run:
     python train_model.py
@@ -107,11 +113,11 @@ def discover_models():
 
 
 # ============================================================
-# MODEL NAMING
+# MODEL NAMING AND PATHS
 # ============================================================
 
 def model_slug(name):
-    """Convert an algorithm name into a safe directory name."""
+    """Convert an algorithm name into a safe filename/directory slug."""
 
     slug = re.sub(
         r"[^a-z0-9]+",
@@ -133,17 +139,23 @@ def get_model_directory(model_name):
     return MODEL_DIR / model_slug(model_name)
 
 
-def get_candidate_path(model_name, subset):
-    """Return the candidate artifact path."""
+def get_candidate_filename(model_name, subset):
+    """Return a candidate filename containing both identifiers."""
 
     if subset not in EXPECTED_SUBSETS:
         raise ValueError(
             f"Unsupported dataset subset: {subset}"
         )
 
+    return f"{subset}_{model_slug(model_name)}.joblib"
+
+
+def get_candidate_path(model_name, subset):
+    """Return the complete candidate artifact path."""
+
     return (
         get_model_directory(model_name)
-        / f"{subset}.joblib"
+        / get_candidate_filename(model_name, subset)
     )
 
 
@@ -229,18 +241,22 @@ def load_training_data(path, subset):
             f"{subset} contains duplicate engine-cycle records."
         )
 
-    engine_groups = dataframe.groupby("unit_id")
-
-    cycle_differences = engine_groups["cycle"].apply(
-        lambda values: values.sort_values().diff().dropna()
+    cycle_differences = (
+        dataframe.groupby("unit_id")["cycle"]
+        .apply(
+            lambda values: (
+                values.sort_values()
+                .diff()
+                .dropna()
+            )
+        )
     )
 
-    if (
-        cycle_differences != 1
-    ).any():
-        raise ValueError(
-            f"{subset} contains non-consecutive engine cycles."
-        )
+    if not cycle_differences.empty:
+        if (cycle_differences != 1).any():
+            raise ValueError(
+                f"{subset} contains non-consecutive engine cycles."
+            )
 
     maximum_cycles = (
         dataframe.groupby("unit_id")["cycle"]
@@ -351,8 +367,8 @@ def save_predictor(predictor, destination):
     """
     Save a predictor atomically and verify deserialization.
 
-    Temporary files are created in the destination directory,
-    ensuring the final replacement is on the same filesystem.
+    The temporary file is created in the destination directory,
+    keeping the final replacement on the same filesystem.
     """
 
     destination = Path(destination)
@@ -481,7 +497,9 @@ def train_registered_models():
     print("\nRegistered algorithms:")
 
     for name in registry:
-        print(f"  - {name} -> {model_slug(name)}/")
+        print(
+            f"  - {name} -> {model_slug(name)}/"
+        )
 
     print("\nRequired datasets:")
 
@@ -525,7 +543,7 @@ def train_registered_models():
 
         for model_name, model_factory in registry.items():
             try:
-                artifact_path = train_one_model(
+                train_one_model(
                     model_name,
                     model_factory,
                     subset,
@@ -592,7 +610,9 @@ def train_registered_models():
             + details
         )
 
-    expected_count = len(registry) * len(EXPECTED_SUBSETS)
+    expected_count = (
+        len(registry) * len(EXPECTED_SUBSETS)
+    )
 
     if total_saved != expected_count:
         raise RuntimeError(

@@ -1,17 +1,26 @@
 
 """
-Verify all trained candidate models and selected final models.
+Verify all candidate models and selected final models.
 
 Candidate artifacts:
-    models/linear_regression/FD001.joblib
-    models/random_forest/FD001.joblib
-    models/svr/FD001.joblib
-    models/xgboost/FD001.joblib
+    models/
+        linear_regression/
+            FD001_linear_regression.joblib
+            FD002_linear_regression.joblib
+        random_forest/
+            FD001_random_forest.joblib
+            FD002_random_forest.joblib
+        svr/
+            FD001_svr.joblib
+        xgboost/
+            FD001_xgboost.joblib
 
 Selected artifacts:
-    models/FD001_random_forest.joblib
-    models/FD002_xgboost.joblib
-    ...
+    models/
+        FD001_random_forest.joblib
+        FD002_xgboost.joblib
+        FD003_svr.joblib
+        FD004_linear_regression.joblib
 
 Run:
     python verify_model.py
@@ -34,6 +43,7 @@ from train_model import (
     MODEL_DIR,
     discover_models,
     get_candidate_path,
+    get_model_directory,
     model_slug,
 )
 
@@ -125,35 +135,48 @@ def validate_model_artifact(path):
 
 def discover_candidate_artifacts(registry):
     """
-    Discover candidates only inside registered algorithm folders.
+    Discover candidate artifacts using the exact expected paths.
 
-    Root-level selected artifacts are not included.
+    Expected candidate filename:
+        FD001_random_forest.joblib
+
+    Expected candidate directory:
+        models/random_forest/
     """
 
     artifacts = {}
+    unexpected = []
 
     for model_name in registry:
         slug = model_slug(model_name)
-        algorithm_directory = MODEL_DIR / slug
+        algorithm_directory = get_model_directory(model_name)
+
+        artifacts[model_name] = {}
 
         if not algorithm_directory.is_dir():
-            artifacts[model_name] = {}
-
             continue
 
-        subset_artifacts = {}
+        expected_paths = {
+            subset: get_candidate_path(model_name, subset)
+            for subset in EXPECTED_SUBSETS
+        }
 
+        expected_names = {
+            path.name
+            for path in expected_paths.values()
+        }
+
+        # Detect incorrectly named or obsolete model files.
         for path in algorithm_directory.glob("*.joblib"):
-            if path.stem not in EXPECTED_SUBSETS:
-                raise ValueError(
-                    f"Unexpected candidate artifact name: {path}"
-                )
+            if path.name not in expected_names:
+                unexpected.append(path)
 
-            subset_artifacts[path.stem] = path
+        # Register only exact expected paths.
+        for subset, path in expected_paths.items():
+            if path.is_file():
+                artifacts[model_name][subset] = path
 
-        artifacts[model_name] = subset_artifacts
-
-    return artifacts
+    return artifacts, unexpected
 
 
 # ============================================================
@@ -167,7 +190,7 @@ def verify_candidate_models(registry):
     print("CANDIDATE MODEL VERIFICATION")
     print("=" * 72)
 
-    artifacts = discover_candidate_artifacts(
+    artifacts, unexpected = discover_candidate_artifacts(
         registry
     )
 
@@ -176,18 +199,26 @@ def verify_candidate_models(registry):
     missing = 0
 
     for model_name in registry:
-        print(f"\nAlgorithm: {model_name}")
+        slug = model_slug(model_name)
+
+        print(
+            f"\nAlgorithm: {model_name} ({slug})"
+        )
 
         subset_artifacts = artifacts[model_name]
 
         for subset in EXPECTED_SUBSETS:
             path = subset_artifacts.get(subset)
 
+            expected_filename = (
+                f"{subset}_{slug}.joblib"
+            )
+
             if path is None:
                 missing += 1
 
                 print(
-                    f"  [MISSING] {subset}"
+                    f"  [MISSING] {expected_filename}"
                 )
 
                 continue
@@ -198,21 +229,34 @@ def verify_candidate_models(registry):
                 verified += 1
 
                 print(
-                    f"  [VERIFIED] {subset}.joblib"
+                    f"  [VERIFIED] {expected_filename}"
                 )
 
             except Exception as exc:
                 failed += 1
 
                 print(
-                    f"  [FAILED] {path}: "
+                    f"  [FAILED] {expected_filename}: "
                     f"{type(exc).__name__}: {exc}"
                 )
+
+    for path in unexpected:
+        failed += 1
+
+        print(
+            f"\n[UNEXPECTED] {path.relative_to(MODEL_DIR)}"
+        )
+
+        print(
+            "  Candidate filename must include both "
+            "dataset ID and algorithm name."
+        )
 
     return {
         "verified": verified,
         "failed": failed,
         "missing": missing,
+        "unexpected": len(unexpected),
     }
 
 
@@ -226,6 +270,8 @@ def discover_selected_artifacts():
 
     Expected filename:
         FD001_random_forest.joblib
+
+    Candidate files inside algorithm subdirectories are excluded.
     """
 
     selected = {
@@ -384,13 +430,16 @@ def main():
 
     print("\nCandidate models:")
     print(
-        f"  Verified: {candidate_results['verified']}"
+        f"  Verified:   {candidate_results['verified']}"
     )
     print(
-        f"  Failed:   {candidate_results['failed']}"
+        f"  Failed:     {candidate_results['failed']}"
     )
     print(
-        f"  Missing:  {candidate_results['missing']}"
+        f"  Missing:    {candidate_results['missing']}"
+    )
+    print(
+        f"  Unexpected: {candidate_results['unexpected']}"
     )
 
     print("\nSelected models:")
@@ -407,14 +456,19 @@ def main():
         f"  Duplicate: {selected_results['duplicate']}"
     )
 
+    expected_candidate_count = (
+        len(registry) * len(EXPECTED_SUBSETS)
+    )
+
     all_checks_passed = (
         candidate_results["failed"] == 0
         and candidate_results["missing"] == 0
+        and candidate_results["unexpected"] == 0
         and selected_results["failed"] == 0
         and selected_results["missing"] == 0
         and selected_results["duplicate"] == 0
         and candidate_results["verified"]
-        == len(registry) * len(EXPECTED_SUBSETS)
+        == expected_candidate_count
         and selected_results["verified"]
         == len(EXPECTED_SUBSETS)
     )
@@ -422,12 +476,24 @@ def main():
     print("\n" + "-" * 72)
 
     if all_checks_passed:
-        print("[SUCCESS] All candidate and selected models verified.")
-        print(f"Model directory: {MODEL_DIR}")
+        print(
+            "[SUCCESS] All candidate and selected models verified."
+        )
+
+        print(
+            f"Model directory: {MODEL_DIR}"
+        )
+
         return True
 
-    print("[FAILURE] Model artifact verification is incomplete.")
-    print("Run train_model.py and compare_model.py as required.")
+    print(
+        "[FAILURE] Model artifact verification is incomplete."
+    )
+
+    print(
+        "Run train_model.py and compare_model.py as required."
+    )
+
     return False
 
 
