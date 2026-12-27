@@ -4712,19 +4712,37 @@ class PredictionHistoryPanel(QWidget):
 
 
     def _handle_export_format_selected(self, selected_format):
-        """Dispatch the selected format to its existing exporter."""
+        """Dispatch only to exporters that actually exist."""
 
         exporters = {
-            "csv": self.export_csv,
-            "excel": self.export_excel,
-            "pdf": self.export_pdf,
-            "json": self.export_json,
+            "csv": "export_csv",
+            "excel": "export_excel",
+            "json": "export_json",
         }
 
-        exporter = exporters.get(selected_format)
+        method_name = exporters.get(selected_format)
 
-        if exporter is not None:
-            QTimer.singleShot(0, exporter)
+        if method_name is None:
+            self.export_notification_requested.emit(
+                "Export Unavailable",
+                f"The selected export format is not supported: "
+                f"{selected_format}.",
+                "error",
+            )
+            return
+
+        exporter = getattr(self, method_name, None)
+
+        if not callable(exporter):
+            self.export_notification_requested.emit(
+                "Export Unavailable",
+                f"The {selected_format.upper()} exporter "
+                "is not implemented.",
+                "error",
+            )
+            return
+
+        QTimer.singleShot(0, exporter)
 
     def _get_export_path(
         self, title, filename, file_filter, extension
@@ -4978,7 +4996,7 @@ class PredictionHistoryPanel(QWidget):
 
 
     def import_records(self):
-        """Import prediction history from CSV, Excel, JSON."""
+        """Import prediction history from CSV, Excel, or JSON."""
 
         path, _ = QFileDialog.getOpenFileName(
             self,
@@ -5042,53 +5060,85 @@ class PredictionHistoryPanel(QWidget):
                 if isinstance(data, dict):
                     rows = data.get("records")
 
-                    if rows is None:
-                        raise ValueError(
-                            "The JSON file does not contain a 'records' collection."
-                        )
-
                 elif isinstance(data, list):
                     rows = data
 
                 else:
-                    raise ValueError(
-                        "The JSON file must contain a records list."
-                    )
+                    rows = None
 
                 if not isinstance(rows, list) or not rows:
                     raise ValueError(
-                        "The JSON file contains no prediction records."
+                        "The JSON file must contain a non-empty "
+                        "'records' list."
                     )
 
-                if not all(isinstance(record, dict) for record in rows):
+                if not all(
+                    isinstance(record, dict)
+                    for record in rows
+                ):
                     raise ValueError(
                         "Every JSON prediction record must be an object."
                     )
 
                 headers = list(rows[0].keys())
 
-                normalized_headers = {
+                if not headers:
+                    raise ValueError(
+                        "The JSON prediction records contain no fields."
+                    )
+
+                normalized_headers = [
                     self._normalize_import_header(header)
                     for header in headers
-                }
+                ]
 
-                self._map_import_headers(headers)
-
-                if any(
-                    self._normalize_import_header(header)
-                    not in normalized_headers
-                    for header in headers
+                if (
+                    len(set(normalized_headers))
+                    != len(normalized_headers)
                 ):
                     raise ValueError(
-                        "The JSON file contains inconsistent record fields."
+                        "The JSON file contains duplicate fields "
+                        "after header normalization."
                     )
+
+                # Validate required prediction-history columns.
+                self._map_import_headers(headers)
+
+                expected_fields = set(normalized_headers)
 
                 json_rows = [headers]
 
-                for record in rows:
+                for record_number, record in enumerate(
+                    rows,
+                    start=1,
+                ):
+                    normalized_record = {}
+
+                    for key, value in record.items():
+                        normalized_key = (
+                            self._normalize_import_header(key)
+                        )
+
+                        if normalized_key in normalized_record:
+                            raise ValueError(
+                                f"JSON record {record_number} "
+                                "contains duplicate normalized fields."
+                            )
+
+                        normalized_record[normalized_key] = value
+
+                    actual_fields = set(normalized_record)
+
+                    if actual_fields != expected_fields:
+                        raise ValueError(
+                            f"JSON record {record_number} has "
+                            "inconsistent fields. Every record must "
+                            "contain the same fields."
+                        )
+
                     json_rows.append([
-                        record.get(header)
-                        for header in headers
+                        normalized_record[normalized]
+                        for normalized in normalized_headers
                     ])
 
                 records = self._records_from_rows(json_rows)
@@ -5096,7 +5146,7 @@ class PredictionHistoryPanel(QWidget):
             else:
                 raise ValueError(
                     "Unsupported file format. "
-                    "Choose CSV, XLSX, JSON."
+                    "Choose CSV, XLSX, or JSON."
                 )
 
             self.import_records_requested.emit(records)
@@ -5114,7 +5164,6 @@ class PredictionHistoryPanel(QWidget):
                 str(error),
                 "error",
             )
-
 
     # ---------------------------------------------------------
     # CSV EXPORT
@@ -5363,8 +5412,9 @@ class PredictionHistoryPanel(QWidget):
     # JSON EXPORT
     # ---------------------------------------------------------
 
-
     def export_json(self):
+        """Export filtered prediction history, including snapshots."""
+
         records = [
             record
             for record in self.filtered_records
@@ -5391,11 +5441,35 @@ class PredictionHistoryPanel(QWidget):
             for record in records:
                 snapshot = None
 
-                if len(record) >= 9 and record[8]:
-                    try:
-                        snapshot = json.loads(record[8])
-                    except (TypeError, ValueError, json.JSONDecodeError):
-                        snapshot = None
+                if len(record) >= 9 and record[8] not in (
+                    None,
+                    "",
+                ):
+                    raw_snapshot = record[8]
+
+                    if isinstance(raw_snapshot, str):
+                        try:
+                            snapshot = json.loads(raw_snapshot)
+                        except json.JSONDecodeError as error:
+                            raise ValueError(
+                                f"Record ID {record[0]} contains "
+                                "invalid stored snapshot JSON."
+                            ) from error
+
+                    elif isinstance(raw_snapshot, dict):
+                        snapshot = raw_snapshot
+
+                    else:
+                        raise ValueError(
+                            f"Record ID {record[0]} contains "
+                            "an unsupported snapshot data type."
+                        )
+
+                    if not isinstance(snapshot, dict):
+                        raise ValueError(
+                            f"Record ID {record[0]} has a snapshot "
+                            "that is not a JSON object."
+                        )
 
                 exported_records.append({
                     "Record ID": record[0],
@@ -5410,8 +5484,11 @@ class PredictionHistoryPanel(QWidget):
                 })
 
             export_data = {
-                "report": "Aircraft Engine Health Monitoring System",
+                "report": (
+                    "Aircraft Engine Health Monitoring System"
+                ),
                 "export_type": "Prediction History",
+                "schema_version": 1,
                 "generated_at": datetime.now().isoformat(
                     timespec="seconds"
                 ),
@@ -5419,7 +5496,11 @@ class PredictionHistoryPanel(QWidget):
                 "records": exported_records,
             }
 
-            with open(path, "w", encoding="utf-8") as file:
+            with open(
+                path,
+                "w",
+                encoding="utf-8",
+            ) as file:
                 json.dump(
                     export_data,
                     file,

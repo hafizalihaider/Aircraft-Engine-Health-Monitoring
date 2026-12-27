@@ -129,44 +129,58 @@ class RotaryCyclePanel(GlassPanel):
 
         self.apply_button.setStyleSheet("""
             QPushButton {
-                color: #071522;
-                background: #69D9FF;
-                border: none;
-                border-radius: 6px;
+                color: #69D9FF;
+                background-color: rgba(12, 38, 62, 105);
+                border: 1px solid rgba(105, 217, 255, 170);
+                border-radius: 7px;
                 font-size: 9px;
                 font-weight: 800;
                 padding: 3px;
             }
 
             QPushButton:hover {
-                background: #A0E9FF;
+                color: #FFFFFF;
+                background-color: rgba(35, 85, 115, 190);
+                border: 1px solid #69D9FF;
+            }
+
+            QPushButton:pressed {
+                background-color: rgba(20, 60, 88, 210);
+                border: 1px solid #69D9FF;
             }
 
             QPushButton:disabled {
-                color: #718493;
-                background: #263B4D;
+                color: rgba(170, 190, 205, 120);
+                background-color: rgba(12, 25, 40, 65);
+                border: 1px solid rgba(130, 155, 175, 65);
             }
         """)
 
         self.cancel_button.setStyleSheet("""
             QPushButton {
                 color: #DCEAF5;
-                background: rgba(110, 135, 155, 55);
-                border: 1px solid rgba(160, 190, 210, 65);
-                border-radius: 6px;
+                background-color: rgba(12, 38, 62, 105);
+                border: 1px solid rgba(160, 190, 210, 90);
+                border-radius: 7px;
                 font-size: 9px;
                 font-weight: 800;
                 padding: 3px;
             }
 
             QPushButton:hover {
-                background: rgba(130, 160, 185, 100);
+                color: #FFFFFF;
+                background-color: rgba(70, 100, 125, 150);
+                border: 1px solid rgba(190, 220, 240, 160);
+            }
+
+            QPushButton:pressed {
+                background-color: rgba(35, 60, 80, 190);
             }
 
             QPushButton:disabled {
-                color: #718493;
-                background: rgba(60, 75, 90, 35);
-                border: 1px solid rgba(100, 120, 140, 30);
+                color: rgba(170, 190, 205, 120);
+                background-color: rgba(12, 25, 40, 65);
+                border: 1px solid rgba(130, 155, 175, 65);
             }
         """)
 
