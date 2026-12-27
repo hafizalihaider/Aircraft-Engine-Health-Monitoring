@@ -14,6 +14,7 @@ from PySide6.QtWidgets import (
 )
 import ctypes
 from ctypes import wintypes
+from gui.engine_3d_panel import Engine3DPanel
 from gui.background import BackgroundWidget
 from gui.header_panel import HeaderPanel
 from gui.engine_cycle_panel import EngineCyclePanel
@@ -960,7 +961,8 @@ class MainWindow(QMainWindow):
         )
 
         self.selection_panel.analyze_requested.connect(
-            self.analyze_engine
+            self.analyze_engine,
+            Qt.ConnectionType.UniqueConnection
         )
 
         # The former Reset button now performs a complete refresh.

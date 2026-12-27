@@ -1320,7 +1320,8 @@ class EngineSelectionPanel(GlassPanel):
             self._on_engine_changed
         )
         self.analyze_button.clicked.connect(
-            self.request_analysis
+            self.request_analysis,
+            Qt.ConnectionType.UniqueConnection
         )
         self.reset_button.clicked.connect(
             self.reset_requested.emit
