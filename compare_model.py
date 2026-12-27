@@ -252,18 +252,28 @@ def load_candidate_model(path):
 
     identity = predictor.get_model_identity()
 
-    if not identity:
+    if not isinstance(identity, dict):
         raise ValueError(
-            f"Model identity metadata missing: {path}"
+            f"Model identity metadata missing or invalid: {path}"
         )
 
-    if identity["slug"] != model_slug(identity["name"]):
+    model_name = identity.get("name")
+    algorithm_slug = identity.get("slug")
+
+    if (
+        not isinstance(model_name, str)
+        or not model_name.strip()
+        or not isinstance(algorithm_slug, str)
+        or not algorithm_slug.strip()
+    ):
+        raise ValueError(
+            f"Incomplete model identity metadata: {path}"
+        )
+
+    if algorithm_slug != model_slug(model_name):
         raise ValueError(
             f"Invalid model identity metadata: {path}"
         )
-
-    return predictor
-
 
 # ============================================================
 # EVALUATE ONE CANDIDATE
@@ -274,8 +284,9 @@ def evaluate_candidate(
     subset,
     X_validation,
     y_validation,
+    validation_groups,
 ):
-    """Evaluate one candidate and return its metrics."""
+    """Evaluate a candidate using equal-weight engine metrics."""
 
     candidate_path = get_candidate_path(
         model_name,
@@ -285,6 +296,20 @@ def evaluate_candidate(
     predictor = load_candidate_model(
         candidate_path
     )
+
+    identity = predictor.get_model_identity()
+    expected_slug = model_slug(model_name)
+
+    if (
+        identity["name"] != model_name
+        or identity["slug"] != expected_slug
+    ):
+        raise ValueError(
+            f"Candidate identity mismatch for {candidate_path}. "
+            f"Expected '{model_name}' ({expected_slug}), "
+            f"received '{identity['name']}' "
+            f"({identity['slug']})."
+        )
 
     predictions = np.asarray(
         predictor.predict(X_validation),
@@ -301,26 +326,58 @@ def evaluate_candidate(
             "Candidate returned non-finite predictions."
         )
 
-    mae = mean_absolute_error(
-        y_validation,
-        predictions,
+    evaluation = pd.DataFrame({
+        "actual": np.asarray(y_validation, dtype=float),
+        "predicted": predictions,
+        "unit_id": np.asarray(validation_groups),
+    })
+
+    evaluation["absolute_error"] = (
+        evaluation["actual"] - evaluation["predicted"]
+    ).abs()
+
+    evaluation["squared_error"] = (
+        evaluation["actual"] - evaluation["predicted"]
+    ) ** 2
+
+    per_engine = evaluation.groupby("unit_id").agg(
+        mae=("absolute_error", "mean"),
+        mse=("squared_error", "mean"),
     )
 
-    rmse = np.sqrt(
-        mean_squared_error(
+    per_engine["rmse"] = np.sqrt(per_engine["mse"])
+
+    # Every validation engine contributes equally.
+    macro_mae = float(per_engine["mae"].mean())
+    macro_rmse = float(per_engine["rmse"].mean())
+
+    # Retain pooled metrics for supplementary reporting.
+    pooled_mae = float(
+        mean_absolute_error(
             y_validation,
             predictions,
         )
     )
 
+    pooled_rmse = float(
+        np.sqrt(
+            mean_squared_error(
+                y_validation,
+                predictions,
+            )
+        )
+    )
+
     return {
         "model_name": model_name,
-        "slug": model_slug(model_name),
-        "mae": float(mae),
-        "rmse": float(rmse),
+        "slug": expected_slug,
+        "mae": macro_mae,
+        "rmse": macro_rmse,
+        "pooled_mae": pooled_mae,
+        "pooled_rmse": pooled_rmse,
+        "engine_count": len(per_engine),
         "candidate_path": candidate_path,
     }
-
 
 # ============================================================
 # SELECT THE BEST MODEL
@@ -516,6 +573,7 @@ def compare_subset(
                 subset,
                 X_validation,
                 y_validation,
+                dataframe.loc[X_validation.index, "unit_id"],
             )
 
             results.append(result)

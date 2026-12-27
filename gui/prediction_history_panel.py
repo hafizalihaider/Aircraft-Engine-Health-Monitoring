@@ -5490,6 +5490,11 @@ class PredictionHistoryPanel(QWidget):
                     "Predicted RUL": record[4],
                     "Health Status": record[5],
                     "Recommendation": record[6],
+                    "Model": (
+                        snapshot.get("model_name", "Unknown")
+                        if isinstance(snapshot, dict)
+                        else "Unknown"
+                    ),
                     "Created At": record[7],
                     "Snapshot": snapshot,
                 })

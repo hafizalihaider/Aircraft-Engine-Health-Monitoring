@@ -370,6 +370,63 @@ def validate_predictor(predictor):
 
     return predictor
 
+def validate_artifact_destination(predictor, destination):
+    """Ensure artifact identity matches its destination path."""
+
+    destination = Path(destination).resolve()
+    model_root = MODEL_DIR.resolve()
+
+    try:
+        relative_path = destination.relative_to(model_root)
+    except ValueError as error:
+        raise ValueError(
+            f"Artifact destination must be inside {model_root}."
+        ) from error
+
+    identity = predictor.get_model_identity()
+
+    if not identity:
+        raise ValueError(
+            "Cannot validate destination without model identity."
+        )
+
+    model_name = identity["name"]
+    algorithm_slug = model_slug(model_name)
+
+    if len(relative_path.parts) == 1:
+        # Selected artifact at models/ root.
+        filename = relative_path.name
+
+    elif len(relative_path.parts) == 2:
+        # Candidate artifact inside models/<algorithm_slug>/.
+        directory_slug = relative_path.parts[0]
+
+        if directory_slug != algorithm_slug:
+            raise ValueError(
+                f"Model directory mismatch. Expected "
+                f"'{algorithm_slug}', received '{directory_slug}'."
+            )
+
+        filename = relative_path.name
+
+    else:
+        raise ValueError(
+            f"Invalid model artifact directory structure: "
+            f"{relative_path}"
+        )
+
+    expected_names = {
+        f"{subset}_{algorithm_slug}.joblib"
+        for subset in EXPECTED_SUBSETS
+    }
+
+    if filename not in expected_names:
+        raise ValueError(
+            f"Artifact filename mismatch. Expected one of "
+            f"{sorted(expected_names)}, received '{filename}'."
+        )
+
+    return destination
 
 # ============================================================
 # ARTIFACT SAVING
@@ -383,9 +440,12 @@ def save_predictor(predictor, destination):
     keeping the final replacement on the same filesystem.
     """
 
-    destination = Path(destination)
-
     validate_predictor(predictor)
+
+    destination = validate_artifact_destination(
+        predictor,
+        destination,
+    )
 
     destination.parent.mkdir(
         parents=True,
