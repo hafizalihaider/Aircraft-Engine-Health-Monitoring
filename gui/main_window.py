@@ -162,6 +162,9 @@ class MainWindow(QMainWindow):
         self.current_unit_id = None
         self.current_result = None
 
+        # Last prediction explicitly applied by the user.
+        self.applied_result = None
+
         # -----------------------------------------------------
         # BUILD GUI BEFORE STARTING EXPENSIVE CHECKS
         # -----------------------------------------------------
@@ -914,6 +917,14 @@ class MainWindow(QMainWindow):
             self.change_engine_cycle
         )
 
+        self.rotary_cycle_panel.apply_requested.connect(
+            self.apply_engine_cycle
+        )
+
+        self.rotary_cycle_panel.cancel_requested.connect(
+            self.cancel_engine_cycle
+        )
+
         self.dashboard.message_logged.connect(
             self.console_panel.append_output
         )
@@ -1089,10 +1100,10 @@ class MainWindow(QMainWindow):
         engine_id_text,
     ):
         """
-        Run a prediction.
+        Generate an initial prediction without automatically
+        creating a history record.
 
-        A prediction failure is an operation-level error. It does
-        not overwrite the startup Analysis health indicator.
+        History is saved only when the user clicks Apply.
         """
 
         if (
@@ -1164,13 +1175,20 @@ class MainWindow(QMainWindow):
             result = predict_engine(
                 subset,
                 unit_id,
-                save=True,
+                save=False,
             )
 
             self.current_subset = subset
             self.current_unit_id = unit_id
 
+            self.applied_result = result
+
             self._apply_result(result)
+
+            self.rotary_cycle_panel.set_action_buttons_enabled(
+                True,
+                False,
+            )
 
             self.application_stack.setCurrentWidget(
                 self.dashboard_page
@@ -1178,35 +1196,9 @@ class MainWindow(QMainWindow):
 
             self.dashboard.log_message(
                 f"Analysis completed for {subset}, "
-                f"engine {unit_id}."
+                f"engine {unit_id}. "
+                "Select a cycle and click Apply to save it."
             )
-
-            record_id = result.get("record_id")
-            persistence_error = result.get(
-                "persistence_error"
-            )
-
-            if record_id is not None:
-                self.dashboard.log_message(
-                    f"Prediction record #{record_id} "
-                    "automatically saved to the database."
-                )
-                self.refresh_history()
-
-            elif persistence_error:
-                self.dashboard.log_message(
-                    "Prediction generated successfully, "
-                    f"but history could not be saved: {persistence_error}",
-                    "ERROR",
-                )
-
-                self._show_notification(
-                    "Prediction Not Saved",
-                    "The prediction was generated and displayed, "
-                    "but its history record could not be saved.\n\n"
-                    f"{persistence_error}",
-                    "warning",
-                )
 
         except Exception as error:
             self.dashboard.log_message(
@@ -1226,9 +1218,9 @@ class MainWindow(QMainWindow):
 
     def change_engine_cycle(self, cycle):
         """
-        Recalculate the current engine at a different cycle.
+        Preview the prediction for the selected engine cycle.
 
-        Cycle updates do not change global startup health.
+        Previewing never writes to prediction history.
         """
 
         if (
@@ -1249,19 +1241,34 @@ class MainWindow(QMainWindow):
 
             self._apply_result(result)
 
+            applied_cycle = (
+                self.applied_result.get("cycle")
+                if self.applied_result is not None
+                else None
+            )
+
+            has_pending_change = (
+                applied_cycle != int(cycle)
+            )
+
+            self.rotary_cycle_panel.set_action_buttons_enabled(
+                True,
+                has_pending_change,
+            )
+
             self.dashboard.log_message(
-                f"Updated engine {self.current_unit_id} "
-                f"to cycle {cycle}."
+                f"Previewing engine {self.current_unit_id} "
+                f"at cycle {cycle}."
             )
 
         except Exception as error:
             self.dashboard.log_message(
-                f"Cycle update failed: {error}",
+                f"Cycle preview failed: {error}",
                 "ERROR",
             )
 
             self._show_notification(
-                "Cycle Update Failed",
+                "Cycle Preview Failed",
                 str(error),
                 "error",
             )
@@ -1275,6 +1282,118 @@ class MainWindow(QMainWindow):
                 self.header.set_selected_cycle(
                     self.current_result.get("cycle")
                 )
+
+    # =========================================================
+    # APPLY SELECTED ENGINE CYCLE
+    # =========================================================
+
+    def apply_engine_cycle(self, cycle):
+        """
+        Save the currently selected cycle as a new history record.
+        """
+
+        if (
+            self.current_unit_id is None
+            or not self.current_subset
+            or self.current_result is None
+        ):
+            return
+
+        if int(cycle) != int(self.current_result["cycle"]):
+            return
+
+        try:
+            result = predict_engine(
+                self.current_subset,
+                self.current_unit_id,
+                selected_cycle=int(cycle),
+                save=True,
+            )
+
+            record_id = result.get("record_id")
+
+            if record_id is None:
+                persistence_error = result.get(
+                    "persistence_error"
+                )
+
+                raise RuntimeError(
+                    persistence_error
+                    or "The prediction could not be saved."
+                )
+
+            self.applied_result = result
+
+            self._apply_result(result)
+
+            self.rotary_cycle_panel.set_action_buttons_enabled(
+                True,
+                False,
+            )
+
+            self.refresh_history()
+
+            self.dashboard.log_message(
+                f"Prediction at cycle {cycle} "
+                f"saved successfully. Record ID: {record_id}."
+            )
+
+            self._show_notification(
+                "Prediction Saved",
+                f"Cycle {cycle} was successfully saved "
+                "to prediction history.",
+                "success",
+            )
+
+        except Exception as error:
+            self.dashboard.log_message(
+                f"Could not save cycle {cycle}: {error}",
+                "ERROR",
+            )
+
+            self._show_notification(
+                "Prediction Not Saved",
+                str(error),
+                "error",
+            )
+
+    # =========================================================
+    # CANCEL CYCLE PREVIEW
+    # =========================================================
+
+    def cancel_engine_cycle(self):
+        """
+        Discard the pending cycle selection and restore
+        the last applied prediction.
+        """
+
+        if self.applied_result is None:
+            return
+
+        try:
+            self._apply_result(self.applied_result)
+
+            self.rotary_cycle_panel.set_action_buttons_enabled(
+                True,
+                False,
+            )
+
+            self.dashboard.log_message(
+                f"Cycle selection cancelled. "
+                f"Restored cycle {self.applied_result['cycle']}."
+            )
+
+        except Exception as error:
+            self.dashboard.log_message(
+                f"Could not restore applied prediction: {error}",
+                "ERROR",
+            )
+
+            self._show_notification(
+                "Cancel Failed",
+                str(error),
+                "error",
+            )
 
     # =========================================================
     # LEGACY RESET HANDLER

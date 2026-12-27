@@ -22,6 +22,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QVBoxLayout,
     QHBoxLayout,
+    QPushButton,
 )
 
 from gui.custom_icons import svg_icon
@@ -30,6 +31,8 @@ from gui.glass_effect import GlassPanel
 
 class RotaryCyclePanel(GlassPanel):
     cycle_changed = Signal(int)
+    apply_requested = Signal(int)
+    cancel_requested = Signal()
 
     START_ANGLE = 225.0
     SWEEP_ANGLE = 270.0
@@ -110,6 +113,77 @@ class RotaryCyclePanel(GlassPanel):
         header.addWidget(heading_icon)
         header.addLayout(heading_layout, 1)
 
+        # APPLY / CANCEL CONTROLS
+        self.apply_button = QPushButton("Apply")
+        self.cancel_button = QPushButton("Cancel")
+
+        self.apply_button.setFixedSize(58, 25)
+        self.cancel_button.setFixedSize(58, 25)
+
+        self.apply_button.setCursor(
+            Qt.CursorShape.PointingHandCursor
+        )
+        self.cancel_button.setCursor(
+            Qt.CursorShape.PointingHandCursor
+        )
+
+        self.apply_button.setStyleSheet("""
+            QPushButton {
+                color: #071522;
+                background: #69D9FF;
+                border: none;
+                border-radius: 6px;
+                font-size: 9px;
+                font-weight: 800;
+                padding: 3px;
+            }
+
+            QPushButton:hover {
+                background: #A0E9FF;
+            }
+
+            QPushButton:disabled {
+                color: #718493;
+                background: #263B4D;
+            }
+        """)
+
+        self.cancel_button.setStyleSheet("""
+            QPushButton {
+                color: #DCEAF5;
+                background: rgba(110, 135, 155, 55);
+                border: 1px solid rgba(160, 190, 210, 65);
+                border-radius: 6px;
+                font-size: 9px;
+                font-weight: 800;
+                padding: 3px;
+            }
+
+            QPushButton:hover {
+                background: rgba(130, 160, 185, 100);
+            }
+
+            QPushButton:disabled {
+                color: #718493;
+                background: rgba(60, 75, 90, 35);
+                border: 1px solid rgba(100, 120, 140, 30);
+            }
+        """)
+
+        self.apply_button.setEnabled(False)
+        self.cancel_button.setEnabled(False)
+
+        self.apply_button.clicked.connect(
+            self._on_apply_clicked
+        )
+
+        self.cancel_button.clicked.connect(
+            self._on_cancel_clicked
+        )
+
+        header.addWidget(self.apply_button)
+        header.addWidget(self.cancel_button)
+
         outer_layout.addLayout(header)
         outer_layout.addStretch(1)
 
@@ -168,6 +242,36 @@ class RotaryCyclePanel(GlassPanel):
             self._on_maximum_animation
         )
 
+    # ==============================================================
+    # APPLY / CANCEL CONTROLS
+    # ==============================================================
+
+    def _on_apply_clicked(self):
+        if not self._has_dataset:
+            return
+
+        self.apply_requested.emit(
+            int(self.current_cycle)
+        )
+
+    def _on_cancel_clicked(self):
+        if not self._has_dataset:
+            return
+
+        self.cancel_requested.emit()
+
+    def set_action_buttons_enabled(
+        self,
+        apply_enabled,
+        cancel_enabled,
+    ):
+        self.apply_button.setEnabled(
+            bool(apply_enabled)
+        )
+
+        self.cancel_button.setEnabled(
+            bool(cancel_enabled)
+        )
     # ==============================================================
     # PUBLIC API
     # ==============================================================
