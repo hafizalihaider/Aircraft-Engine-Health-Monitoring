@@ -17,7 +17,9 @@ MODEL_BUILDERS = {
 def create_model(model_name):
     """Create a fresh estimator using its registered model builder."""
 
-    if model_name not in MODEL_BUILDERS:
-        raise ValueError(f"Unsupported model: {model_name}")
+    try:
+        builder = MODEL_BUILDERS[model_name]
+    except KeyError:
+        raise ValueError(f"Unsupported model: {model_name}") from None
 
-    return MODEL_BUILDERS[model_name]()
+    return builder()

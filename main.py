@@ -2,6 +2,7 @@
 import logging
 import math
 import sys
+import json
 from pathlib import Path
 from PySide6.QtCore import Qt
 from src.engine import Engine
@@ -10,7 +11,7 @@ from src.health_monitor import HealthMonitor
 from src.maintenance_manager import MaintenanceManager
 from src.rul_predictor import RULPredictor
 from src.database import Database
-
+from src.models import MODEL_BUILDERS
 
 # ============================================================
 # PROJECT CONFIGURATION
@@ -329,43 +330,55 @@ def load_engine(df, unit_id):
 # MODEL MANAGEMENT
 # ============================================================
 
+
 def load_predictor(subset):
-    """Load the uniquely selected model for a dataset subset."""
+    """Load and validate the automatically selected model."""
 
     if subset not in subsets:
         raise ValueError(f"Invalid dataset subset: {subset}")
 
     import joblib
 
-    model_families = [
-        "linear_regression",
-        "random_forest",
-        "xgboost",
-        "svr",
-    ]
+    selection_path = model_dir / "model_selection.json"
 
-    candidates = [
-        model_dir / family / f"{subset}_capped125_{family}.joblib"
-        for family in model_families
-    ]
-
-    existing = [path for path in candidates if path.is_file()]
-
-    # Backward compatibility with original root-level artifacts.
-    if not existing:
-        legacy_candidates = [
-            model_dir / f"{subset}_capped125_random_forest.joblib",
-            model_dir / f"{subset}_capped125_linear_regression.joblib",
-        ]
-        existing = [path for path in legacy_candidates if path.is_file()]
-
-    if len(existing) != 1:
-        raise RuntimeError(
-            f"Expected exactly one selected model for {subset}. "
-            f"Found: {[str(path) for path in existing]}"
+    if not selection_path.is_file():
+        raise FileNotFoundError(
+            "Model selection manifest not found. "
+            "Run compare_models.py first."
         )
 
-    model_path = existing[0]
+    try:
+        with selection_path.open("r", encoding="utf-8") as file:
+            selection = json.load(file)
+    except (json.JSONDecodeError, OSError) as exc:
+        raise RuntimeError(
+            f"Unable to read model selection manifest: {exc}"
+        ) from exc
+
+    dataset_selection = selection.get("datasets", {}).get(subset)
+
+    if not isinstance(dataset_selection, dict):
+        raise ValueError(
+            f"No valid model selection available for {subset}."
+        )
+
+    family = dataset_selection.get("family")
+
+    if family not in MODEL_BUILDERS:
+        raise ValueError(
+            f"Unregistered model family selected for {subset}: {family}"
+        )
+
+    filename = f"{subset}_capped125_{family}.joblib"
+
+    model_path = model_dir / family / filename
+
+    # Backward compatibility with root-level artifacts.
+    if not model_path.is_file():
+        legacy_path = model_dir / filename
+
+        if legacy_path.is_file():
+            model_path = legacy_path
 
     validate_asset_file(model_path, f"{subset} model")
 
@@ -384,7 +397,6 @@ def load_predictor(subset):
         raise ValueError(f"Invalid feature names or order: {subset}")
 
     return predictor
-
 
 # ============================================================
 # REAL STARTUP DATASET CHECKS

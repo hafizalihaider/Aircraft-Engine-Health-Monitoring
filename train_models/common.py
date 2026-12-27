@@ -125,10 +125,10 @@ def evaluate_model(predictor, X, y):
     if not np.isfinite(predictions).all() or not np.isfinite(actual).all():
         raise ValueError("Non-finite prediction or target")
 
-    return (
-        mean_absolute_error(actual, predictions),
-        root_mean_squared_error(actual, predictions),
-    )
+    return {
+        "mae": mean_absolute_error(actual, predictions),
+        "rmse": root_mean_squared_error(actual, predictions),
+    }
 
 
 def evaluate_test_set(predictor, test_df, test_rul):
@@ -145,12 +145,42 @@ def evaluate_test_set(predictor, test_df, test_rul):
     if y_test.isna().any():
         raise ValueError("Missing reference RUL for test engines")
 
-    original_mae, original_rmse = evaluate_model(
-        predictor, X_test, y_test
-    )
-
-    capped_mae, capped_rmse = evaluate_model(
+    original_scores = evaluate_model(predictor, X_test, y_test)
+    capped_scores = evaluate_model(
         predictor, X_test, y_test.clip(upper=125)
     )
 
-    return original_mae, original_rmse, capped_mae, capped_rmse
+    return {
+        "mae": original_scores["mae"],
+        "rmse": original_scores["rmse"],
+        "capped_mae": capped_scores["mae"],
+        "capped_rmse": capped_scores["rmse"],
+    }
+
+
+def evaluate_test_set(predictor, test_df, test_rul):
+    test_last = (
+        test_df.sort_values(["unit_id", "cycle"])
+        .groupby("unit_id")
+        .tail(1)
+        .sort_values("unit_id")
+    )
+
+    X_test = test_last[FEATURE_COLUMNS]
+    y_test = test_last["unit_id"].map(test_rul)
+
+    if y_test.isna().any():
+        raise ValueError("Missing reference RUL for test engines")
+
+    original_scores = evaluate_model(predictor, X_test, y_test)
+
+    capped_scores = evaluate_model(
+        predictor, X_test, y_test.clip(upper=125)
+    )
+
+    return {
+        "mae": original_scores["mae"],
+        "rmse": original_scores["rmse"],
+        "capped_mae": capped_scores["mae"],
+        "capped_rmse": capped_scores["rmse"],
+    }
