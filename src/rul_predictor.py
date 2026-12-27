@@ -1,12 +1,12 @@
-
 import numpy as np
-from sklearn.base import RegressorMixin
 
 
 class RULPredictor:
     def __init__(self, model):
-        if not isinstance(model, RegressorMixin):
-            raise TypeError("RULPredictor requires a scikit-learn regression model")
+        if not callable(getattr(model, "fit", None)) or not callable(
+            getattr(model, "predict", None)
+        ):
+            raise TypeError("Model must provide callable fit() and predict() methods")
 
         self._model = model
         self._is_trained = False
@@ -40,7 +40,9 @@ class RULPredictor:
         feature_names = list(X_train.columns) if hasattr(X_train, "columns") else None
 
         if feature_names is not None:
-            if len(feature_names) != X_array.shape[1] or not all(isinstance(name, str) for name in feature_names):
+            if len(feature_names) != X_array.shape[1] or not all(
+                isinstance(name, str) for name in feature_names
+            ):
                 raise ValueError("Invalid training feature names")
 
         self._model.fit(X_train, y_array)
@@ -61,7 +63,9 @@ class RULPredictor:
             raise ValueError("Prediction input must be a non-empty 2D array")
 
         if X_array.shape[1] != self._feature_count:
-            raise ValueError(f"Expected {self._feature_count} features, received {X_array.shape[1]}")
+            raise ValueError(
+                f"Expected {self._feature_count} features, received {X_array.shape[1]}"
+            )
 
         if self._feature_names is not None:
             if not hasattr(X, "columns") or list(X.columns) != self._feature_names:
@@ -70,7 +74,9 @@ class RULPredictor:
         if not np.isfinite(X_array).all():
             raise ValueError("Prediction input contains non-finite values")
 
-        predictions = np.asarray(self._model.predict(X), dtype=float).reshape(-1)
+        predictions = np.asarray(
+            self._model.predict(X), dtype=float
+        ).reshape(-1)
 
         if len(predictions) != X_array.shape[0] or not np.isfinite(predictions).all():
             raise ValueError("Model generated invalid predictions")

@@ -8,7 +8,6 @@ from PySide6.QtWidgets import (
     QStackedWidget,
     QSizePolicy,
 )
-
 from gui.background import BackgroundWidget
 from gui.header_panel import HeaderPanel
 from gui.engine_cycle_panel import EngineCyclePanel
@@ -24,7 +23,6 @@ from gui.dashboard_panels import (
     SensorTrendPanel,
     PythonConsolePanel,
 )
-
 from main import (
     initialize_runtime,
     load_dataset,
@@ -678,6 +676,44 @@ class MainWindow(QMainWindow):
     # APPLICATION ROOT AND SHARED BACKGROUND
     # =========================================================
 
+
+    def diagnose_widget_tree(self):
+        print("\n========== WIDGET TREE DIAGNOSTIC ==========")
+
+        widgets = [
+            self.background_widget,
+            self.application_stack,
+            self.dashboard_page,
+            self.header,
+            self.dashboard,
+            self.history_panel,
+        ]
+
+        for widget in widgets:
+            print(
+                f"{type(widget).__name__}: "
+                f"id={id(widget)}, "
+                f"geometry={widget.geometry()}, "
+                f"visible={widget.isVisible()}, "
+                f"parent={type(widget.parentWidget()).__name__ if widget.parentWidget() else None}"
+            )
+
+        print("============================================\n")
+
+    def diagnose_all_widgets(self):
+        print("\n========== COMPLETE WIDGET TREE ==========")
+
+        for widget in self.background_widget.findChildren(QWidget):
+            print(
+                f"{type(widget).__name__:<30} "
+                f"ID={id(widget)} "
+                f"Geometry={widget.geometry()} "
+                f"Visible={widget.isVisible()} "
+                f"ObjectName={widget.objectName()}"
+            )
+
+        print("==========================================")
+
     def _build_application(self):
         self.background_widget = BackgroundWidget()
         self.setCentralWidget(self.background_widget)
@@ -685,6 +721,7 @@ class MainWindow(QMainWindow):
         background_layout = QVBoxLayout(
             self.background_widget
         )
+
         background_layout.setContentsMargins(0, 0, 0, 0)
         background_layout.setSpacing(0)
 
@@ -726,6 +763,9 @@ class MainWindow(QMainWindow):
         self.application_stack.addWidget(
             self.history_panel
         )
+
+        QTimer.singleShot(1000, self.diagnose_widget_tree)
+        QTimer.singleShot(1500, self.diagnose_all_widgets)
 
     # =========================================================
     # DASHBOARD PAGE

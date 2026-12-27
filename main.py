@@ -2,6 +2,8 @@
 import logging
 import math
 import sys
+
+from PySide6.QtCore import Qt
 from pathlib import Path
 
 from src.engine import Engine
@@ -330,57 +332,85 @@ def load_engine(df, unit_id):
 # ============================================================
 
 def load_predictor(subset):
-    """Deserialize and validate the model for a dataset subset."""
-
-    if subset not in subsets:
-        raise ValueError(
-            f"Invalid dataset subset: {subset}"
-        )
-
+    """Load the selected trained model from the latest successful run."""
+    import json
     import joblib
 
-    candidates = [
-        model_dir / f"{subset}_capped125_random_forest.joblib",
-        model_dir / f"{subset}_capped125_linear_regression.joblib",
-    ]
+    if subset not in subsets:
+        raise ValueError(f"Unsupported dataset subset: {subset}")
 
-    existing = [
-        path
-        for path in candidates
-        if path.is_file()
-    ]
+    trained_root = (model_dir / "trained_models").resolve()
 
-    if len(existing) != 1:
-        found = [
-            path.name
-            for path in existing
-        ]
-
-        raise RuntimeError(
-            f"Expected exactly one selected model for {subset}. "
-            f"Found {len(existing)}: {found}"
+    if not trained_root.is_dir():
+        raise FileNotFoundError(
+            f"Trained model directory not found: {trained_root}"
         )
 
-    model_path = existing[0]
+    for run_dir in sorted(trained_root.iterdir(), reverse=True):
+        if not run_dir.is_dir():
+            continue
 
-    validate_asset_file(
-        model_path,
-        f"{subset} model",
+        manifest_path = run_dir / "model_selection_manifest.json"
+
+        if not manifest_path.is_file():
+            continue
+
+        try:
+            with manifest_path.open("r", encoding="utf-8") as file:
+                manifest = json.load(file)
+
+            result = manifest.get("results", {}).get(subset, {})
+
+            if result.get("status") != "success":
+                continue
+
+            artifact = result.get("artifact")
+
+            if not artifact:
+                continue
+
+            model_path = (project_dir / artifact).resolve()
+
+            try:
+                model_path.relative_to(trained_root)
+            except ValueError:
+                raise RuntimeError(
+                    f"Model artifact is outside trained_models: {model_path}"
+                )
+
+            if not model_path.is_file():
+                raise FileNotFoundError(
+                    f"Trained model artifact missing: {model_path}"
+                )
+
+            predictor = joblib.load(model_path)
+
+            if not isinstance(predictor, RULPredictor):
+                raise TypeError(
+                    f"Invalid model artifact type: {type(predictor).__name__}"
+                )
+
+            logger.info(
+                "Loaded %s model for %s from run %s",
+                result.get("selected_model", "Unknown"),
+                subset,
+                manifest.get("run_id", run_dir.name),
+            )
+
+            return predictor
+
+        except (json.JSONDecodeError, OSError) as exc:
+            logger.warning(
+                "Could not read training manifest %s: %s",
+                manifest_path,
+                exc,
+            )
+            continue
+
+    raise RuntimeError(
+        f"No successful trained model found for {subset}."
     )
 
-    predictor = joblib.load(model_path)
-
-    if not isinstance(predictor, RULPredictor):
-        raise TypeError(
-            f"Invalid model format: {subset}"
-        )
-
-    return predictor
-
-
-# ============================================================
-# REAL STARTUP DATASET CHECKS
-# ============================================================
 
 def check_dataset_assets():
     """
