@@ -130,8 +130,10 @@ class HeaderPanel(GlassPanel):
         # Header height and outer margins remain unchanged.
         # =====================================================
         main_layout = QHBoxLayout(self)
-        main_layout.setContentsMargins(18, 8, 18, 8)
-        main_layout.setSpacing(9)
+        main_layout.setContentsMargins(16, 10, 16, 10)
+        main_layout.setSpacing(7)
+
+        self.setMinimumHeight(88)
 
         # =====================================================
         # BRAND LOGO
@@ -271,7 +273,6 @@ class HeaderPanel(GlassPanel):
         # LIVE DATE AND TIME
         # =====================================================
         datetime_container = QWidget()
-        datetime_container.setFixedWidth(190)
         datetime_container.setSizePolicy(
             QSizePolicy.Policy.Fixed,
             QSizePolicy.Policy.Preferred,
@@ -373,7 +374,6 @@ class HeaderPanel(GlassPanel):
 
         # A dedicated container makes vertical centering explicit.
         self.overall_status_container = QWidget()
-        self.overall_status_container.setFixedWidth(190)
         self.overall_status_container.setSizePolicy(
             QSizePolicy.Policy.Fixed,
             QSizePolicy.Policy.Expanding,
@@ -393,7 +393,24 @@ class HeaderPanel(GlassPanel):
         # Independent column containing three vertical rows.
         # =====================================================
         self.component_status_container = QWidget()
-        self.component_status_container.setFixedWidth(205)
+
+        datetime_container.setMinimumWidth(165)
+        datetime_container.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Preferred,
+        )
+
+        self.overall_status_container.setMinimumWidth(150)
+        self.overall_status_container.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Expanding,
+        )
+
+        self.component_status_container.setMinimumWidth(170)
+        self.component_status_container.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Expanding,
+        )
         self.component_status_container.setSizePolicy(
             QSizePolicy.Policy.Fixed,
             QSizePolicy.Policy.Expanding,
@@ -422,9 +439,9 @@ class HeaderPanel(GlassPanel):
         # =====================================================
         main_layout.addLayout(brand_layout, 5)
         main_layout.addLayout(context_layout, 3)
-        main_layout.addWidget(datetime_container, 0)
-        main_layout.addWidget(self.overall_status_container, 0)
-        main_layout.addWidget(self.component_status_container, 0)
+        main_layout.addWidget(datetime_container, 2)
+        main_layout.addWidget(self.overall_status_container, 2)
+        main_layout.addWidget(self.component_status_container, 2)
 
         # =====================================================
         # CLOCK TIMER

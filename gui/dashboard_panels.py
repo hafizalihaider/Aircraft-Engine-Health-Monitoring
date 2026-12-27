@@ -1226,7 +1226,12 @@ class SensorTrendWidget(QWidget):
             )
             painter.setPen(QColor("#B6C9D8"))
             painter.drawText(
-                QRectF(30, y - 7, 41, 14),
+                QRectF(
+                    rect.left() - 49,
+                    y - 7,
+                    43,
+                    14,
+                ),
                 Qt.AlignmentFlag.AlignRight
                 | Qt.AlignmentFlag.AlignVCenter,
                 self._format_axis_value(value)

@@ -886,8 +886,8 @@ class MainWindow(QMainWindow):
 
         # BOTTOM PANELS
         self.trend_panel = SensorTrendPanel()
-        self.trend_panel.setMinimumHeight(230)
-        self.trend_panel.chart.setMinimumHeight(110)
+        self.trend_panel.setMinimumHeight(280)
+        self.trend_panel.chart.setMinimumHeight(170)
 
         self.console_panel = PythonConsolePanel()
 
