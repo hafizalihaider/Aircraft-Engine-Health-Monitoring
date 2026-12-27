@@ -24,7 +24,7 @@ from gui.dashboard_panels import (
     SensorTrendPanel,
     PythonConsolePanel,
 )
-
+from gui.custom_title_bar import CustomTitleBar
 from main import (
     initialize_runtime,
     load_dataset,
@@ -128,6 +128,11 @@ class MainWindow(QMainWindow):
 
     def __init__(self):
         super().__init__()
+
+        self.setWindowFlags(
+            self.windowFlags()
+            | Qt.WindowType.FramelessWindowHint
+        )
 
         self.setWindowTitle(
             "Aircraft Health Monitoring System"
@@ -687,6 +692,12 @@ class MainWindow(QMainWindow):
         )
         background_layout.setContentsMargins(0, 0, 0, 0)
         background_layout.setSpacing(0)
+
+        self.custom_title_bar = CustomTitleBar(self)
+
+        background_layout.addWidget(
+            self.custom_title_bar
+        )
 
         self.application_stack = QStackedWidget()
         self.application_stack.setObjectName(
