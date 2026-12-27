@@ -31,7 +31,7 @@ Run:
 import re
 import time
 from pathlib import Path
-
+import json
 import joblib
 import numpy as np
 import pandas as pd
@@ -522,6 +522,72 @@ def train_and_save_selected_model(
 # COMPARE ALL MODELS FOR ONE SUBSET
 # ============================================================
 
+
+def save_comparison_report(subset, results, winner):
+    """Persist complete candidate evaluation results as JSON."""
+
+    report_directory = MODEL_DIR / "comparison_reports"
+    report_directory.mkdir(
+        parents=True,
+        exist_ok=True,
+    )
+
+    report = {
+        "dataset": subset,
+        "selection_metric": "macro_engine_mae",
+        "tie_breaking_metrics": [
+            "macro_engine_rmse",
+            "model_slug",
+        ],
+        "selected_model": winner["model_name"],
+        "selected_slug": winner["slug"],
+        "candidate_count": len(results),
+        "candidates": [
+            {
+                "model_name": result["model_name"],
+                "model_slug": result["slug"],
+                "macro_mae": result["mae"],
+                "macro_rmse": result["rmse"],
+                "pooled_mae": result["pooled_mae"],
+                "pooled_rmse": result["pooled_rmse"],
+                "engine_count": result["engine_count"],
+            }
+            for result in results
+        ],
+    }
+
+    destination = (
+        report_directory
+        / f"{subset}_comparison.json"
+    )
+
+    temporary = destination.with_suffix(".tmp")
+
+    try:
+        with temporary.open(
+            "w",
+            encoding="utf-8",
+        ) as file:
+            json.dump(
+                report,
+                file,
+                indent=4,
+                allow_nan=False,
+            )
+
+        temporary.replace(destination)
+
+    finally:
+        if temporary.exists():
+            temporary.unlink()
+
+    print(
+        f"[REPORT SAVED] {destination}"
+    )
+
+    return destination
+
+
 def compare_subset(
     subset,
     dataset_path,
@@ -563,6 +629,7 @@ def compare_subset(
     )
 
     results = []
+    evaluation_failures = []
 
     for model_name in registry:
         started = time.perf_counter()
@@ -573,35 +640,61 @@ def compare_subset(
                 subset,
                 X_validation,
                 y_validation,
-                dataframe.loc[X_validation.index, "unit_id"],
+                dataframe.loc[
+                    X_validation.index,
+                    "unit_id",
+                ],
             )
 
             results.append(result)
 
-            elapsed = (
-                time.perf_counter() - started
-            )
+            elapsed = time.perf_counter() - started
 
             print(
                 f"[EVALUATED] {model_name:<22} "
-                f"MAE: {result['mae']:.4f} | "
-                f"RMSE: {result['rmse']:.4f} | "
+                f"Macro MAE: {result['mae']:.4f} | "
+                f"Macro RMSE: {result['rmse']:.4f} | "
+                f"Pooled MAE: {result['pooled_mae']:.4f} | "
+                f"Pooled RMSE: {result['pooled_rmse']:.4f} | "
                 f"{elapsed:.2f}s"
             )
 
         except Exception as exc:
+            evaluation_failures.append(
+                (model_name, exc)
+            )
+
             print(
                 f"[FAILED] {model_name}: "
                 f"{type(exc).__name__}: {exc}"
             )
 
-    if not results:
+    if evaluation_failures:
+        details = "\n".join(
+            f"{name}: {type(exc).__name__}: {exc}"
+            for name, exc in evaluation_failures
+        )
+
         raise RuntimeError(
-            f"No candidate models could be evaluated for {subset}."
+            f"Candidate evaluation incomplete for {subset}. "
+            "Selection is prohibited.\n"
+            + details
+        )
+
+    if len(results) != len(registry):
+        raise RuntimeError(
+            f"Expected {len(registry)} evaluated candidates, "
+            f"received {len(results)}."
         )
 
     winner = select_best_model(
         results
+    )
+
+    report_path = save_comparison_report(
+        subset,
+        results,
+        winner,
     )
 
     print("\nSelected candidate:")
@@ -634,6 +727,7 @@ def compare_subset(
         "rmse": winner["rmse"],
         "selected_path": selected_path,
         "evaluated_candidates": len(results),
+        "comparison_report": report_path,
     }
 
 
