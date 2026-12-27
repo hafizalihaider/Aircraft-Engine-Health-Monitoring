@@ -2343,14 +2343,21 @@ class DashboardPanel(QWidget):
         layout.addWidget(self.engine_view, 1)
 
     def set_result(self, result):
-        """Pass the successful prediction to the 3D digital-twin panel."""
+        """Display the prediction and log its model identity."""
+
         self.engine_view.set_analysis_result(result)
+
+        model_name = result.get(
+            "model_name",
+            "MODEL UNAVAILABLE",
+        )
 
         self.log_message(
             f"Analysis complete: "
             f"{result.get('subset')} / "
             f"Engine {result.get('unit_id')} / "
             f"Cycle {result.get('cycle')} / "
+            f"Model: {model_name} / "
             f"Predicted RUL "
             f"{float(result.get('predicted_rul', 0)):.2f}"
         )

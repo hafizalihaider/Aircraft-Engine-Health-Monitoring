@@ -420,7 +420,7 @@ def discover_selected_model(subset):
 
 
 def validate_predictor(predictor, subset):
-    """Validate the selected RUL predictor."""
+    """Validate the selected RUL predictor and its embedded metadata."""
 
     if not isinstance(predictor, RULPredictor):
         raise TypeError(
@@ -460,16 +460,9 @@ def validate_predictor(predictor, subset):
 
     identity = predictor.get_model_identity()
 
-    if identity["slug"] != algorithm_slug:
+    if not isinstance(identity, dict):
         raise ValueError(
-            f"Model identity mismatch for {model_path.name}. "
-            f"Filename identifies '{algorithm_slug}', "
-            f"but artifact identifies '{identity['slug']}'."
-        )
-
-    if not identity:
-        raise ValueError(
-            f"Model identity metadata is missing for {subset}."
+            f"Model identity metadata is missing or invalid for {subset}."
         )
 
     if not identity.get("name") or not identity.get("slug"):

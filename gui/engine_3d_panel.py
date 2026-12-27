@@ -551,9 +551,14 @@ class Engine3DPanel(GlassPanel):
         subset = self._analysis_result.get("subset", "—")
         unit_id = self._analysis_result.get("unit_id", "—")
         cycle = self._analysis_result.get("cycle", "—")
+        model_name = self._analysis_result.get(
+            "model_name",
+            "MODEL UNAVAILABLE",
+        )
 
         self._engine_context_text = (
-            f"{subset}  ·  ENGINE {unit_id}  ·  CYCLE {cycle}"
+            f"{subset}  ·  ENGINE {unit_id}  ·  "
+            f"CYCLE {cycle}  ·  MODEL: {model_name}"
         )
 
         self._extract_health_score()
