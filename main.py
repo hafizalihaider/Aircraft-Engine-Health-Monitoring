@@ -2,9 +2,10 @@
 import logging
 import math
 import sys
+from numbers import Integral
+from pathlib import Path
 
 from PySide6.QtCore import Qt
-from pathlib import Path
 
 from src.engine import Engine
 from src.engine_cycle import EngineCycle
@@ -30,6 +31,9 @@ sensor_columns = columns[5:]
 
 subsets = ["FD001", "FD002", "FD003", "FD004"]
 
+MAX_RUL = 125.0
+EXPECTED_FEATURE_COUNT = len(feature_columns)
+
 project_dir = Path(__file__).resolve().parent
 dataset_dir = project_dir / "dataset" / "CMAPSSData"
 model_dir = project_dir / "models"
@@ -49,6 +53,7 @@ runtime_health_report = {
     "analysis": False,
     "history": False,
     "online": False,
+    "history_error": None,
     "datasets_by_subset": {},
     "models_by_subset": {},
     "analysis_by_subset": {},
@@ -94,7 +99,7 @@ def get_database_error():
 
 
 def get_runtime_health_report():
-    """Return a copy of the latest actual subsystem health report."""
+    """Return an independent copy of the latest health report."""
 
     return {
         **runtime_health_report,
@@ -234,54 +239,57 @@ def load_dataset(subset):
         f"{subset} dataset",
     )
 
-    df = pd.read_csv(
+    dataframe = pd.read_csv(
         path,
         sep=r"\s+",
         header=None,
         names=columns,
     )
 
-    if df.empty:
+    if dataframe.empty:
         raise ValueError(
             f"Dataset is empty: {path}"
         )
 
-    if list(df.columns) != columns:
+    if list(dataframe.columns) != columns:
         raise ValueError(
             f"Dataset column structure is invalid: {path}"
         )
 
     for column in columns:
-        df[column] = pd.to_numeric(
-            df[column],
+        dataframe[column] = pd.to_numeric(
+            dataframe[column],
             errors="raise",
         )
 
-    values = df[columns].to_numpy(dtype=float)
+    values = dataframe[columns].to_numpy(dtype=float)
 
     if not np.isfinite(values).all():
         raise ValueError(
             f"Dataset contains NaN or infinite values: {path}"
         )
 
-    if (df["unit_id"] <= 0).any():
-        raise ValueError(
-            "Dataset contains invalid engine IDs."
-        )
+    for column in ("unit_id", "cycle"):
+        if (dataframe[column] <= 0).any():
+            raise ValueError(
+                f"Dataset contains invalid {column} values."
+            )
 
-    if (df["cycle"] <= 0).any():
-        raise ValueError(
-            "Dataset contains invalid cycle numbers."
-        )
+        if not (
+            dataframe[column] % 1 == 0
+        ).all():
+            raise ValueError(
+                f"Dataset contains non-integer {column} values."
+            )
 
-    if df.duplicated(
+    if dataframe.duplicated(
         subset=["unit_id", "cycle"]
     ).any():
         raise ValueError(
             "Dataset contains duplicate engine-cycle records."
         )
 
-    return df
+    return dataframe
 
 
 def get_engine_catalog():
@@ -290,9 +298,11 @@ def get_engine_catalog():
     catalog = []
 
     for subset in subsets:
-        df = load_dataset(subset)
+        dataframe = load_dataset(subset)
 
-        for unit_id in sorted(df["unit_id"].unique()):
+        for unit_id in sorted(
+            dataframe["unit_id"].unique()
+        ):
             catalog.append(
                 (subset, int(unit_id))
             )
@@ -300,11 +310,13 @@ def get_engine_catalog():
     return catalog
 
 
-def load_engine(df, unit_id):
+def load_engine(dataframe, unit_id):
     """Construct an Engine object from its dataset records."""
 
     engine_data = (
-        df[df["unit_id"] == unit_id]
+        dataframe[
+            dataframe["unit_id"] == unit_id
+        ]
         .sort_values("cycle")
     )
 
@@ -331,52 +343,170 @@ def load_engine(df, unit_id):
 # MODEL MANAGEMENT
 # ============================================================
 
-def load_predictor(subset):
-    """Load the best model selected for the requested dataset."""
-    import joblib
+def discover_selected_model(subset):
+    """
+    Find the single selected model for a dataset.
+
+    Expected examples:
+        FD001_linear_regression.joblib
+        FD002_random_forest.joblib
+        FD003_svr.joblib
+        FD004_xgboost.joblib
+
+    Candidate artifacts inside algorithm subdirectories are
+    deliberately excluded.
+    """
 
     if subset not in subsets:
-        raise ValueError(f"Unsupported dataset subset: {subset}")
+        raise ValueError(
+            f"Unsupported dataset subset: {subset}"
+        )
 
     model_root = model_dir.resolve()
-    model_path = (model_dir / f"{subset}_best.joblib").resolve()
+
+    if not model_root.is_dir():
+        raise FileNotFoundError(
+            f"Model directory not found: {model_root}"
+        )
+
+    matches = sorted(
+        path
+        for path in model_root.glob(
+            f"{subset}_*.joblib"
+        )
+        if path.is_file()
+    )
+
+    if not matches:
+        raise FileNotFoundError(
+            f"No selected model found for {subset}. "
+            f"Expected a file such as "
+            f"{subset}_random_forest.joblib. "
+            "Run train_model.py and compare_model.py first."
+        )
+
+    if len(matches) > 1:
+        filenames = ", ".join(
+            path.name for path in matches
+        )
+
+        raise RuntimeError(
+            f"Multiple selected models found for {subset}: "
+            f"{filenames}. Run compare_model.py to regenerate "
+            "the selection."
+        )
+
+    selected_path = matches[0].resolve()
 
     try:
-        model_path.relative_to(model_root)
-    except ValueError:
-        raise RuntimeError("Model path is outside the models directory.")
+        selected_path.relative_to(model_root)
 
-    if not model_path.is_file():
-        raise FileNotFoundError(
-            f"No selected model found for {subset}: {model_path.name}. "
-            "Run train_model.py and compare_model.py first."
+    except ValueError:
+        raise RuntimeError(
+            "Selected model path is outside the models directory."
+        )
+
+    algorithm_name = selected_path.stem[
+        len(subset) + 1:
+    ]
+
+    if not algorithm_name:
+        raise ValueError(
+            f"Selected model filename has no algorithm name: "
+            f"{selected_path.name}"
+        )
+
+    return selected_path, algorithm_name
+
+
+def validate_predictor(predictor, subset):
+    """Validate the selected RUL predictor."""
+
+    if not isinstance(predictor, RULPredictor):
+        raise TypeError(
+            f"Invalid model artifact type: "
+            f"{type(predictor).__name__}"
+        )
+
+    if getattr(predictor, "_is_trained", False) is not True:
+        raise ValueError(
+            f"The selected model for {subset} is not trained."
+        )
+
+    feature_count = getattr(
+        predictor,
+        "_feature_count",
+        None,
+    )
+
+    if feature_count != EXPECTED_FEATURE_COUNT:
+        raise ValueError(
+            f"Feature count mismatch for {subset}. "
+            f"Expected {EXPECTED_FEATURE_COUNT}, "
+            f"received {feature_count}."
+        )
+
+    model_features = predictor.feature_names
+
+    if model_features is None:
+        raise ValueError(
+            f"The selected model for {subset} has no feature metadata."
+        )
+
+    if list(model_features) != feature_columns:
+        raise ValueError(
+            f"Feature names or feature order mismatch for {subset}."
+        )
+
+    return predictor
+
+
+def load_predictor(subset):
+    """
+    Load the algorithm-specific selected model.
+
+    The selected model filename identifies the algorithm.
+    """
+
+    import joblib
+
+    model_path, algorithm_name = discover_selected_model(
+        subset
+    )
+
+    if is_git_lfs_pointer(model_path):
+        raise RuntimeError(
+            f"Selected model {model_path.name} is a Git LFS pointer."
+        )
+
+    if model_path.stat().st_size == 0:
+        raise ValueError(
+            f"Selected model is empty: {model_path.name}"
         )
 
     predictor = joblib.load(model_path)
 
-    if not isinstance(predictor, RULPredictor):
-        raise TypeError(
-            f"Invalid model artifact type: {type(predictor).__name__}"
-        )
+    validate_predictor(
+        predictor,
+        subset,
+    )
 
-    if (
-        predictor.feature_names is not None
-        and predictor.feature_names != feature_columns
-    ):
-        raise ValueError(
-            f"Feature mismatch in selected model for {subset}."
-        )
-
-    logger.info("Loaded selected model for %s: %s", subset, model_path.name)
+    logger.info(
+        "Loaded selected model for %s: %s (algorithm: %s)",
+        subset,
+        model_path.name,
+        algorithm_name,
+    )
 
     return predictor
 
-def check_dataset_assets():
-    """
-    Load and validate every required dataset.
 
-    File existence alone does not qualify as dataset readiness.
-    """
+# ============================================================
+# DATASET STARTUP CHECKS
+# ============================================================
+
+def check_dataset_assets():
+    """Load and validate every required dataset."""
 
     results = {}
 
@@ -409,20 +539,17 @@ def check_dataset_assets():
 
 
 # ============================================================
-# REAL STARTUP MODEL AND ANALYSIS CHECKS
+# MODEL AND ANALYSIS STARTUP CHECKS
 # ============================================================
 
 def check_model_assets(dataset_results):
     """
-    Validate model deserialization independently from dataset health.
-
-    Sample inference is performed only when the corresponding
-    dataset has passed validation.
+    Validate model loading independently from dataset health.
 
     Analysis result meanings:
         True  = model and sample inference passed.
         False = model or inference validation failed.
-        None  = analysis could not be tested because its dataset
+        None  = inference could not be tested because its dataset
                 was unavailable.
     """
 
@@ -436,7 +563,7 @@ def check_model_assets(dataset_results):
             model_results[subset] = True
 
             logger.info(
-                "%s model deserialization passed.",
+                "%s model validation passed.",
                 subset,
             )
 
@@ -448,6 +575,7 @@ def check_model_assets(dataset_results):
                 f"{subset} model",
                 str(exc),
             )
+
             continue
 
         if not dataset_results.get(subset, False):
@@ -458,6 +586,7 @@ def check_model_assets(dataset_results):
                 "dataset validation failed.",
                 subset,
             )
+
             continue
 
         try:
@@ -467,7 +596,9 @@ def check_model_assets(dataset_results):
                 feature_columns
             ].iloc[[0]]
 
-            prediction = predictor.predict(sample_features)
+            prediction = predictor.predict(
+                sample_features
+            )
 
             if len(prediction) != 1:
                 raise ValueError(
@@ -475,7 +606,9 @@ def check_model_assets(dataset_results):
                     "number of prediction results."
                 )
 
-            predicted_value = float(prediction[0])
+            predicted_value = float(
+                prediction[0]
+            )
 
             if not math.isfinite(predicted_value):
                 raise ValueError(
@@ -508,13 +641,7 @@ def check_model_assets(dataset_results):
 # ============================================================
 
 def initialize_runtime():
-    """
-    Initialize and test application subsystems independently.
-
-    Dataset and model checks perform actual loading and inference.
-    History readiness requires database initialization and a real
-    prediction-history query.
-    """
+    """Initialize and test application subsystems independently."""
 
     global runtime_health_report
 
@@ -546,8 +673,6 @@ def initialize_runtime():
         )
     )
 
-    analysis_status = analysis_ok
-
     history_ok = False
     history_error = None
 
@@ -559,7 +684,8 @@ def initialize_runtime():
 
             if history_records is None:
                 raise RuntimeError(
-                    "The prediction-history query returned no valid result."
+                    "The prediction-history query returned "
+                    "an invalid result."
                 )
 
             history_ok = True
@@ -587,6 +713,7 @@ def initialize_runtime():
     online = (
         database_ok
         and datasets_ok
+        and models_ok
         and analysis_ok
         and history_ok
     )
@@ -595,7 +722,7 @@ def initialize_runtime():
         "database": database_ok,
         "datasets": datasets_ok,
         "models": models_ok,
-        "analysis": analysis_status,
+        "analysis": analysis_ok,
         "history": history_ok,
         "history_error": history_error,
         "online": online,
@@ -634,10 +761,12 @@ def predict_engine(
             "Invalid dataset subset."
         )
 
-    if isinstance(unit_id, bool) or not isinstance(unit_id, int):
+    if isinstance(unit_id, bool) or not isinstance(unit_id, Integral):
         raise TypeError(
             "Engine ID must be an integer."
         )
+
+    unit_id = int(unit_id)
 
     if unit_id <= 0:
         raise ValueError(
@@ -649,10 +778,12 @@ def predict_engine(
             "Save must be a boolean."
         )
 
-    df = load_dataset(subset)
+    dataframe = load_dataset(subset)
 
     engine_data = (
-        df[df["unit_id"] == unit_id]
+        dataframe[
+            dataframe["unit_id"] == unit_id
+        ]
         .sort_values("cycle")
         .reset_index(drop=True)
     )
@@ -669,11 +800,13 @@ def predict_engine(
 
     if (
         isinstance(selected_cycle, bool)
-        or not isinstance(selected_cycle, int)
+        or not isinstance(selected_cycle, Integral)
     ):
         raise TypeError(
             "Selected cycle must be an integer."
         )
+
+    selected_cycle = int(selected_cycle)
 
     if selected_cycle <= 0:
         raise ValueError(
@@ -696,13 +829,20 @@ def predict_engine(
 
     selected_row = selected_data.iloc[0]
 
-    features = selected_data[feature_columns]
+    features = selected_data[
+        feature_columns
+    ]
 
     predictor = load_predictor(subset)
 
-    predicted_rul = float(
-        predictor.predict(features)[0]
-    )
+    prediction = predictor.predict(features)
+
+    if len(prediction) != 1:
+        raise ValueError(
+            "Model returned an invalid number of predictions."
+        )
+
+    predicted_rul = float(prediction[0])
 
     if not math.isfinite(predicted_rul):
         raise ValueError(
@@ -711,7 +851,7 @@ def predict_engine(
 
     predicted_rul = max(
         0.0,
-        min(predicted_rul, 125.0),
+        min(predicted_rul, MAX_RUL),
     )
 
     engine = Engine(unit_id)
@@ -733,19 +873,21 @@ def predict_engine(
         predicted_rul
     )
 
-    sensor_values = dict(
-        zip(
+    sensor_values = {
+        key: float(value)
+        for key, value in zip(
             sensor_columns,
             selected_row[sensor_columns].tolist(),
         )
-    )
+    }
 
-    operating_settings = dict(
-        zip(
+    operating_settings = {
+        key: float(value)
+        for key, value in zip(
             setting_columns,
             selected_row[setting_columns].tolist(),
         )
-    )
+    }
 
     sensor_history = history_df[
         ["cycle"] + sensor_columns
@@ -755,60 +897,54 @@ def predict_engine(
     persistence_error = None
 
     if save:
-
         if database is None:
-
             persistence_error = (
                 "Prediction was calculated, but history could not "
                 "be saved because the database is unavailable."
             )
 
         else:
-
             try:
+                if not database.health_check():
+                    raise RuntimeError(
+                        "The prediction history database is not healthy."
+                    )
 
                 feature_values = {
                     column: float(selected_row[column])
                     for column in feature_columns
                 }
 
+                model_object = getattr(
+                    predictor,
+                    "model",
+                    getattr(predictor, "_model", None),
+                )
+
+                model_name = (
+                    type(model_object).__name__
+                    if model_object is not None
+                    else type(predictor).__name__
+                )
+
                 snapshot = {
-                    "model_name": type(
-                        predictor.model
-                    ).__name__,
-
+                    "model_name": model_name,
                     "dataset": subset,
-
-                    "engine_id": int(unit_id),
-
-                    "cycle": int(selected_cycle),
-
+                    "engine_id": unit_id,
+                    "cycle": selected_cycle,
                     "max_cycle": int(
                         engine_data["cycle"].max()
                     ),
-
-                    "predicted_rul": float(predicted_rul),
-
+                    "predicted_rul": predicted_rul,
                     "health_status": str(health_status),
-
                     "maintenance_status": str(
                         maintenance["status"]
                     ),
-
                     "recommendation": str(
                         maintenance["recommendation"]
                     ),
-
-                    "sensor_values": {
-                        key: float(value)
-                        for key, value in sensor_values.items()
-                    },
-
-                    "operating_settings": {
-                        key: float(value)
-                        for key, value in operating_settings.items()
-                    },
-
+                    "sensor_values": sensor_values,
+                    "operating_settings": operating_settings,
                     "feature_values": feature_values,
                 }
 
@@ -823,7 +959,6 @@ def predict_engine(
                 )
 
             except Exception as exc:
-
                 persistence_error = (
                     "Prediction was calculated successfully, but "
                     f"saving it to history failed: {exc}"
@@ -865,10 +1000,16 @@ def _require_database():
             "database failed to initialize."
         )
 
-    if not database.health_check():
+    try:
+        if not database.health_check():
+            raise RuntimeError(
+                "Prediction history database is not healthy."
+            )
+
+    except Exception as exc:
         raise RuntimeError(
-            "Prediction history database is not healthy."
-        )
+            f"Prediction history database health check failed: {exc}"
+        ) from exc
 
     return database
 
@@ -893,11 +1034,8 @@ def delete_all_prediction_records():
 # APPLICATION LAUNCHER
 # ============================================================
 
-
 def launch_application():
-    """
-    Launch the application with application-controlled startup errors.
-    """
+    """Launch the application with application-controlled startup errors."""
 
     from PySide6.QtGui import QSurfaceFormat
     from PySide6.QtWidgets import (
@@ -907,6 +1045,7 @@ def launch_application():
     )
 
     surface_format = QSurfaceFormat()
+
     surface_format.setRenderableType(
         QSurfaceFormat.RenderableType.OpenGL
     )
@@ -918,6 +1057,7 @@ def launch_application():
     QSurfaceFormat.setDefaultFormat(surface_format)
 
     app = QApplication(sys.argv)
+
     app.setApplicationName(
         "Aircraft Engine Health Monitoring System"
     )
@@ -933,9 +1073,8 @@ def launch_application():
             "The main application window could not be initialized."
         )
 
-        from gui.workspace_panels import show_glass_notification
-
         fallback_window = QMainWindow()
+
         fallback_window.setWindowTitle(
             "Aircraft Engine Health Monitoring System"
         )
@@ -945,26 +1084,40 @@ def launch_application():
             "The application could not complete startup.\n"
             "Review the error notification for details."
         )
+
         message_label.setWordWrap(True)
         message_label.setAlignment(
             Qt.AlignmentFlag.AlignCenter
         )
 
-        fallback_window.setCentralWidget(message_label)
+        fallback_window.setCentralWidget(
+            message_label
+        )
         fallback_window.show()
 
-        notification = show_glass_notification(
-            fallback_window,
-            "Application Startup Failed",
-            f"{type(exc).__name__}: {exc}",
-            "error",
-        )
+        try:
+            from gui.workspace_panels import show_glass_notification
 
-        notification.finished.connect(
-            fallback_window.close
-        )
+            notification = show_glass_notification(
+                fallback_window,
+                "Application Startup Failed",
+                f"{type(exc).__name__}: {exc}",
+                "error",
+            )
 
-        sys.exit(app.exec())
+            notification.finished.connect(
+                fallback_window.close
+            )
+
+        except Exception:
+            logger.exception(
+                "Could not display the startup error notification."
+            )
+
+            message_label.setText(
+                "The application could not start.\n\n"
+                f"{type(exc).__name__}: {exc}"
+            )
 
     sys.exit(app.exec())
 

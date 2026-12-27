@@ -2,11 +2,13 @@
 """
 Train all registered RUL models on each CMAPSS training subset.
 
-Saved artifacts:
-    models/FD001__linear_regression.joblib
-    models/FD001__random_forest.joblib
-    models/FD001__xgboost.joblib
-    ...
+Candidate artifacts:
+    models/linear_regression/FD001.joblib
+    models/random_forest/FD001.joblib
+    models/svr/FD001.joblib
+    models/xgboost/FD001.joblib
+
+Each algorithm has its own directory.
 
 Run:
     python train_model.py
@@ -38,6 +40,13 @@ PROJECT_DIR = Path(__file__).resolve().parent
 DATASET_DIR = PROJECT_DIR / "dataset" / "CMAPSSData"
 MODEL_DIR = PROJECT_DIR / "models"
 
+EXPECTED_SUBSETS = (
+    "FD001",
+    "FD002",
+    "FD003",
+    "FD004",
+)
+
 MAX_RUL = 125
 RANDOM_STATE = 42
 VALIDATION_SIZE = 0.20
@@ -49,6 +58,7 @@ COLUMNS = (
 )
 
 FEATURE_COLUMNS = COLUMNS[1:]
+EXPECTED_FEATURE_COUNT = len(FEATURE_COLUMNS)
 
 
 # ============================================================
@@ -97,11 +107,11 @@ def discover_models():
 
 
 # ============================================================
-# MODEL NAME
+# MODEL NAMING
 # ============================================================
 
 def model_slug(name):
-    """Convert a model name into a safe filename component."""
+    """Convert an algorithm name into a safe directory name."""
 
     slug = re.sub(
         r"[^a-z0-9]+",
@@ -117,12 +127,32 @@ def model_slug(name):
     return slug
 
 
+def get_model_directory(model_name):
+    """Return the directory belonging to one algorithm."""
+
+    return MODEL_DIR / model_slug(model_name)
+
+
+def get_candidate_path(model_name, subset):
+    """Return the candidate artifact path."""
+
+    if subset not in EXPECTED_SUBSETS:
+        raise ValueError(
+            f"Unsupported dataset subset: {subset}"
+        )
+
+    return (
+        get_model_directory(model_name)
+        / f"{subset}.joblib"
+    )
+
+
 # ============================================================
 # DATASET DISCOVERY
 # ============================================================
 
 def discover_datasets():
-    """Discover available CMAPSS training subsets."""
+    """Discover and validate all four required CMAPSS datasets."""
 
     if not DATASET_DIR.is_dir():
         raise FileNotFoundError(
@@ -131,16 +161,15 @@ def discover_datasets():
 
     datasets = {}
 
-    for path in sorted(DATASET_DIR.glob("train_*.txt")):
-        subset = path.stem.removeprefix("train_")
+    for subset in EXPECTED_SUBSETS:
+        path = DATASET_DIR / f"train_{subset}.txt"
 
-        if subset:
-            datasets[subset] = path
+        if not path.is_file():
+            raise FileNotFoundError(
+                f"Required training dataset is missing: {path}"
+            )
 
-    if not datasets:
-        raise FileNotFoundError(
-            f"No training datasets found in {DATASET_DIR}"
-        )
+        datasets[subset] = path
 
     return datasets
 
@@ -178,7 +207,6 @@ def load_training_data(path, subset):
         )
 
     for column in ("unit_id", "cycle"):
-
         column_values = dataframe[column].to_numpy()
 
         if (column_values <= 0).any():
@@ -201,6 +229,19 @@ def load_training_data(path, subset):
             f"{subset} contains duplicate engine-cycle records."
         )
 
+    engine_groups = dataframe.groupby("unit_id")
+
+    cycle_differences = engine_groups["cycle"].apply(
+        lambda values: values.sort_values().diff().dropna()
+    )
+
+    if (
+        cycle_differences != 1
+    ).any():
+        raise ValueError(
+            f"{subset} contains non-consecutive engine cycles."
+        )
+
     maximum_cycles = (
         dataframe.groupby("unit_id")["cycle"]
         .transform("max")
@@ -209,6 +250,13 @@ def load_training_data(path, subset):
     dataframe["RUL"] = (
         maximum_cycles - dataframe["cycle"]
     ).clip(upper=MAX_RUL)
+
+    if not np.isfinite(
+        dataframe["RUL"].to_numpy(dtype=float)
+    ).all():
+        raise ValueError(
+            f"{subset} generated invalid RUL targets."
+        )
 
     return dataframe
 
@@ -265,15 +313,53 @@ def split_training_data(dataframe):
 
 
 # ============================================================
+# PREDICTOR VALIDATION
+# ============================================================
+
+def validate_predictor(predictor):
+    """Validate the trained RULPredictor before saving."""
+
+    if not isinstance(predictor, RULPredictor):
+        raise TypeError(
+            "Artifact must be an RULPredictor."
+        )
+
+    if getattr(predictor, "_is_trained", False) is not True:
+        raise ValueError(
+            "Predictor is not marked as trained."
+        )
+
+    if predictor._feature_count != EXPECTED_FEATURE_COUNT:
+        raise ValueError(
+            f"Expected {EXPECTED_FEATURE_COUNT} features, "
+            f"received {predictor._feature_count}."
+        )
+
+    if predictor.feature_names != FEATURE_COLUMNS:
+        raise ValueError(
+            "Predictor feature names or feature order are incorrect."
+        )
+
+    return predictor
+
+
+# ============================================================
 # ARTIFACT SAVING
 # ============================================================
 
 def save_predictor(predictor, destination):
-    """Save a model atomically and verify deserialization."""
+    """
+    Save a predictor atomically and verify deserialization.
+
+    Temporary files are created in the destination directory,
+    ensuring the final replacement is on the same filesystem.
+    """
 
     destination = Path(destination)
 
-    MODEL_DIR.mkdir(
+    validate_predictor(predictor)
+
+    destination.parent.mkdir(
         parents=True,
         exist_ok=True,
     )
@@ -281,7 +367,7 @@ def save_predictor(predictor, destination):
     file_descriptor, temporary_name = tempfile.mkstemp(
         prefix=destination.stem + "_",
         suffix=".tmp",
-        dir=MODEL_DIR,
+        dir=destination.parent,
     )
 
     os.close(file_descriptor)
@@ -296,13 +382,7 @@ def save_predictor(predictor, destination):
             temporary_name
         )
 
-        if not isinstance(
-            reloaded,
-            RULPredictor,
-        ):
-            raise TypeError(
-                "Saved artifact is not a valid RULPredictor."
-            )
+        validate_predictor(reloaded)
 
         os.replace(
             temporary_name,
@@ -313,12 +393,62 @@ def save_predictor(predictor, destination):
         if os.path.exists(temporary_name):
             os.remove(temporary_name)
 
+    return destination
+
+
+# ============================================================
+# TRAIN ONE MODEL
+# ============================================================
+
+def train_one_model(
+    model_name,
+    model_factory,
+    subset,
+    X_train,
+    y_train,
+):
+    """Train and save one algorithm for one dataset."""
+
+    started = time.perf_counter()
+
+    destination = get_candidate_path(
+        model_name,
+        subset,
+    )
+
+    estimator = model_factory()
+
+    predictor = RULPredictor(
+        estimator
+    )
+
+    predictor.train(
+        X_train,
+        y_train,
+    )
+
+    save_predictor(
+        predictor,
+        destination,
+    )
+
+    elapsed = time.perf_counter() - started
+
+    print(
+        f"[SAVED] {model_name} | {subset} | "
+        f"{destination.relative_to(MODEL_DIR)} | "
+        f"{elapsed:.2f}s"
+    )
+
+    return destination
+
 
 # ============================================================
 # TRAIN ALL REGISTERED MODELS
 # ============================================================
 
 def train_registered_models():
+    """Train every registered algorithm on all four datasets."""
 
     registry = discover_models()
     datasets = discover_datasets()
@@ -340,29 +470,29 @@ def train_registered_models():
 
     if len(slugs) != len(set(slugs)):
         raise ValueError(
-            "Duplicate model filename detected in registry."
+            "Duplicate model directory names detected."
         )
 
     print("=" * 72)
     print("AIRCRAFT ENGINE HEALTH MONITORING")
-    print("TRAINING ALL REGISTERED MODELS")
+    print("MODEL TRAINING")
     print("=" * 72)
 
-    print("\nRegistered models:")
+    print("\nRegistered algorithms:")
 
     for name in registry:
-        print(f"  - {name}")
+        print(f"  - {name} -> {model_slug(name)}/")
 
-    print("\nAvailable datasets:")
+    print("\nRequired datasets:")
 
     for subset in datasets:
         print(f"  - {subset}")
 
     summary = {}
+    failures = []
 
     for subset, dataset_path in datasets.items():
-
-        print(f"\n{'=' * 72}")
+        print("\n" + "=" * 72)
         print(f"TRAINING DATASET: {subset}")
         print("=" * 72)
 
@@ -376,72 +506,52 @@ def train_registered_models():
                 split_training_data(dataframe)
             )
 
-        except Exception as exc:
+            print(
+                f"Training records: {len(X_train)}"
+            )
 
             print(
-                f"[DATASET FAILED] {subset}: "
+                f"Training engines: "
+                f"{dataframe['unit_id'].nunique()}"
+            )
+
+        except Exception as exc:
+            raise RuntimeError(
+                f"Could not prepare {subset}: "
                 f"{type(exc).__name__}: {exc}"
-            )
+            ) from exc
 
-            summary[subset] = {}
-            continue
+        summary[subset] = {}
 
-        subset_results = {}
-
-        for name, model_factory in registry.items():
-
-            started = time.perf_counter()
-
-            artifact_path = MODEL_DIR / (
-                f"{subset}__{model_slug(name)}.joblib"
-            )
-
+        for model_name, model_factory in registry.items():
             try:
-                estimator = model_factory()
-
-                predictor = RULPredictor(
-                    estimator
-                )
-
-                predictor.train(
+                artifact_path = train_one_model(
+                    model_name,
+                    model_factory,
+                    subset,
                     X_train,
                     y_train,
                 )
 
-                save_predictor(
-                    predictor,
-                    artifact_path,
-                )
-
-                elapsed = (
-                    time.perf_counter() - started
-                )
-
-                subset_results[name] = "SAVED"
-
-                print(
-                    f"[SAVED] {name} -> "
-                    f"{artifact_path.name} "
-                    f"({elapsed:.2f}s)"
-                )
+                summary[subset][model_name] = "SAVED"
 
             except Exception as exc:
+                summary[subset][model_name] = "FAILED"
 
-                subset_results[name] = "FAILED"
+                failures.append(
+                    (subset, model_name, exc)
+                )
 
                 print(
-                    f"[FAILED] {name}: "
+                    f"[FAILED] {model_name} on {subset}: "
                     f"{type(exc).__name__}: {exc}"
                 )
 
-        summary[subset] = subset_results
-
     # ========================================================
-    # FINAL TRAINING REPORT
+    # TRAINING SUMMARY
     # ========================================================
 
-    print("\n")
-    print("=" * 72)
+    print("\n" + "=" * 72)
     print("TRAINING SUMMARY")
     print("=" * 72)
 
@@ -449,7 +559,6 @@ def train_registered_models():
     total_failed = 0
 
     for subset, results in summary.items():
-
         saved = sum(
             status == "SAVED"
             for status in results.values()
@@ -464,21 +573,38 @@ def train_registered_models():
         total_failed += failed
 
         print(
-            f"{subset}: "
-            f"{saved} saved, {failed} failed"
+            f"{subset}: {saved} saved, {failed} failed"
         )
 
     print("-" * 72)
-
-    print(f"Total saved: {total_saved}")
+    print(f"Total saved:  {total_saved}")
     print(f"Total failed: {total_failed}")
+    print(f"Model directory: {MODEL_DIR}")
 
-    print(f"\nModel directory: {MODEL_DIR}")
-
-    if total_saved == 0:
-        raise RuntimeError(
-            "Training finished without saving any models."
+    if failures:
+        details = "\n".join(
+            f"{subset} / {name}: {exc}"
+            for subset, name, exc in failures
         )
+
+        raise RuntimeError(
+            "Training was incomplete. Comparison must not proceed.\n"
+            + details
+        )
+
+    expected_count = len(registry) * len(EXPECTED_SUBSETS)
+
+    if total_saved != expected_count:
+        raise RuntimeError(
+            f"Expected {expected_count} candidate models, "
+            f"but saved {total_saved}."
+        )
+
+    print(
+        "\nAll registered candidate models were trained successfully."
+    )
+
+    return summary
 
 
 if __name__ == "__main__":

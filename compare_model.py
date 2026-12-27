@@ -1,150 +1,454 @@
 
 """
 Compare trained candidate models and select the best model
-independently for each CMAPSS dataset.
+independently for each CMAPSS subset.
 
-Workflow:
-    1. Load candidate artifacts from models/.
-    2. Evaluate candidates on engine-disjoint validation data.
-    3. Select the lowest-MAE candidate.
-    4. Use RMSE as the tie-breaker.
-    5. Retrain the winner using all training engines.
-    6. Save the final selected model.
+Candidate artifacts:
+    models/linear_regression/FD001.joblib
+    models/random_forest/FD001.joblib
+    models/svr/FD001.joblib
+    models/xgboost/FD001.joblib
 
-Final artifacts:
-    models/FD001_best.joblib
-    models/FD002_best.joblib
-    models/FD003_best.joblib
-    models/FD004_best.joblib
+Selected artifacts:
+    models/FD001_linear_regression.joblib
+    models/FD002_random_forest.joblib
+    models/FD003_svr.joblib
+    models/FD004_xgboost.joblib
+
+Selection procedure:
+    1. Load each candidate model.
+    2. Evaluate candidates on the same engine-disjoint validation set.
+    3. Compare MAE and RMSE.
+    4. Select the candidate with the lowest MAE.
+    5. Retrain the winning algorithm on the complete training subset.
+    6. Save the selected model using its algorithm name.
+    7. Remove obsolete selected artifacts for that subset.
 
 Run:
     python compare_model.py
 """
 
+import re
 import time
 from pathlib import Path
 
 import joblib
 import numpy as np
+import pandas as pd
 
 from sklearn.metrics import (
     mean_absolute_error,
     mean_squared_error,
 )
+from sklearn.model_selection import GroupShuffleSplit
 
 from src.rul_predictor import RULPredictor
 
 from train_model import (
+    DATASET_DIR,
+    EXPECTED_SUBSETS,
     FEATURE_COLUMNS,
+    MAX_RUL,
     MODEL_DIR,
+    RANDOM_STATE,
+    VALIDATION_SIZE,
     discover_datasets,
     discover_models,
-    load_training_data,
+    get_candidate_path,
     model_slug,
     save_predictor,
-    split_training_data,
 )
 
 
 # ============================================================
-# MODEL EVALUATION
+# CONFIGURATION
 # ============================================================
 
-def evaluate_model(predictor, X_validation, y_validation):
-    """Calculate validation MAE and RMSE."""
+COLUMNS = (
+    ["unit_id", "cycle"]
+    + [f"setting_{i}" for i in range(1, 4)]
+    + [f"sensor_{i}" for i in range(1, 22)]
+)
 
-    predictions = np.asarray(
-        predictor.predict(X_validation),
+SELECTED_FILENAME_PATTERN = re.compile(
+    r"^(FD00[1-4])_([a-z0-9_]+)\.joblib$"
+)
+
+
+# ============================================================
+# LOAD AND VALIDATE DATASET
+# ============================================================
+
+def load_subset_dataframe(subset, dataset_path):
+    """Load one CMAPSS training subset and calculate capped RUL."""
+
+    dataframe = pd.read_csv(
+        dataset_path,
+        sep=r"\s+",
+        header=None,
+        names=COLUMNS,
         dtype=float,
-    ).reshape(-1)
-
-    actual = np.asarray(
-        y_validation,
-        dtype=float,
-    ).reshape(-1)
-
-    if predictions.shape != actual.shape:
-        raise ValueError(
-            "Prediction and target lengths do not match."
-        )
-
-    if not np.isfinite(predictions).all():
-        raise ValueError(
-            "Model generated non-finite predictions."
-        )
-
-    if not np.isfinite(actual).all():
-        raise ValueError(
-            "Validation targets contain non-finite values."
-        )
-
-    mae = float(
-        mean_absolute_error(
-            actual,
-            predictions,
-        )
     )
 
-    rmse = float(
-        np.sqrt(
-            mean_squared_error(
-                actual,
-                predictions,
+    if dataframe.empty:
+        raise ValueError(
+            f"{subset} training dataset is empty."
+        )
+
+    values = dataframe.to_numpy(dtype=float)
+
+    if not np.isfinite(values).all():
+        raise ValueError(
+            f"{subset} contains missing or non-finite values."
+        )
+
+    for column in ("unit_id", "cycle"):
+        column_values = dataframe[column].to_numpy()
+
+        if (column_values <= 0).any():
+            raise ValueError(
+                f"{subset}: invalid {column} values."
+            )
+
+        if not np.equal(
+            column_values,
+            np.floor(column_values),
+        ).all():
+            raise ValueError(
+                f"{subset}: {column} must contain integers."
+            )
+
+    if dataframe.duplicated(
+        ["unit_id", "cycle"]
+    ).any():
+        raise ValueError(
+            f"{subset} contains duplicate engine-cycle records."
+        )
+
+    cycle_differences = (
+        dataframe.groupby("unit_id")["cycle"]
+        .apply(
+            lambda values: (
+                values.sort_values()
+                .diff()
+                .dropna()
             )
         )
     )
 
-    return mae, rmse
+    if not cycle_differences.empty:
+        if (cycle_differences != 1).any():
+            raise ValueError(
+                f"{subset} contains non-consecutive engine cycles."
+            )
+
+    maximum_cycles = (
+        dataframe.groupby("unit_id")["cycle"]
+        .transform("max")
+    )
+
+    dataframe["RUL"] = (
+        maximum_cycles - dataframe["cycle"]
+    ).clip(upper=MAX_RUL)
+
+    return dataframe
 
 
 # ============================================================
-# CANDIDATE VALIDATION
+# CREATE THE SAME ENGINE-DISJOINT VALIDATION SPLIT
 # ============================================================
 
-def load_candidate(candidate_path):
-    """Load and validate a candidate model artifact."""
+def create_validation_split(dataframe):
+    """
+    Create the deterministic engine-disjoint split used
+    during candidate training.
+    """
 
-    if not candidate_path.is_file():
+    X = dataframe[FEATURE_COLUMNS]
+    y = dataframe["RUL"]
+    groups = dataframe["unit_id"]
+
+    if groups.nunique() < 2:
+        raise ValueError(
+            "At least two engines are required for validation."
+        )
+
+    splitter = GroupShuffleSplit(
+        n_splits=1,
+        test_size=VALIDATION_SIZE,
+        random_state=RANDOM_STATE,
+    )
+
+    train_indices, validation_indices = next(
+        splitter.split(
+            X,
+            y,
+            groups=groups,
+        )
+    )
+
+    train_engines = set(
+        groups.iloc[train_indices]
+    )
+
+    validation_engines = set(
+        groups.iloc[validation_indices]
+    )
+
+    if train_engines.intersection(validation_engines):
+        raise RuntimeError(
+            "Engine leakage detected in validation split."
+        )
+
+    return (
+        X.iloc[train_indices],
+        X.iloc[validation_indices],
+        y.iloc[train_indices],
+        y.iloc[validation_indices],
+    )
+
+
+# ============================================================
+# VALIDATE CANDIDATE MODEL
+# ============================================================
+
+def load_candidate_model(path):
+    """Load and validate one trained candidate artifact."""
+
+    path = Path(path)
+
+    if not path.is_file():
         raise FileNotFoundError(
-            f"Candidate artifact not found: "
-            f"{candidate_path.name}"
+            f"Candidate model not found: {path}"
         )
 
-    predictor = joblib.load(candidate_path)
+    if path.stat().st_size == 0:
+        raise ValueError(
+            f"Candidate model is empty: {path}"
+        )
 
-    if not isinstance(
-        predictor,
-        RULPredictor,
-    ):
+    predictor = joblib.load(path)
+
+    if not isinstance(predictor, RULPredictor):
         raise TypeError(
-            "Candidate artifact is not an RULPredictor."
+            f"Expected RULPredictor, received "
+            f"{type(predictor).__name__}."
         )
 
-    if not getattr(
-        predictor,
-        "_is_trained",
-        False,
-    ):
+    if getattr(predictor, "_is_trained", False) is not True:
         raise ValueError(
             "Candidate predictor is not trained."
         )
 
-    if predictor.feature_names != FEATURE_COLUMNS:
-        raise ValueError(
-            "Candidate feature names do not match "
-            "the expected CMAPSS feature order."
-        )
-
     if predictor._feature_count != len(FEATURE_COLUMNS):
         raise ValueError(
-            "Candidate feature count is incorrect."
+            "Candidate model has an incorrect feature count."
+        )
+
+    if predictor.feature_names != FEATURE_COLUMNS:
+        raise ValueError(
+            "Candidate model feature names or ordering are incorrect."
         )
 
     return predictor
 
 
 # ============================================================
-# COMPARE MODELS FOR ONE DATASET
+# EVALUATE ONE CANDIDATE
+# ============================================================
+
+def evaluate_candidate(
+    model_name,
+    subset,
+    X_validation,
+    y_validation,
+):
+    """Evaluate one candidate and return its metrics."""
+
+    candidate_path = get_candidate_path(
+        model_name,
+        subset,
+    )
+
+    predictor = load_candidate_model(
+        candidate_path
+    )
+
+    predictions = np.asarray(
+        predictor.predict(X_validation),
+        dtype=float,
+    ).reshape(-1)
+
+    if predictions.shape != (len(y_validation),):
+        raise ValueError(
+            "Candidate returned an incorrect number of predictions."
+        )
+
+    if not np.isfinite(predictions).all():
+        raise ValueError(
+            "Candidate returned non-finite predictions."
+        )
+
+    mae = mean_absolute_error(
+        y_validation,
+        predictions,
+    )
+
+    rmse = np.sqrt(
+        mean_squared_error(
+            y_validation,
+            predictions,
+        )
+    )
+
+    return {
+        "model_name": model_name,
+        "slug": model_slug(model_name),
+        "mae": float(mae),
+        "rmse": float(rmse),
+        "candidate_path": candidate_path,
+    }
+
+
+# ============================================================
+# SELECT THE BEST MODEL
+# ============================================================
+
+def select_best_model(results):
+    """
+    Select by lowest MAE.
+
+    RMSE and algorithm name provide deterministic tie-breaking.
+    """
+
+    if not results:
+        raise RuntimeError(
+            "No candidate models were successfully evaluated."
+        )
+
+    return min(
+        results,
+        key=lambda result: (
+            result["mae"],
+            result["rmse"],
+            result["slug"],
+        ),
+    )
+
+
+# ============================================================
+# SAVE SELECTED MODEL
+# ============================================================
+
+def get_selected_model_path(subset, algorithm_slug):
+    """Return the root-level selected model path."""
+
+    return MODEL_DIR / (
+        f"{subset}_{algorithm_slug}.joblib"
+    )
+
+
+def remove_obsolete_selections(subset, selected_path):
+    """
+    Remove other selected artifacts for this subset.
+
+    This function is called only after the new selected
+    artifact has been saved and successfully reloaded.
+    """
+
+    for path in MODEL_DIR.glob(
+        f"{subset}_*.joblib"
+    ):
+        if path == selected_path:
+            continue
+
+        if SELECTED_FILENAME_PATTERN.fullmatch(
+            path.name
+        ):
+            path.unlink()
+
+            print(
+                f"[REMOVED OBSOLETE SELECTION] {path.name}"
+            )
+
+
+def train_and_save_selected_model(
+    model_name,
+    subset,
+    dataframe,
+):
+    """
+    Retrain the winning algorithm on the complete training
+    subset and save the selected artifact.
+    """
+
+    registry = discover_models()
+
+    if model_name not in registry:
+        raise KeyError(
+            f"Selected algorithm is no longer registered: {model_name}"
+        )
+
+    X = dataframe[FEATURE_COLUMNS]
+    y = dataframe["RUL"]
+
+    estimator = registry[model_name]()
+
+    predictor = RULPredictor(
+        estimator
+    )
+
+    predictor.train(
+        X,
+        y,
+    )
+
+    algorithm_slug = model_slug(
+        model_name
+    )
+
+    selected_path = get_selected_model_path(
+        subset,
+        algorithm_slug,
+    )
+
+    save_predictor(
+        predictor,
+        selected_path,
+    )
+
+    # Verify the newly saved artifact before removing old selections.
+    reloaded = load_candidate_model(
+        selected_path
+    )
+
+    sample_predictions = np.asarray(
+        reloaded.predict(
+            X.iloc[:2]
+        ),
+        dtype=float,
+    ).reshape(-1)
+
+    if len(sample_predictions) != min(2, len(X)):
+        raise ValueError(
+            "Selected model failed its post-save prediction check."
+        )
+
+    if not np.isfinite(sample_predictions).all():
+        raise ValueError(
+            "Selected model produced non-finite post-save predictions."
+        )
+
+    remove_obsolete_selections(
+        subset,
+        selected_path,
+    )
+
+    return selected_path
+
+
+# ============================================================
+# COMPARE ALL MODELS FOR ONE SUBSET
 # ============================================================
 
 def compare_subset(
@@ -152,218 +456,124 @@ def compare_subset(
     dataset_path,
     registry,
 ):
-    """Select and save the best model for one dataset."""
+    """Compare all registered algorithms for one subset."""
 
-    print("\n" + "=" * 72)
+    print("\n" + "=" * 76)
     print(f"MODEL COMPARISON: {subset}")
-    print("=" * 72)
+    print("=" * 76)
 
-    # Load this subset's training data.
-    dataframe = load_training_data(
-        dataset_path,
+    dataframe = load_subset_dataframe(
         subset,
+        dataset_path,
     )
 
-    # Recreate the deterministic engine-disjoint split.
     (
         X_train,
         X_validation,
         y_train,
         y_validation,
-    ) = split_training_data(dataframe)
+    ) = create_validation_split(
+        dataframe
+    )
 
-    results = {}
+    print(
+        f"Training records:   {len(X_train)}"
+    )
+    print(
+        f"Validation records: {len(X_validation)}"
+    )
+    print(
+        f"Training engines:   "
+        f"{dataframe.loc[X_train.index, 'unit_id'].nunique()}"
+    )
+    print(
+        f"Validation engines: "
+        f"{dataframe.loc[X_validation.index, 'unit_id'].nunique()}"
+    )
 
-    # ========================================================
-    # EVALUATE EVERY REGISTERED CANDIDATE
-    # ========================================================
+    results = []
 
     for model_name in registry:
-
-        candidate_path = MODEL_DIR / (
-            f"{subset}__{model_slug(model_name)}.joblib"
-        )
-
         started = time.perf_counter()
 
         try:
-            predictor = load_candidate(
-                candidate_path
-            )
-
-            mae, rmse = evaluate_model(
-                predictor,
+            result = evaluate_candidate(
+                model_name,
+                subset,
                 X_validation,
                 y_validation,
             )
+
+            results.append(result)
 
             elapsed = (
                 time.perf_counter() - started
             )
 
-            results[model_name] = {
-                "status": "success",
-                "mae": mae,
-                "rmse": rmse,
-                "artifact": candidate_path.name,
-                "seconds": round(elapsed, 3),
-            }
-
             print(
-                f"[SUCCESS] {model_name:24s} "
-                f"MAE={mae:.5f} "
-                f"RMSE={rmse:.5f} "
-                f"Time={elapsed:.2f}s"
+                f"[EVALUATED] {model_name:<22} "
+                f"MAE: {result['mae']:.4f} | "
+                f"RMSE: {result['rmse']:.4f} | "
+                f"{elapsed:.2f}s"
             )
 
         except Exception as exc:
-
-            results[model_name] = {
-                "status": "failed",
-                "error": (
-                    f"{type(exc).__name__}: {exc}"
-                ),
-            }
-
             print(
                 f"[FAILED] {model_name}: "
                 f"{type(exc).__name__}: {exc}"
             )
 
-    # ========================================================
-    # SELECT WINNER
-    # ========================================================
+    if not results:
+        raise RuntimeError(
+            f"No candidate models could be evaluated for {subset}."
+        )
 
-    successful = {
-        name: result
-        for name, result in results.items()
-        if result["status"] == "success"
+    winner = select_best_model(
+        results
+    )
+
+    print("\nSelected candidate:")
+    print(
+        f"  Algorithm: {winner['model_name']}"
+    )
+    print(
+        f"  MAE:       {winner['mae']:.4f}"
+    )
+    print(
+        f"  RMSE:      {winner['rmse']:.4f}"
+    )
+
+    selected_path = train_and_save_selected_model(
+        winner["model_name"],
+        subset,
+        dataframe,
+    )
+
+    print("\nFinal selected model:")
+    print(
+        f"  {selected_path}"
+    )
+
+    return {
+        "subset": subset,
+        "model_name": winner["model_name"],
+        "slug": winner["slug"],
+        "mae": winner["mae"],
+        "rmse": winner["rmse"],
+        "selected_path": selected_path,
+        "evaluated_candidates": len(results),
     }
-
-    if not successful:
-
-        print(
-            f"\n[NO WINNER] "
-            f"No valid candidate exists for {subset}."
-        )
-
-        return None, results
-
-    winner_name = min(
-        successful,
-        key=lambda name: (
-            successful[name]["mae"],
-            successful[name]["rmse"],
-        ),
-    )
-
-    winner_result = successful[winner_name]
-
-    print("\n" + "-" * 72)
-    print(f"WINNER: {winner_name}")
-    print(f"Validation MAE:  {winner_result['mae']:.5f}")
-    print(f"Validation RMSE: {winner_result['rmse']:.5f}")
-    print("-" * 72)
-
-    # ========================================================
-    # RETRAIN WINNER USING ALL TRAINING ENGINES
-    # ========================================================
-
-    print(
-        f"\nRetraining {winner_name} "
-        f"using all training engines..."
-    )
-
-    final_predictor = RULPredictor(
-        registry[winner_name]()
-    )
-
-    final_predictor.train(
-        dataframe[FEATURE_COLUMNS],
-        dataframe["RUL"],
-    )
-
-    # ========================================================
-    # SAVE FINAL SELECTED MODEL
-    # ========================================================
-
-    best_path = MODEL_DIR / (
-        f"{subset}_best.joblib"
-    )
-
-    save_predictor(
-        final_predictor,
-        best_path,
-    )
-
-    # ========================================================
-    # VERIFY FINAL SELECTED ARTIFACT
-    # ========================================================
-
-    reloaded = joblib.load(
-        best_path
-    )
-
-    if not isinstance(
-        reloaded,
-        RULPredictor,
-    ):
-        raise TypeError(
-            "Final selected artifact has an invalid type."
-        )
-
-    if not getattr(
-        reloaded,
-        "_is_trained",
-        False,
-    ):
-        raise ValueError(
-            "Final selected artifact is not trained."
-        )
-
-    if reloaded.feature_names != FEATURE_COLUMNS:
-        raise ValueError(
-            "Final selected artifact has incorrect feature names."
-        )
-
-    sample = dataframe[
-        FEATURE_COLUMNS
-    ].iloc[[0]]
-
-    sample_prediction = np.asarray(
-        reloaded.predict(sample),
-        dtype=float,
-    ).reshape(-1)
-
-    if sample_prediction.shape != (1,):
-        raise ValueError(
-            "Final model failed its sample prediction check."
-        )
-
-    if not np.isfinite(
-        sample_prediction
-    ).all():
-        raise ValueError(
-            "Final model produced a non-finite prediction."
-        )
-
-    print("\n[SELECTED MODEL SAVED]")
-    print(f"Dataset: {subset}")
-    print(f"Algorithm: {winner_name}")
-    print(f"Artifact: {best_path.name}")
-    print(
-        f"Sample prediction: "
-        f"{sample_prediction[0]:.4f}"
-    )
-
-    return winner_name, results
 
 
 # ============================================================
-# COMPARE ALL DATASETS
+# MAIN
 # ============================================================
 
 def main():
+    print("=" * 76)
+    print("AIRCRAFT ENGINE HEALTH MONITORING")
+    print("MODEL COMPARISON AND SELECTION")
+    print("=" * 76)
 
     MODEL_DIR.mkdir(
         parents=True,
@@ -371,98 +581,132 @@ def main():
     )
 
     registry = discover_models()
-    datasets = discover_datasets()
 
     if not registry:
         raise RuntimeError(
-            "No models are registered."
+            "No registered models were discovered."
         )
 
-    if not datasets:
-        raise RuntimeError(
-            "No training datasets were discovered."
+    slugs = [
+        model_slug(name)
+        for name in registry
+    ]
+
+    if len(slugs) != len(set(slugs)):
+        raise ValueError(
+            "Duplicate model filename detected in model registry."
         )
 
-    print("=" * 72)
-    print("AIRCRAFT ENGINE HEALTH MONITORING")
-    print("MODEL COMPARISON AND SELECTION")
-    print("=" * 72)
+    datasets = discover_datasets()
 
-    print("\nSelection criteria:")
-    print("  Primary metric: validation MAE")
-    print("  Tie-breaker: validation RMSE")
-    print("  Validation: engine-disjoint")
-    print("  Final training: all available training engines")
+    missing_subsets = (
+        set(EXPECTED_SUBSETS)
+        - set(datasets)
+    )
 
-    selected_models = {}
+    if missing_subsets:
+        raise FileNotFoundError(
+            "Missing required datasets: "
+            + ", ".join(sorted(missing_subsets))
+        )
 
-    for subset, dataset_path in datasets.items():
+    print("\nRegistered algorithms:")
+
+    for name in registry:
+        print(
+            f"  - {name} ({model_slug(name)})"
+        )
+
+    print("\nStarting independent subset comparisons...")
+
+    summary = {}
+    failed_subsets = []
+
+    for subset in EXPECTED_SUBSETS:
+        started = time.perf_counter()
 
         try:
-
-            winner, _results = compare_subset(
+            result = compare_subset(
                 subset,
-                dataset_path,
+                datasets[subset],
                 registry,
             )
 
-            if winner is not None:
-                selected_models[subset] = winner
+            summary[subset] = result
 
-        except Exception as exc:
+            elapsed = (
+                time.perf_counter() - started
+            )
 
             print(
-                f"\n[DATASET FAILED] {subset}: "
+                f"\n[COMPLETED] {subset} "
+                f"({elapsed:.2f}s)"
+            )
+
+        except Exception as exc:
+            failed_subsets.append(subset)
+
+            print(
+                f"\n[SUBSET FAILED] {subset}: "
                 f"{type(exc).__name__}: {exc}"
             )
 
     # ========================================================
-    # FINAL SELECTION REPORT
+    # FINAL REPORT
     # ========================================================
 
-    print("\n" + "=" * 72)
+    print("\n")
+    print("=" * 76)
     print("FINAL MODEL SELECTION REPORT")
-    print("=" * 72)
+    print("=" * 76)
 
-    for subset in datasets:
+    if summary:
+        print(
+            f"\n{'SUBSET':<10}"
+            f"{'SELECTED MODEL':<24}"
+            f"{'MAE':>12}"
+            f"{'RMSE':>12}"
+        )
 
-        if subset in selected_models:
+        print("-" * 58)
+
+        for subset in EXPECTED_SUBSETS:
+            result = summary.get(subset)
+
+            if result is None:
+                print(
+                    f"{subset:<10}FAILED"
+                )
+                continue
 
             print(
-                f"[SELECTED] {subset}: "
-                f"{selected_models[subset]} "
-                f"-> {subset}_best.joblib"
+                f"{subset:<10}"
+                f"{result['model_name']:<24}"
+                f"{result['mae']:>12.4f}"
+                f"{result['rmse']:>12.4f}"
             )
 
-        else:
-
-            print(
-                f"[NOT SELECTED] {subset}: "
-                f"No valid winner."
-            )
-
-    print("\nSelected models:", len(selected_models))
-    print("Available datasets:", len(datasets))
+    print("\nSelected artifact directory:")
+    print(MODEL_DIR)
 
     print(
-        f"\nFinal model directory: {MODEL_DIR}"
+        f"\nSuccessful subsets: "
+        f"{len(summary)}/{len(EXPECTED_SUBSETS)}"
     )
 
-    if not selected_models:
-
-        raise SystemExit(
-            "No best model was selected."
+    if failed_subsets:
+        print(
+            "Failed subsets: "
+            + ", ".join(failed_subsets)
         )
 
-    if len(selected_models) != len(datasets):
-
-        raise SystemExit(
-            "Some datasets did not receive a selected model. "
-            "Review the errors before using the application."
+    if len(summary) != len(EXPECTED_SUBSETS):
+        raise RuntimeError(
+            "Model selection did not complete for every required subset."
         )
 
     print(
-        "\nModel selection completed successfully."
+        "\n[SUCCESS] Selected models saved for all four subsets."
     )
 
 
