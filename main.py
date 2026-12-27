@@ -766,14 +766,63 @@ def predict_engine(
     persistence_error = None
 
     if save:
+
         if database is None:
+
             persistence_error = (
                 "Prediction was calculated, but history could not "
                 "be saved because the database is unavailable."
             )
 
         else:
+
             try:
+
+                feature_values = {
+                    column: float(selected_row[column])
+                    for column in feature_columns
+                }
+
+                snapshot = {
+                    "model_name": type(
+                        predictor.model
+                    ).__name__,
+
+                    "dataset": subset,
+
+                    "engine_id": int(unit_id),
+
+                    "cycle": int(selected_cycle),
+
+                    "max_cycle": int(
+                        engine_data["cycle"].max()
+                    ),
+
+                    "predicted_rul": float(predicted_rul),
+
+                    "health_status": str(health_status),
+
+                    "maintenance_status": str(
+                        maintenance["status"]
+                    ),
+
+                    "recommendation": str(
+                        maintenance["recommendation"]
+                    ),
+
+                    "sensor_values": {
+                        key: float(value)
+                        for key, value in sensor_values.items()
+                    },
+
+                    "operating_settings": {
+                        key: float(value)
+                        for key, value in operating_settings.items()
+                    },
+
+                    "feature_values": feature_values,
+                }
+
                 record_id = database.save_prediction(
                     subset=subset,
                     unit_id=unit_id,
@@ -781,9 +830,11 @@ def predict_engine(
                     predicted_rul=predicted_rul,
                     status=maintenance["status"],
                     recommendation=maintenance["recommendation"],
+                    snapshot=snapshot,
                 )
 
             except Exception as exc:
+
                 persistence_error = (
                     "Prediction was calculated successfully, but "
                     f"saving it to history failed: {exc}"

@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import math
 import sqlite3
-
+import json
 from contextlib import closing
 from numbers import Real
 from pathlib import Path
@@ -59,6 +59,7 @@ class Database:
         "status",
         "recommendation",
         "created_at",
+        "snapshot_json",
     }
 
     LFS_POINTER_SIGNATURE = (
@@ -144,11 +145,15 @@ class Database:
 
             self._validate_existing_file()
 
+            self._ensure_snapshot_column()
+
             self.create_table()
 
         else:
 
             self._validate_existing_file()
+
+            self._ensure_snapshot_column()
 
             self._validate_schema()
 
@@ -323,7 +328,8 @@ class Database:
                     CHECK(predicted_rul >= 0 AND predicted_rul <= 125),
                 status TEXT NOT NULL,
                 recommendation TEXT NOT NULL,
-                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                snapshot_json TEXT
             )
         """
 
@@ -357,6 +363,48 @@ class Database:
                 "Failed to initialize the prediction database."
             ) from error
 
+    def _ensure_snapshot_column(self) -> None:
+        """
+        Add snapshot_json to an existing prediction table.
+
+        This is an additive migration. Existing history records
+        remain intact and receive NULL for the new column.
+        """
+
+        try:
+
+            with closing(self._connect()) as connection:
+
+                with connection:
+
+                    columns = connection.execute(
+                        "PRAGMA table_info(predictions)"
+                    ).fetchall()
+
+                    existing_columns = {
+                        column[1]
+                        for column in columns
+                    }
+
+                    if "snapshot_json" not in existing_columns:
+
+                        connection.execute(
+                            """
+                            ALTER TABLE predictions
+                            ADD COLUMN snapshot_json TEXT
+                            """
+                        )
+
+            self._available = True
+
+        except sqlite3.Error as error:
+
+            self._available = False
+
+            raise RuntimeError(
+                "Failed to migrate the prediction history database."
+            ) from error
+        
     # ========================================================
     # SCHEMA VALIDATION
     # ========================================================
@@ -647,8 +695,9 @@ class Database:
         predicted_rul,
         status,
         recommendation,
+        snapshot=None,
     ):
-        """Validate and save one prediction record."""
+        """Validate and save one prediction with its complete snapshot."""
 
         values = self._validate_prediction(
             subset,
@@ -659,6 +708,32 @@ class Database:
             recommendation,
         )
 
+        if snapshot is not None:
+
+            if not isinstance(snapshot, dict):
+
+                raise TypeError(
+                    "Prediction snapshot must be a dictionary."
+                )
+
+            try:
+
+                snapshot_json = json.dumps(
+                    snapshot,
+                    allow_nan=False,
+                    separators=(",", ":"),
+                )
+
+            except (TypeError, ValueError) as error:
+
+                raise ValueError(
+                    "Prediction snapshot contains invalid data."
+                ) from error
+
+        else:
+
+            snapshot_json = None
+
         query = """
             INSERT INTO predictions (
                 subset,
@@ -666,9 +741,10 @@ class Database:
                 cycle,
                 predicted_rul,
                 status,
-                recommendation
+                recommendation,
+                snapshot_json
             )
-            VALUES (?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
         """
 
         try:
@@ -679,7 +755,7 @@ class Database:
 
                     cursor = connection.execute(
                         query,
-                        values,
+                        (*values, snapshot_json),
                     )
 
                     record_id = cursor.lastrowid
@@ -875,7 +951,8 @@ class Database:
                 predicted_rul,
                 status,
                 recommendation,
-                created_at
+                created_at,
+                snapshot_json
             FROM predictions
             ORDER BY id DESC
             LIMIT ?

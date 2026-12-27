@@ -1235,14 +1235,14 @@ class MainWindow(QMainWindow):
             result = predict_engine(
                 self.current_subset,
                 self.current_unit_id,
-                selected_cycle=cycle,
+                selected_cycle=int(cycle),
                 save=False,
             )
 
             self._apply_result(result)
 
             applied_cycle = (
-                self.applied_result.get("cycle")
+                int(self.applied_result["cycle"])
                 if self.applied_result is not None
                 else None
             )
@@ -1252,7 +1252,7 @@ class MainWindow(QMainWindow):
             )
 
             self.rotary_cycle_panel.set_action_buttons_enabled(
-                True,
+                has_pending_change,
                 has_pending_change,
             )
 
@@ -1327,7 +1327,7 @@ class MainWindow(QMainWindow):
             self._apply_result(result)
 
             self.rotary_cycle_panel.set_action_buttons_enabled(
-                True,
+                False,
                 False,
             )
 
@@ -1374,7 +1374,7 @@ class MainWindow(QMainWindow):
             self._apply_result(self.applied_result)
 
             self.rotary_cycle_panel.set_action_buttons_enabled(
-                True,
+                False,
                 False,
             )
 
