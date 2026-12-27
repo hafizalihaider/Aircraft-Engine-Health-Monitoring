@@ -1,21 +1,125 @@
 
-from pathlib import Path
-
-from PySide6.QtCore import Qt
-from PySide6.QtGui import QPixmap
+from PySide6.QtCore import Qt, QByteArray, QSize
+from PySide6.QtGui import QIcon, QPixmap, QPainter
+from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QWidget,
     QHBoxLayout,
-    QVBoxLayout,
     QLabel,
     QPushButton,
-    QSizePolicy,
-    QFrame,
 )
 
 
 class CustomTitleBar(QWidget):
-    HEIGHT = 58
+    HEIGHT = 52
+
+    # Precision Geometry SVG Icon Family
+    # Shared 32 x 32 coordinate system and consistent stroke language.
+
+    MINIMIZE_SVG = """
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+        <path
+            d="M5 11H27"
+            fill="none"
+            stroke="#BBD3E2"
+            stroke-width="1.7"
+            stroke-linecap="square"
+        />
+        <path
+            d="M9 21H23"
+            fill="none"
+            stroke="#55CBE8"
+            stroke-width="2.2"
+            stroke-linecap="square"
+        />
+        <path
+            d="M12 26H20"
+            fill="none"
+            stroke="#BBD3E2"
+            stroke-width="1.2"
+            stroke-linecap="square"
+            opacity="0.65"
+        />
+    </svg>
+    """
+
+    MAXIMIZE_SVG = """
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+        <path
+            d="
+                M7 13V7H13
+                M19 7H25V13
+                M25 19V25H19
+                M13 25H7V19
+            "
+            fill="none"
+            stroke="#BBD3E2"
+            stroke-width="1.8"
+            stroke-linecap="square"
+            stroke-linejoin="miter"
+        />
+        <path
+            d="M12 12H20V20H12Z"
+            fill="none"
+            stroke="#55CBE8"
+            stroke-width="1.6"
+            stroke-linejoin="miter"
+        />
+    </svg>
+    """
+
+    RESTORE_SVG = """
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+        <path
+            d="M12 7H25V20"
+            fill="none"
+            stroke="#BBD3E2"
+            stroke-width="1.7"
+            stroke-linecap="square"
+            stroke-linejoin="miter"
+        />
+        <path
+            d="M7 12H20V25H7Z"
+            fill="none"
+            stroke="#55CBE8"
+            stroke-width="1.9"
+            stroke-linejoin="miter"
+        />
+        <path
+            d="M12 12V7"
+            fill="none"
+            stroke="#BBD3E2"
+            stroke-width="1.2"
+            opacity="0.65"
+        />
+    </svg>
+    """
+
+    CLOSE_SVG = """
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32">
+        <path
+            d="M8 8L14 14 M18 18L24 24"
+            fill="none"
+            stroke="#F0F5F8"
+            stroke-width="1.9"
+            stroke-linecap="square"
+        />
+        <path
+            d="M24 8L18 14 M14 18L8 24"
+            fill="none"
+            stroke="#F0F5F8"
+            stroke-width="1.9"
+            stroke-linecap="square"
+        />
+        <path
+            d="M14 14L18 18 M14 18L18 14"
+            fill="none"
+            stroke="#55CBE8"
+            stroke-width="1.4"
+            stroke-linecap="square"
+        />
+    </svg>
+    """
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -26,121 +130,59 @@ class CustomTitleBar(QWidget):
         self.setFixedHeight(self.HEIGHT)
 
         root = QHBoxLayout(self)
-        root.setContentsMargins(18, 0, 10, 0)
-        root.setSpacing(14)
+        root.setContentsMargins(24, 0, 15, 0)
+        root.setSpacing(15)
 
-        # -------------------------------------------------
-        # BRAND
-        # -------------------------------------------------
-
-        self.logo = QLabel()
-        self.logo.setObjectName("brandLogo")
-        self.logo.setFixedSize(36, 36)
-        self.logo.setAlignment(Qt.AlignmentFlag.AlignCenter)
-
-        logo_path = (
-            Path(__file__).resolve().parent.parent
-            / "assets"
-            / "logo"
-            / "aircraft_logo.jpg"
-        )
-
-        if logo_path.is_file():
-            pixmap = QPixmap(str(logo_path))
-
-            if not pixmap.isNull():
-                self.logo.setPixmap(
-                    pixmap.scaled(
-                        34,
-                        34,
-                        Qt.AspectRatioMode.KeepAspectRatio,
-                        Qt.TransformationMode.SmoothTransformation,
-                    )
-                )
-
-        self.logo.setAttribute(
+        # Left title accent
+        self.accent = QWidget(self)
+        self.accent.setObjectName("titleAccent")
+        self.accent.setFixedSize(3, 25)
+        self.accent.setAttribute(
             Qt.WidgetAttribute.WA_TransparentForMouseEvents
         )
 
-        root.addWidget(self.logo)
+        root.addWidget(self.accent)
 
-        # Branding text
-        brand_layout = QVBoxLayout()
-        brand_layout.setContentsMargins(0, 0, 0, 0)
-        brand_layout.setSpacing(2)
-
+        # Application title
         self.title_label = QLabel(
-            "AIRCRAFT ENGINE"
+            "Aircraft Health Monitoring System"
         )
-        self.title_label.setObjectName("brandTitle")
-
-        self.subtitle_label = QLabel(
-            "HEALTH MONITORING SYSTEM"
-        )
-        self.subtitle_label.setObjectName("brandSubtitle")
-
-        for label in (
-            self.title_label,
-            self.subtitle_label,
-        ):
-            label.setAttribute(
-                Qt.WidgetAttribute.WA_TransparentForMouseEvents
-            )
-
-        brand_layout.addWidget(self.title_label)
-        brand_layout.addWidget(self.subtitle_label)
-
-        brand_container = QWidget()
-        brand_container.setLayout(brand_layout)
-        brand_container.setAttribute(
+        self.title_label.setObjectName("applicationTitle")
+        self.title_label.setAttribute(
             Qt.WidgetAttribute.WA_TransparentForMouseEvents
         )
 
-        root.addWidget(brand_container)
-
-        # Accent divider
-        divider = QFrame()
-        divider.setObjectName("brandDivider")
-        divider.setFixedSize(1, 28)
-
-        root.addWidget(divider)
-
-        # Console label
-        self.console_label = QLabel(
-            "ENGINE INTELLIGENCE CONSOLE"
-        )
-        self.console_label.setObjectName("consoleLabel")
-        self.console_label.setAttribute(
-            Qt.WidgetAttribute.WA_TransparentForMouseEvents
-        )
-
-        root.addWidget(self.console_label)
+        root.addWidget(self.title_label)
 
         root.addStretch(1)
 
-        # -------------------------------------------------
-        # WINDOW CONTROLS
-        # -------------------------------------------------
+        # Window controls
+        controls = QWidget(self)
+        controls.setObjectName("windowControls")
 
-        self.minimize_button = QPushButton("−")
-        self.minimize_button.setObjectName("windowMinimize")
-        self.minimize_button.setToolTip("Minimize")
-        self.minimize_button.clicked.connect(
-            self._window.showMinimized
+        controls_layout = QHBoxLayout(controls)
+        controls_layout.setContentsMargins(4, 4, 4, 4)
+        controls_layout.setSpacing(3)
+
+        self.minimize_button = self._create_button(
+            "windowMinimize",
+            "Minimize",
+            self.MINIMIZE_SVG,
+            self._window.showMinimized,
         )
 
-        self.maximize_button = QPushButton("□")
-        self.maximize_button.setObjectName("windowMaximize")
-        self.maximize_button.setToolTip("Maximize")
-        self.maximize_button.clicked.connect(
-            self.toggle_maximize
+        self.maximize_button = self._create_button(
+            "windowMaximize",
+            "Maximize",
+            self.MAXIMIZE_SVG,
+            self.toggle_maximize,
         )
 
-        self.close_button = QPushButton("×")
-        self.close_button.setObjectName("windowClose")
-        self.close_button.setToolTip("Close")
-        self.close_button.clicked.connect(
-            self._window.close
+        self.close_button = self._create_button(
+            "windowClose",
+            "Close",
+            self.CLOSE_SVG,
+            self._window.close,
         )
 
         for button in (
@@ -148,81 +190,105 @@ class CustomTitleBar(QWidget):
             self.maximize_button,
             self.close_button,
         ):
-            button.setFixedSize(42, 36)
-            button.setCursor(
-                Qt.CursorShape.PointingHandCursor
-            )
-            root.addWidget(button)
+            controls_layout.addWidget(button)
 
+        root.addWidget(controls)
+
+        # Title bar visual system
         self.setStyleSheet("""
             QWidget#customTitleBar {
-                background-color: #071525;
-                border-bottom: 1px solid #16334B;
+                background-color: #091522;
+                border-top: 1px solid #1C3448;
+                border-bottom: 1px solid #263F53;
             }
 
-            QLabel#brandLogo {
-                background-color: #10283B;
-                border: 1px solid #24516B;
-                border-radius: 7px;
+            QWidget#titleAccent {
+                background-color: #39C6E8;
+                border: none;
+                border-radius: 1px;
             }
 
-            QLabel#brandTitle {
-                color: #F0F7FC;
-                font-family: "Segoe UI";
-                font-size: 12px;
-                font-weight: 800;
-                letter-spacing: 1.1px;
+            QLabel#applicationTitle {
+                color: #EAF4FA;
                 background: transparent;
                 border: none;
-            }
-
-            QLabel#brandSubtitle {
-                color: #61CDEB;
                 font-family: "Segoe UI";
-                font-size: 9px;
-                font-weight: 700;
-                letter-spacing: 1.4px;
-                background: transparent;
-                border: none;
+                font-size: 14px;
+                font-weight: 600;
             }
 
-            QFrame#brandDivider {
-                background-color: #24516B;
-                border: none;
-            }
-
-            QLabel#consoleLabel {
-                color: #7894A9;
-                font-family: "Segoe UI";
-                font-size: 9px;
-                font-weight: 700;
-                letter-spacing: 1.5px;
-                background: transparent;
-                border: none;
+            QWidget#windowControls {
+                background-color: #102236;
+                border: 1px solid #29445B;
+                border-radius: 9px;
             }
 
             QPushButton {
-                color: #C6D8E5;
                 background-color: transparent;
                 border: 1px solid transparent;
-                border-radius: 7px;
-                font-family: "Segoe UI";
-                font-size: 19px;
-                font-weight: 400;
+                border-radius: 6px;
+                padding: 0px;
             }
 
             QPushButton:hover {
-                color: #FFFFFF;
-                background-color: #18354B;
-                border: 1px solid #28516B;
+                background-color: #1D3A50;
+                border: 1px solid #365B72;
+            }
+
+            QPushButton:pressed {
+                background-color: #294B62;
             }
 
             QPushButton#windowClose:hover {
-                color: #FFFFFF;
-                background-color: #C83949;
-                border: 1px solid #E24B5B;
+                background-color: #A93243;
+                border: 1px solid #D14B5D;
+            }
+
+            QPushButton#windowClose:pressed {
+                background-color: #812B39;
             }
         """)
+
+        self.update_maximize_button()
+
+    @staticmethod
+    def _create_svg_icon(svg_data):
+        renderer = QSvgRenderer(
+            QByteArray(svg_data.encode("utf-8"))
+        )
+
+        pixmap = QPixmap(64, 64)
+        pixmap.fill(Qt.GlobalColor.transparent)
+
+        painter = QPainter(pixmap)
+        painter.setRenderHint(
+            QPainter.RenderHint.Antialiasing
+        )
+        painter.setRenderHint(
+            QPainter.RenderHint.SmoothPixmapTransform
+        )
+
+        renderer.render(painter)
+        painter.end()
+
+        return QIcon(pixmap)
+
+    def _create_button(self, name, tooltip, svg, callback):
+        button = QPushButton()
+        button.setObjectName(name)
+        button.setToolTip(tooltip)
+        button.setFixedSize(39, 35)
+
+        button.setIcon(self._create_svg_icon(svg))
+        button.setIconSize(QSize(25, 25))
+
+        button.setCursor(
+            Qt.CursorShape.PointingHandCursor
+        )
+
+        button.clicked.connect(callback)
+
+        return button
 
     def toggle_maximize(self):
         if self._window.isMaximized():
@@ -233,11 +299,18 @@ class CustomTitleBar(QWidget):
         self.update_maximize_button()
 
     def update_maximize_button(self):
+        if not hasattr(self, "maximize_button"):
+            return
+
         if self._window.isMaximized():
-            self.maximize_button.setText("❐")
+            self.maximize_button.setIcon(
+                self._create_svg_icon(self.RESTORE_SVG)
+            )
             self.maximize_button.setToolTip("Restore")
         else:
-            self.maximize_button.setText("□")
+            self.maximize_button.setIcon(
+                self._create_svg_icon(self.MAXIMIZE_SVG)
+            )
             self.maximize_button.setToolTip("Maximize")
 
     def mousePressEvent(self, event):

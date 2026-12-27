@@ -1,5 +1,7 @@
-
-from PySide6.QtCore import Qt, QTimer, QThread, Signal, QObject
+import sys
+from PySide6.QtCore import (
+    Qt, QTimer, QThread, Signal, QObject, QEvent
+)
 from PySide6.QtWidgets import (
     QMainWindow,
     QVBoxLayout,
@@ -8,7 +10,8 @@ from PySide6.QtWidgets import (
     QStackedWidget,
     QSizePolicy,
 )
-
+import ctypes
+from ctypes import wintypes
 from gui.background import BackgroundWidget
 from gui.header_panel import HeaderPanel
 from gui.engine_cycle_panel import EngineCyclePanel
@@ -40,6 +43,9 @@ from main import (
 # =============================================================
 # BACKGROUND STARTUP / REFRESH WORKER
 # =============================================================
+
+class ErrorNotificationBridge(QObject):
+    notification_requested = Signal(str, str, str)
 
 class StartupHealthWorker(QThread):
     """
@@ -1624,6 +1630,80 @@ class MainWindow(QMainWindow):
     # SAFE THREAD SHUTDOWN
     # =========================================================
 
+    def changeEvent(self, event):
+        if event.type() == QEvent.Type.WindowStateChange:
+            if hasattr(self, "custom_title_bar"):
+                self.custom_title_bar.update_maximize_button()
+
+        super().changeEvent(event)
+
+    def nativeEvent(self, eventType, message):
+        if sys.platform != "win32" or self.isMaximized():
+            return super().nativeEvent(eventType, message)
+
+        msg = wintypes.MSG.from_address(
+            int(message)
+        )
+
+        WM_NCHITTEST = 0x0084
+
+        if msg.message != WM_NCHITTEST:
+            return super().nativeEvent(eventType, message)
+
+        rect = wintypes.RECT()
+
+        user32 = ctypes.windll.user32
+
+        if not user32.GetWindowRect(
+            self.winId(),
+            ctypes.byref(rect)
+        ):
+            return super().nativeEvent(eventType, message)
+
+        point = wintypes.POINT()
+
+        if not user32.GetCursorPos(ctypes.byref(point)):
+            return super().nativeEvent(eventType, message)
+
+        edge = 8
+
+        left = point.x < rect.left + edge
+        right = point.x >= rect.right - edge
+        top = point.y < rect.top + edge
+        bottom = point.y >= rect.bottom - edge
+
+        hit_tests = {
+            (True, True): 13,    # Top-left
+            (False, True): 14,   # Top-right
+        }
+
+        if top and left:
+            return True, 13
+
+        if top and right:
+            return True, 14
+
+        if bottom and left:
+            return True, 16
+
+        if bottom and right:
+            return True, 17
+
+        if left:
+            return True, 10
+
+        if right:
+            return True, 11
+
+        if top:
+            return True, 12
+
+        if bottom:
+            return True, 15
+
+        return super().nativeEvent(eventType, message)
+
+    
     def closeEvent(self, event):
         """
         Do not destroy the window while its health worker is active.
