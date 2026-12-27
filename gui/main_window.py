@@ -1,4 +1,5 @@
 import sys
+import traceback
 from PySide6.QtCore import (
     Qt, QTimer, QThread, Signal, QObject, QEvent
 )
@@ -1196,6 +1197,10 @@ class MainWindow(QMainWindow):
         Generate the initial engine prediction and immediately
         persist its complete snapshot before updating the UI.
         """
+
+        print("\n========== ANALYZE CALL STACK ==========")
+        traceback.print_stack(limit=12)
+        print("========================================")
 
         print("\n========== ANALYZE CLICK DETECTED ==========")
         print("MainWindow instances:", len(
