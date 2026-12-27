@@ -904,23 +904,23 @@ def delete_all_prediction_records():
 # APPLICATION LAUNCHER
 # ============================================================
 
+
 def launch_application():
     """
-    Start the GUI after configuring the OpenGL surface format.
-
-    The default format must be set before QApplication is created.
-    This requests an alpha-capable OpenGL surface for VTK rendering.
+    Launch the application with application-controlled startup errors.
     """
 
     from PySide6.QtGui import QSurfaceFormat
-    from PySide6.QtWidgets import QApplication
+    from PySide6.QtWidgets import (
+        QApplication,
+        QMainWindow,
+        QLabel,
+    )
 
     surface_format = QSurfaceFormat()
-
     surface_format.setRenderableType(
         QSurfaceFormat.RenderableType.OpenGL
     )
-
     surface_format.setAlphaBufferSize(8)
     surface_format.setDepthBufferSize(24)
     surface_format.setStencilBufferSize(8)
@@ -929,25 +929,55 @@ def launch_application():
     QSurfaceFormat.setDefaultFormat(surface_format)
 
     app = QApplication(sys.argv)
-
     app.setApplicationName(
         "Aircraft Engine Health Monitoring System"
     )
 
     try:
-        # Import only after the main module has finished loading.
         from gui.main_window import MainWindow
 
         window = MainWindow()
         window.show()
 
+    except Exception as exc:
+        logger.exception(
+            "The main application window could not be initialized."
+        )
+
+        from gui.workspace_panels import show_glass_notification
+
+        fallback_window = QMainWindow()
+        fallback_window.setWindowTitle(
+            "Aircraft Engine Health Monitoring System"
+        )
+        fallback_window.resize(650, 250)
+
+        message_label = QLabel(
+            "The application could not complete startup.\n"
+            "Review the error notification for details."
+        )
+        message_label.setWordWrap(True)
+        message_label.setAlignment(
+            Qt.AlignmentFlag.AlignCenter
+        )
+
+        fallback_window.setCentralWidget(message_label)
+        fallback_window.show()
+
+        notification = show_glass_notification(
+            fallback_window,
+            "Application Startup Failed",
+            f"{type(exc).__name__}: {exc}",
+            "error",
+        )
+
+        notification.finished.connect(
+            fallback_window.close
+        )
+
         sys.exit(app.exec())
 
-    except Exception:
-        logger.exception(
-            "The main window could not be initialized."
-        )
-        raise
+    sys.exit(app.exec())
 
 
 if __name__ == "__main__":
