@@ -2,7 +2,7 @@
 import math
 
 from PySide6.QtCore import (
-    Qt, QDateTime, QEvent, QTimer, Signal, QPointF, QRectF,
+    Qt, QDateTime, QTimer, Signal, QPointF, QRectF,
     QPropertyAnimation, QEasingCurve, QVariantAnimation
 )
 from PySide6.QtGui import (
@@ -753,7 +753,7 @@ class SensorSelectionPanel(QFrame):
 
 
 class SensorTrendWidget(QWidget):
-    """Animated multi-sensor plot with glass point values and pinch-to-zoom."""
+    """Animated multi-sensor plot with mouse-based interactions."""
 
     pointHovered = Signal(str, float, float)
     rangeZoomRequested = Signal(int, int)
@@ -781,7 +781,6 @@ class SensorTrendWidget(QWidget):
         self._plot_cache = []
         self._axis_state = None
 
-        self._pinch_last_scale = 1.0
         self._drag_start = None
         self._drag_current = None
 
@@ -791,9 +790,6 @@ class SensorTrendWidget(QWidget):
             QSizePolicy.Policy.Expanding
         )
         self.setMouseTracking(True)
-        self.setAttribute(
-            Qt.WidgetAttribute.WA_AcceptTouchEvents, True
-        )
 
         self.animation_timer = QTimer(self)
         self.animation_timer.setInterval(16)
@@ -1419,53 +1415,6 @@ class SensorTrendWidget(QWidget):
             second_line
         )
         painter.restore()
-
-    def _zoom_at(self, center_x, scale_factor):
-        if scale_factor <= 0 or self.range_high <= self.range_low:
-            return
-
-        rect = (
-            self._plot_rect
-            if self._plot_rect.width() > 0
-            else self._plot_bounds()
-        )
-
-        ratio = max(
-            0.0,
-            min(
-                1.0,
-                (center_x - rect.left()) / max(1.0, rect.width())
-            )
-        )
-
-        current_span = self.range_high - self.range_low
-        full_span = max(
-            1, self.full_maximum - self.full_minimum
-        )
-
-        new_span = int(round(current_span / scale_factor))
-        new_span = max(
-            min(2, full_span),
-            min(full_span, new_span)
-        )
-
-        anchor_cycle = self.range_low + ratio * current_span
-        new_low = int(round(anchor_cycle - ratio * new_span))
-        new_high = new_low + new_span
-
-        if new_low < self.full_minimum:
-            new_high += self.full_minimum - new_low
-            new_low = self.full_minimum
-
-        if new_high > self.full_maximum:
-            new_low -= new_high - self.full_maximum
-            new_high = self.full_maximum
-
-        new_low = max(self.full_minimum, new_low)
-        new_high = min(self.full_maximum, new_high)
-
-        if new_high > new_low:
-            self.rangeZoomRequested.emit(new_low, new_high)
 
     def mouseMoveEvent(self, event):
         if (
