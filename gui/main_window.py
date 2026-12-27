@@ -9,6 +9,8 @@ from PySide6.QtWidgets import (
     QWidget,
     QStackedWidget,
     QSizePolicy,
+    QApplication,
+    QMainWindow
 )
 import ctypes
 from ctypes import wintypes
@@ -907,6 +909,47 @@ class MainWindow(QMainWindow):
             self.dashboard_page
         )
 
+        print("\n========== HEADER RUNTIME DIAGNOSTIC ==========")
+
+        print(
+            "Header instances:",
+            len(self.findChildren(HeaderPanel))
+        )
+
+        print(
+            "Header object:",
+            self.header,
+            "Visible:",
+            self.header.isVisible(),
+            "Parent:",
+            self.header.parent()
+        )
+
+        print(
+            "Dashboard page:",
+            self.dashboard_page,
+            "Visible:",
+            self.dashboard_page.isVisible()
+        )
+
+        print(
+            "Stack pages:",
+            self.application_stack.count()
+        )
+
+        for index in range(self.application_stack.count()):
+            page = self.application_stack.widget(index)
+
+            print(
+                f"Page {index}:",
+                page.metaObject().className(),
+                page.objectName(),
+                "Visible:",
+                page.isVisible()
+            )
+
+        print("===============================================\n")
+
     # =========================================================
     # SIGNAL CONNECTIONS
     # =========================================================
@@ -1145,10 +1188,24 @@ class MainWindow(QMainWindow):
         subset,
         engine_id_text,
     ):
+
+
         """
         Generate the initial engine prediction and immediately
         persist its complete snapshot before updating the UI.
         """
+
+        print("\n========== ANALYZE CLICK DETECTED ==========")
+        print("MainWindow instances:", len(
+            QApplication.topLevelWidgets()
+        ))
+        print("DashboardPanel instances:", len(
+            self.findChildren(DashboardPanel)
+        ))
+        print("Engine3DPanel instances:", len(
+            self.findChildren(Engine3DPanel)
+        ))
+        print("============================================")
 
         if (
             self.dataset_state != "ready"
@@ -1241,6 +1298,53 @@ class MainWindow(QMainWindow):
                 self.dashboard_page
             )
 
+            from PySide6.QtWidgets import QWidget
+            from gui.glass_effect import GlassPanel
+
+            print("\n========== VISIBLE PANEL AUDIT ==========")
+
+            panels = self.findChildren(GlassPanel)
+
+            print("GlassPanel instances:", len(panels))
+
+            for index, panel in enumerate(panels):
+                parent = panel.parent()
+
+                print(
+                    f"\nPanel {index}:",
+                    type(panel).__name__,
+                    "| Object:", panel.objectName(),
+                    "| Visible:", panel.isVisible(),
+                    "| Geometry:", panel.geometry(),
+                    "| Parent:",
+                    type(parent).__name__ if parent else None,
+                    "| Parent object:",
+                    parent.objectName() if parent else None,
+                )
+
+            print("\nVISIBLE DASHBOARD WIDGETS:")
+
+            for widget in self.dashboard_page.findChildren(QWidget):
+                if widget.isVisible():
+                    print(
+                        type(widget).__name__,
+                        "|", widget.objectName(),
+                        "|", widget.geometry(),
+                    )
+
+            print("\nSTACK PAGES:")
+
+            for index in range(self.application_stack.count()):
+                page = self.application_stack.widget(index)
+
+                print(
+                    index,
+                    type(page).__name__,
+                    page.objectName(),
+                    page.isVisible(),
+                )
+
+            print("=========================================\n")
             self.dashboard.log_message(
                 f"Analysis completed and saved for {subset}, "
                 f"engine {unit_id}, cycle {result['cycle']}. "
