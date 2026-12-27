@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
     QHeaderView, QFileDialog,
     QGraphicsOpacityEffect,
     QDialog, QAbstractItemView,
-    QSizePolicy, QMenu,
+    QSizePolicy, QMenu, QScrollArea,
 )
 from PySide6.QtCore import QByteArray
 from PySide6.QtGui import QPainter, QPixmap, QTransform
@@ -1622,6 +1622,236 @@ class ExportFormatDialog(QDialog):
         self.format_selected.emit(selected_format)
         self.close()
 
+
+class PredictionDetailsDialog(QDialog):
+    """Display the immutable snapshot stored with a prediction record."""
+
+    def __init__(self, record, parent=None):
+        super().__init__(parent)
+
+        self.setWindowTitle("Prediction Record Details")
+        self.setMinimumSize(650, 520)
+        self.resize(760, 680)
+
+        self.setStyleSheet("""
+            QDialog {
+                background: #071B2D;
+                color: #EAF7FF;
+            }
+            QLabel {
+                color: #EAF7FF;
+                background: transparent;
+            }
+            QScrollArea {
+                border: none;
+                background: transparent;
+            }
+        """)
+
+        root = QVBoxLayout(self)
+        root.setContentsMargins(18, 16, 18, 16)
+        root.setSpacing(12)
+
+        title = QLabel("PREDICTION SNAPSHOT")
+        title.setStyleSheet("""
+            QLabel {
+                color: #69D9FF;
+                font-size: 17px;
+                font-weight: 900;
+            }
+        """)
+        root.addWidget(title)
+
+        if len(record) < 9 or not record[8]:
+            message = QLabel(
+                "This record has no saved prediction snapshot.\n"
+                "It was likely created before snapshot support."
+            )
+            message.setWordWrap(True)
+            message.setStyleSheet("""
+                QLabel {
+                    color: #FFC66D;
+                    font-size: 12px;
+                    padding: 12px;
+                }
+            """)
+            root.addWidget(message)
+            root.addStretch()
+            self._add_close_button(root)
+            return
+
+        try:
+            snapshot = json.loads(record[8])
+
+            if not isinstance(snapshot, dict):
+                raise ValueError("Snapshot is not a JSON object.")
+
+        except (TypeError, ValueError, json.JSONDecodeError):
+            message = QLabel(
+                "The saved snapshot is malformed or cannot be read."
+            )
+            message.setWordWrap(True)
+            message.setStyleSheet(
+                "color: #FF687A; font-size: 12px;"
+            )
+            root.addWidget(message)
+            root.addStretch()
+            self._add_close_button(root)
+            return
+
+        subtitle = QLabel(
+            f"RECORD #{record[0]}  |  "
+            f"{record[1]}  |  ENGINE {record[2]}  |  "
+            f"CYCLE {record[3]}"
+        )
+        subtitle.setStyleSheet("""
+            QLabel {
+                color: #A9D7F0;
+                font-size: 10px;
+                font-weight: 700;
+            }
+        """)
+        root.addWidget(subtitle)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+
+        content = QWidget()
+        content_layout = QVBoxLayout(content)
+        content_layout.setContentsMargins(4, 4, 4, 4)
+        content_layout.setSpacing(14)
+
+        self._add_section(
+            content_layout,
+            "PREDICTION SUMMARY",
+            {
+                "Saved At": record[7],
+                "Model": snapshot.get("model_name", "Unavailable"),
+                "Dataset": snapshot.get("dataset", record[1]),
+                "Engine ID": snapshot.get("engine_id", record[2]),
+                "Selected Cycle": snapshot.get("cycle", record[3]),
+                "Maximum Cycle": snapshot.get("max_cycle", "Unavailable"),
+                "Predicted RUL": snapshot.get(
+                    "predicted_rul", record[4]
+                ),
+                "Health Status": snapshot.get(
+                    "health_status", record[5]
+                ),
+                "Maintenance Status": snapshot.get(
+                    "maintenance_status", "Unavailable"
+                ),
+                "Recommendation": snapshot.get(
+                    "recommendation", record[6]
+                ),
+            },
+        )
+
+        self._add_section(
+            content_layout,
+            "OPERATING SETTINGS",
+            snapshot.get("operating_settings", {}),
+        )
+
+        self._add_section(
+            content_layout,
+            "SENSOR READINGS",
+            snapshot.get("sensor_values", {}),
+        )
+
+        self._add_section(
+            content_layout,
+            "MODEL INPUT FEATURES",
+            snapshot.get("feature_values", {}),
+        )
+
+        content_layout.addStretch()
+        scroll.setWidget(content)
+
+        root.addWidget(scroll, 1)
+        self._add_close_button(root)
+
+    @staticmethod
+    def _add_section(parent_layout, title, values):
+        heading = QLabel(str(title).upper())
+        heading.setStyleSheet("""
+            QLabel {
+                color: #69D9FF;
+                font-size: 11px;
+                font-weight: 900;
+                padding-top: 5px;
+            }
+        """)
+        parent_layout.addWidget(heading)
+
+        if not isinstance(values, dict) or not values:
+            empty = QLabel("No saved values.")
+            empty.setStyleSheet("color: #9BB5C8;")
+            parent_layout.addWidget(empty)
+            return
+
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(18)
+        grid.setVerticalSpacing(6)
+
+        for row, (key, value) in enumerate(values.items()):
+            name = QLabel(str(key))
+            name.setStyleSheet("""
+                QLabel {
+                    color: #A9C8DD;
+                    font-size: 10px;
+                    font-weight: 700;
+                }
+            """)
+
+            if isinstance(value, float):
+                display_value = f"{value:.6f}".rstrip("0").rstrip(".")
+            else:
+                display_value = str(value)
+
+            result = QLabel(display_value)
+            result.setWordWrap(True)
+            result.setTextInteractionFlags(
+                Qt.TextInteractionFlag.TextSelectableByMouse
+            )
+            result.setStyleSheet("""
+                QLabel {
+                    color: #F0F8FF;
+                    font-size: 10px;
+                }
+            """)
+
+            grid.addWidget(name, row, 0)
+            grid.addWidget(result, row, 1)
+
+        parent_layout.addLayout(grid)
+
+    def _add_close_button(self, parent_layout):
+        close_button = QPushButton("CLOSE")
+        close_button.setFixedSize(100, 32)
+        close_button.setCursor(
+            Qt.CursorShape.PointingHandCursor
+        )
+        close_button.setStyleSheet("""
+            QPushButton {
+                color: #EAF7FF;
+                background: #164A6B;
+                border: 1px solid #397FA3;
+                border-radius: 7px;
+                font-size: 10px;
+                font-weight: 800;
+            }
+            QPushButton:hover {
+                background: #24658A;
+                border-color: #69D9FF;
+            }
+        """)
+        close_button.clicked.connect(self.accept)
+
+        button_layout = QHBoxLayout()
+        button_layout.addStretch()
+        button_layout.addWidget(close_button)
+        parent_layout.addLayout(button_layout)
+
 class PredictionHistoryPanel(QWidget):
     refresh_requested = Signal()
     back_requested = Signal()
@@ -3032,6 +3262,13 @@ class PredictionHistoryPanel(QWidget):
             self.next_page
         )
 
+        self.table.itemDoubleClicked.connect(
+            self._show_record_details
+        )
+
+        self.table.itemDoubleClicked.connect(
+            self._show_prediction_details
+        )
 
     def _request_refresh(self):
         """Reload history and animate only the refresh button icon."""
@@ -3124,6 +3361,371 @@ class PredictionHistoryPanel(QWidget):
         # Update all enabled/disabled controls.
         self._update_empty_state_controls()
 
+    def _show_record_details(self, item):
+        """
+        Display the original saved prediction snapshot.
+
+        Historical predictions are never recalculated using
+        the currently loaded model.
+        """
+
+        if item is None:
+            return
+
+        record_id = item.text().strip()
+
+        try:
+            record_id = int(record_id)
+        except (TypeError, ValueError):
+            return
+
+        record = next(
+            (
+                entry
+                for entry in self.records
+                if len(entry) >= 1
+                and str(entry[0]).strip() == str(record_id)
+            ),
+            None,
+        )
+
+        if record is None:
+            return
+
+        dialog = QDialog(self)
+        dialog.setWindowTitle(
+            f"Prediction Details — Record {record_id}"
+        )
+        dialog.setMinimumSize(700, 580)
+        dialog.resize(760, 680)
+
+        dialog.setStyleSheet("""
+            QDialog {
+                background: #071B2D;
+                color: #EAF7FF;
+            }
+
+            QLabel {
+                background: transparent;
+                border: none;
+            }
+
+            QScrollArea {
+                background: transparent;
+                border: none;
+            }
+
+            QPushButton {
+                color: #FFFFFF;
+                background: #205B7B;
+                border: 1px solid #69D9FF;
+                border-radius: 7px;
+                padding: 7px 22px;
+                font-size: 10px;
+                font-weight: 900;
+            }
+
+            QPushButton:hover {
+                background: #28799F;
+            }
+        """)
+
+        root = QVBoxLayout(dialog)
+        root.setContentsMargins(16, 14, 16, 14)
+        root.setSpacing(10)
+
+        heading = QLabel(
+            f"PREDICTION DETAILS  |  RECORD #{record_id}"
+        )
+        heading.setStyleSheet("""
+            color: #69D9FF;
+            font-size: 15px;
+            font-weight: 900;
+        """)
+        root.addWidget(heading)
+
+        scroll = QScrollArea()
+        scroll.setWidgetResizable(True)
+
+        content = QWidget()
+        content_layout = QVBoxLayout(content)
+        content_layout.setContentsMargins(5, 5, 5, 5)
+        content_layout.setSpacing(13)
+
+        scroll.setWidget(content)
+        root.addWidget(scroll, 1)
+
+        def add_section(title):
+            label = QLabel(title.upper())
+            label.setStyleSheet("""
+                color: #69D9FF;
+                font-size: 11px;
+                font-weight: 900;
+                padding-top: 5px;
+                padding-bottom: 4px;
+                border-bottom: 1px solid rgba(105,217,255,75);
+            """)
+            content_layout.addWidget(label)
+
+            grid = QGridLayout()
+            grid.setHorizontalSpacing(18)
+            grid.setVerticalSpacing(7)
+
+            content_layout.addLayout(grid)
+
+            return grid
+
+        def format_value(value):
+            if isinstance(value, float):
+                return f"{value:.5f}"
+
+            return str(value)
+
+        def add_pair(grid, row, column, name, value):
+            name_label = QLabel(f"{name}:")
+            name_label.setStyleSheet("""
+                color: #91B7D0;
+                font-size: 10px;
+                font-weight: 700;
+            """)
+
+            value_label = QLabel(
+                format_value(value)
+            )
+            value_label.setWordWrap(True)
+            value_label.setTextInteractionFlags(
+                Qt.TextInteractionFlag.TextSelectableByMouse
+            )
+            value_label.setStyleSheet("""
+                color: #F0F8FF;
+                font-size: 10px;
+                font-weight: 600;
+            """)
+
+            grid.addWidget(name_label, row, column * 2)
+            grid.addWidget(value_label, row, column * 2 + 1)
+
+        # -------------------------------------------------
+        # SNAPSHOT AVAILABILITY
+        # -------------------------------------------------
+
+        snapshot = None
+
+        if len(record) >= 9 and record[8]:
+
+            try:
+                snapshot = (
+                    json.loads(record[8])
+                    if isinstance(record[8], str)
+                    else record[8]
+                )
+
+                if not isinstance(snapshot, dict):
+                    snapshot = None
+
+            except (TypeError, ValueError, json.JSONDecodeError):
+                snapshot = None
+
+        if snapshot is None:
+            unavailable = QLabel(
+                "A complete prediction snapshot is unavailable "
+                "for this record. It may have been created before "
+                "snapshot support was introduced, or its stored "
+                "snapshot data is invalid."
+            )
+            unavailable.setWordWrap(True)
+            unavailable.setStyleSheet("""
+                color: #FFC66D;
+                font-size: 11px;
+                padding: 12px;
+            """)
+            content_layout.addWidget(unavailable)
+
+        else:
+
+            # ---------------------------------------------
+            # PREDICTION SUMMARY
+            # ---------------------------------------------
+
+            summary_grid = add_section(
+                "Prediction Summary"
+            )
+
+            summary_fields = [
+                ("Model", snapshot.get("model_name", "Unknown")),
+                ("Dataset", snapshot.get("dataset", "Unknown")),
+                ("Engine ID", snapshot.get("engine_id", "Unknown")),
+                ("Cycle", snapshot.get("cycle", "Unknown")),
+                ("Maximum Cycle", snapshot.get("max_cycle", "Unknown")),
+                ("Predicted RUL", snapshot.get("predicted_rul", "Unknown")),
+                ("Health Status", snapshot.get("health_status", "Unknown")),
+                ("Maintenance Status", snapshot.get("maintenance_status", "Unknown")),
+                ("Timestamp", record[7]),
+            ]
+
+            for index, (name, value) in enumerate(summary_fields):
+                add_pair(
+                    summary_grid,
+                    index,
+                    0,
+                    name,
+                    value,
+                )
+
+            # ---------------------------------------------
+            # OPERATING SETTINGS
+            # ---------------------------------------------
+
+            settings_grid = add_section(
+                "Operating Settings"
+            )
+
+            settings = snapshot.get(
+                "operating_settings",
+                {},
+            )
+
+            if isinstance(settings, dict):
+                for index, (name, value) in enumerate(
+                    sorted(settings.items())
+                ):
+                    add_pair(
+                        settings_grid,
+                        index,
+                        0,
+                        name,
+                        value,
+                    )
+
+            # ---------------------------------------------
+            # SENSOR READINGS
+            # ---------------------------------------------
+
+            sensor_grid = add_section(
+                "Sensor Readings"
+            )
+
+            sensors = snapshot.get(
+                "sensor_values",
+                {},
+            )
+
+            if isinstance(sensors, dict):
+
+                sensor_items = sorted(
+                    sensors.items(),
+                    key=lambda entry: (
+                        int(entry[0].split("_")[-1])
+                        if entry[0].split("_")[-1].isdigit()
+                        else 0
+                    ),
+                )
+
+                for index, (name, value) in enumerate(
+                    sensor_items
+                ):
+                    add_pair(
+                        sensor_grid,
+                        index // 2,
+                        index % 2,
+                        name,
+                        value,
+                    )
+
+            # ---------------------------------------------
+            # FEATURE VALUES
+            # ---------------------------------------------
+
+            feature_grid = add_section(
+                "Model Input Features"
+            )
+
+            features = snapshot.get(
+                "feature_values",
+                {},
+            )
+
+            if isinstance(features, dict):
+                for index, (name, value) in enumerate(
+                    sorted(features.items())
+                ):
+                    add_pair(
+                        feature_grid,
+                        index // 2,
+                        index % 2,
+                        name,
+                        value,
+                    )
+
+            # ---------------------------------------------
+            # MAINTENANCE RECOMMENDATION
+            # ---------------------------------------------
+
+            recommendation_grid = add_section(
+                "Maintenance Recommendation"
+            )
+
+            add_pair(
+                recommendation_grid,
+                0,
+                0,
+                "Recommendation",
+                snapshot.get(
+                    "recommendation",
+                    record[6],
+                ),
+            )
+
+        content_layout.addStretch(1)
+
+        close_button = QPushButton("CLOSE")
+        close_button.clicked.connect(dialog.accept)
+
+        button_layout = QHBoxLayout()
+        button_layout.addStretch(1)
+        button_layout.addWidget(close_button)
+
+        root.addLayout(button_layout)
+
+        dialog.exec()
+
+
+    def _show_prediction_details(self, item):
+        """Open the immutable snapshot belonging to the selected record."""
+
+        if item is None:
+            return
+
+        row = item.row()
+        id_item = self.table.item(row, 0)
+
+        if id_item is None:
+            return
+
+        try:
+            record_id = int(id_item.text())
+        except (TypeError, ValueError):
+            return
+
+        record = next(
+            (
+                record
+                for record in self.records
+                if len(record) >= 1
+                and int(record[0]) == record_id
+            ),
+            None,
+        )
+
+        if record is None:
+            return
+
+        dialog = PredictionDetailsDialog(
+            record,
+            self,
+        )
+
+        dialog.exec()
 
     def _selected_record_ids(self):
         """Return database primary keys for all selected table rows."""
@@ -4175,6 +4777,7 @@ class PredictionHistoryPanel(QWidget):
     def _normalize_import_header(value):
         return " ".join(str(value or "").strip().casefold().replace("_", " ").split())
 
+
     @classmethod
     def _map_import_headers(cls, headers):
         aliases = {
@@ -4182,78 +4785,195 @@ class PredictionHistoryPanel(QWidget):
             "dataset": {"dataset", "subset"},
             "engine id": {"engine id", "unit id", "unit"},
             "cycle": {"cycle", "cycle number"},
-            "predicted rul": {"predicted rul", "rul", "predicted remaining useful life"},
-            "health status": {"health status", "status", "maintenance status"},
-            "recommendation": {"recommendation", "maintenance recommendation"},
-            "created at": {"created at", "timestamp", "date created"},
+            "predicted rul": {
+                "predicted rul",
+                "rul",
+                "predicted remaining useful life",
+            },
+            "health status": {
+                "health status",
+                "status",
+                "maintenance status",
+            },
+            "recommendation": {
+                "recommendation",
+                "maintenance recommendation",
+            },
+            "created at": {
+                "created at",
+                "timestamp",
+                "date created",
+            },
+            "snapshot": {
+                "snapshot",
+                "snapshot json",
+                "prediction snapshot",
+            },
         }
-        normalized = [cls._normalize_import_header(value) for value in headers]
+
+        normalized = [
+            cls._normalize_import_header(value)
+            for value in headers
+        ]
+
         mapping = {}
+
         for canonical, accepted in aliases.items():
             for index, header in enumerate(normalized):
                 if header in accepted:
                     mapping[canonical] = index
                     break
+
         required = {
-            "dataset", "engine id", "cycle", "predicted rul",
-            "health status", "recommendation",
+            "dataset",
+            "engine id",
+            "cycle",
+            "predicted rul",
+            "health status",
+            "recommendation",
         }
+
         missing = sorted(required - set(mapping))
+
         if missing:
             raise ValueError(
-                "The file does not contain the required prediction-history columns: "
+                "The file does not contain the required "
+                "prediction-history columns: "
                 + ", ".join(missing)
             )
+
         return mapping
+
 
     @classmethod
     def _records_from_rows(cls, rows):
-        rows = [list(row) for row in rows if row and any(value not in (None, "") for value in row)]
+        rows = [
+            list(row)
+            for row in rows
+            if row and any(value not in (None, "") for value in row)
+        ]
+
         if not rows:
-            raise ValueError("The selected file contains no prediction records.")
+            raise ValueError(
+                "The selected file contains no prediction records."
+            )
 
         header_index = None
         mapping = None
+
         for index, row in enumerate(rows[:30]):
             try:
                 candidate = cls._map_import_headers(row)
-                header_index, mapping = index, candidate
+                header_index = index
+                mapping = candidate
                 break
             except ValueError:
                 continue
+
         if mapping is None:
-            raise ValueError("Could not locate a valid prediction-history header row in the file.")
+            raise ValueError(
+                "Could not locate a valid prediction-history "
+                "header row in the file."
+            )
 
         imported = []
+
+        required_positions = [
+            mapping[name]
+            for name in (
+                "dataset",
+                "engine id",
+                "cycle",
+                "predicted rul",
+                "health status",
+                "recommendation",
+            )
+        ]
+
         for row in rows[header_index + 1:]:
+
             def cell(name, default=None):
                 position = mapping.get(name)
-                return row[position] if position is not None and position < len(row) else default
 
-            # Ignore repeated table headers, blank rows.
-            if cls._normalize_import_header(cell("dataset", "")) in {"dataset", "subset"}:
+                if position is None or position >= len(row):
+                    return default
+
+                return row[position]
+
+            if cls._normalize_import_header(
+                cell("dataset", "")
+            ) in {"dataset", "subset"}:
                 continue
+
             if all(value in (None, "") for value in row):
                 continue
-            if len(row) <= max(mapping[name] for name in ("dataset", "engine id", "cycle", "predicted rul", "health status", "recommendation")):
+
+            if len(row) <= max(required_positions):
                 continue
 
-            rul_value = str(cell("predicted rul", "")).strip()
-            rul_value = re.sub(r"\s*cycles?\s*$", "", rul_value, flags=re.IGNORECASE)
-            rul_value = rul_value.replace(",", "")
+            rul_value = str(
+                cell("predicted rul", "")
+            ).strip()
+
+            rul_value = re.sub(
+                r"\s*cycles?\s*$",
+                "",
+                rul_value,
+                flags=re.IGNORECASE,
+            ).replace(",", "")
+
             created_at = cell("created at")
+            snapshot = cell("snapshot")
+
+            if snapshot in ("", None):
+                snapshot = None
+
+            elif isinstance(snapshot, str):
+                try:
+                    snapshot = json.loads(snapshot)
+                except json.JSONDecodeError as error:
+                    raise ValueError(
+                        "An imported prediction snapshot "
+                        "contains invalid JSON."
+                    ) from error
+
+            if snapshot is not None and not isinstance(snapshot, dict):
+                raise ValueError(
+                    "An imported prediction snapshot must be a JSON object."
+                )
+
             imported.append({
-                "subset": str(cell("dataset", "")).strip().upper(),
+                "subset": str(
+                    cell("dataset", "")
+                ).strip().upper(),
+
                 "unit_id": cell("engine id"),
                 "cycle": cell("cycle"),
                 "predicted_rul": rul_value,
-                "status": str(cell("health status", "")).strip(),
-                "recommendation": str(cell("recommendation", "")).strip(),
-                "created_at": str(created_at).strip() if created_at not in (None, "") else None,
+
+                "status": str(
+                    cell("health status", "")
+                ).strip(),
+
+                "recommendation": str(
+                    cell("recommendation", "")
+                ).strip(),
+
+                "created_at": (
+                    str(created_at).strip()
+                    if created_at not in (None, "")
+                    else None
+                ),
+
+                "snapshot": snapshot,
             })
 
         if not imported:
-            raise ValueError("The selected file contains no prediction records below its header.")
+            raise ValueError(
+                "The selected file contains no prediction "
+                "records below its header."
+            )
+
         return imported
 
 
@@ -4643,10 +5363,16 @@ class PredictionHistoryPanel(QWidget):
     # JSON EXPORT
     # ---------------------------------------------------------
 
-    def export_json(self):
-        records = self._get_export_records_or_notify()
 
-        if records is None:
+    def export_json(self):
+        records = [
+            record
+            for record in self.filtered_records
+            if len(record) >= 8
+        ]
+
+        if not records:
+            self._get_export_records_or_notify()
             return
 
         path = self._get_export_path(
@@ -4663,14 +5389,24 @@ class PredictionHistoryPanel(QWidget):
             exported_records = []
 
             for record in records:
-                safe_record = self._safe_export_record(record)
+                snapshot = None
+
+                if len(record) >= 9 and record[8]:
+                    try:
+                        snapshot = json.loads(record[8])
+                    except (TypeError, ValueError, json.JSONDecodeError):
+                        snapshot = None
 
                 exported_records.append({
-                    header: value
-                    for header, value in zip(
-                        self.HEADERS,
-                        safe_record,
-                    )
+                    "Record ID": record[0],
+                    "Dataset": record[1],
+                    "Engine ID": record[2],
+                    "Cycle": record[3],
+                    "Predicted RUL": record[4],
+                    "Health Status": record[5],
+                    "Recommendation": record[6],
+                    "Created At": record[7],
+                    "Snapshot": snapshot,
                 })
 
             export_data = {
@@ -4683,16 +5419,13 @@ class PredictionHistoryPanel(QWidget):
                 "records": exported_records,
             }
 
-            with open(
-                path,
-                "w",
-                encoding="utf-8",
-            ) as file:
+            with open(path, "w", encoding="utf-8") as file:
                 json.dump(
                     export_data,
                     file,
                     indent=4,
                     ensure_ascii=False,
+                    allow_nan=False,
                 )
 
             self._show_export_success("JSON", path)

@@ -1726,15 +1726,46 @@ class SensorTrendPanel(GlassPanel):
         layout.addLayout(graph_row, 1)
 
         self.setMinimumHeight(260)
+        # No trend interaction is available until valid
+        # committed sensor history has been loaded.
+        self.set_interaction_enabled(False)
+
+    def set_interaction_enabled(self, enabled):
+        """
+        Enable trend interactions only when valid sensor history
+        contains enough points to render at least one sensor.
+        """
+
+        enabled = bool(enabled)
+
+        self.cycle_card.setEnabled(enabled)
+        self.sensor_selector.setEnabled(enabled)
+        self.chart.setEnabled(enabled)
+        self.legend_scroll.setEnabled(enabled)
 
     def set_history(self, history):
-        previous_selection = list(self.selected_sensor_keys)
+        """
+        Load committed sensor history and determine whether
+        trend-analysis interactions are available.
+        """
+
+        previous_selection = list(
+            self.selected_sensor_keys
+        )
+
         self.history = list(history or [])
 
         available = []
+
         for index in range(1, 22):
             key = f"sensor_{index}"
-            if len(_valid_sensor_points(self.history, key)) >= 2:
+
+            valid_points = _valid_sensor_points(
+                self.history,
+                key,
+            )
+
+            if len(valid_points) >= 2:
                 available.append(key)
 
         self.available_sensor_keys = available
@@ -1742,43 +1773,65 @@ class SensorTrendPanel(GlassPanel):
         cycles = sorted({
             int(float(row["cycle"]))
             for row in self.history
-            if "cycle" in row and _is_finite(row.get("cycle"))
+            if (
+                "cycle" in row
+                and _is_finite(row.get("cycle"))
+            )
         })
 
         self.cycle_min = cycles[0] if cycles else 0
         self.cycle_max = cycles[-1] if cycles else 0
+
         self.range_low = self.cycle_min
         self.range_high = self.cycle_max
 
         retained_selection = [
-            key for key in previous_selection if key in available
+            key
+            for key in previous_selection
+            if key in available
         ]
 
         self.selected_sensor_keys = (
             retained_selection
             or (
-                ["sensor_1"] if "sensor_1" in available
+                ["sensor_1"]
+                if "sensor_1" in available
                 else available[:1]
             )
         )
 
         self.range_slider.set_range(
-            self.cycle_min, self.cycle_max
-        )
-        self.range_slider.set_values(
-            self.range_low, self.range_high, emit=False
+            self.cycle_min,
+            self.cycle_max,
         )
 
-        self.minimum_label.setText(f"Cycle {self.cycle_min}")
-        self.maximum_label.setText(str(self.cycle_max))
+        self.range_slider.set_values(
+            self.range_low,
+            self.range_high,
+            emit=False,
+        )
+
+        self.minimum_label.setText(
+            f"Cycle {self.cycle_min}"
+        )
+
+        self.maximum_label.setText(
+            str(self.cycle_max)
+        )
 
         self.sensor_selector.set_sensors(
-            available, self.selected_sensor_keys
+            available,
+            self.selected_sensor_keys,
         )
 
         self._refresh_legend()
         self._refresh_chart(animate=True)
         self._update_range_readout()
+
+        # Availability is based exclusively on committed history.
+        self.set_interaction_enabled(
+            bool(available)
+        )
 
     def _apply_sensor_selection(self, selected_keys):
         selected = [

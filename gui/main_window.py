@@ -164,6 +164,7 @@ class MainWindow(QMainWindow):
 
         # Last prediction explicitly applied by the user.
         self.applied_result = None
+        self.pending_cycle = None
 
         # -----------------------------------------------------
         # BUILD GUI BEFORE STARTING EXPENSIVE CHECKS
@@ -384,13 +385,17 @@ class MainWindow(QMainWindow):
     # SYSTEM CONTROL POLICY
     # =========================================================
 
+
     def _apply_system_control_policy(
         self,
         checking=False,
     ):
         """
-        Enable or disable operational controls according to
-        independently verified subsystem availability.
+        Centralized availability policy for application controls.
+
+        History and Refresh remain independently accessible.
+        Analysis-dependent panels remain disabled until a valid
+        engine prediction is available.
         """
 
         dataset_ready = (
@@ -412,27 +417,35 @@ class MainWindow(QMainWindow):
             checking=checking,
         )
 
-        # Cycle controls require a valid analysis subsystem
-        # and an actual prediction result.
-        cycle_controls_enabled = (
+        analysis_available = (
             not checking
             and dataset_ready
             and analysis_ready
             and self.current_result is not None
         )
 
+        # Engine lifecycle and cycle selection require
+        # a successfully generated prediction.
         self.engine_cycle_panel.setEnabled(
-            cycle_controls_enabled
+            analysis_available
         )
 
         self.rotary_cycle_panel.setEnabled(
-            cycle_controls_enabled
+            analysis_available
         )
 
-        # The History page is unavailable if its subsystem failed.
+        # Sensor Trend Analysis must not be interactive
+        # until an analysis provides usable sensor history.
+        self.trend_panel.setEnabled(
+            analysis_available
+        )
+
+        # History remains accessible independently of engine
+        # selection, provided its subsystem is operational.
         self.history_panel.setEnabled(
             not checking and history_ready
         )
+
 
     # =========================================================
     # STARTUP REPORT AND NOTIFICATIONS
@@ -952,7 +965,8 @@ class MainWindow(QMainWindow):
     def _clear_analysis(self):
         self.current_unit_id = None
         self.current_result = None
-
+        self.applied_result = None
+        self.pending_cycle = None
         self.dashboard.clear()
 
         self.sensor_values_panel.set_values(
@@ -1094,21 +1108,21 @@ class MainWindow(QMainWindow):
     # ENGINE ANALYSIS
     # =========================================================
 
+
     def analyze_engine(
         self,
         subset,
         engine_id_text,
     ):
         """
-        Generate an initial prediction without automatically
-        creating a history record.
-
-        History is saved only when the user clicks Apply.
+        Generate the initial engine prediction and immediately
+        persist its complete snapshot before updating the UI.
         """
 
         if (
             self.dataset_state != "ready"
             or self.analysis_state != "ready"
+            or self.history_state != "ready"
             or not self.current_subset
             or subset != self.current_subset
             or not self.engine_ids
@@ -1116,8 +1130,8 @@ class MainWindow(QMainWindow):
         ):
             self._show_notification(
                 "Analysis Unavailable",
-                "Dataset and Analysis must both be READY "
-                "before an engine can be analyzed.",
+                "Dataset, Analysis, and History must all be READY "
+                "before an engine can be analyzed and saved.",
                 "warning",
             )
             return
@@ -1141,27 +1155,10 @@ class MainWindow(QMainWindow):
             )
             return
 
-        if unit_id <= 0:
+        if unit_id <= 0 or unit_id not in self.engine_ids:
             self._show_notification(
                 "Invalid Engine ID",
-                "Engine ID must be a positive integer.",
-                "warning",
-            )
-            return
-
-        if unit_id not in self.engine_ids:
-            available = sorted(self.engine_ids)
-
-            valid_range = (
-                f"{available[0]}–{available[-1]}"
-                if available
-                else "none"
-            )
-
-            self._show_notification(
-                "Engine ID Not Available",
-                f"Engine {unit_id} is not available in {subset}.\n"
-                f"Available engine ID range: {valid_range}.",
+                f"Engine {unit_id} is not available in {subset}.",
                 "warning",
             )
             return
@@ -1175,29 +1172,48 @@ class MainWindow(QMainWindow):
             result = predict_engine(
                 subset,
                 unit_id,
-                save=False,
+                save=True,
             )
+
+            # Do not update the dashboard unless persistence succeeds.
+            if result.get("persistence_error"):
+                raise RuntimeError(
+                    result["persistence_error"]
+                )
+
+            if result.get("record_id") is None:
+                raise RuntimeError(
+                    "Prediction was calculated, but no history "
+                    "record ID was returned by the database."
+                )
 
             self.current_subset = subset
             self.current_unit_id = unit_id
 
+            # This is now the last successfully saved prediction.
             self.applied_result = result
 
             self._apply_result(result)
 
+            # Initial analysis is already committed.
+            # No pending cycle change exists yet.
             self.rotary_cycle_panel.set_action_buttons_enabled(
-                True,
+                False,
                 False,
             )
+
+            # Refresh the stored history data without navigating
+            # away from the dashboard.
+            self.refresh_history()
 
             self.application_stack.setCurrentWidget(
                 self.dashboard_page
             )
 
             self.dashboard.log_message(
-                f"Analysis completed for {subset}, "
-                f"engine {unit_id}. "
-                "Select a cycle and click Apply to save it."
+                f"Analysis completed and saved for {subset}, "
+                f"engine {unit_id}, cycle {result['cycle']}. "
+                f"History record ID: {result['record_id']}."
             )
 
         except Exception as error:
@@ -1207,10 +1223,11 @@ class MainWindow(QMainWindow):
             )
 
             self._show_notification(
-                "Analysis Failed",
+                "Analysis or History Save Failed",
                 str(error),
                 "error",
             )
+
 
     # =========================================================
     # ENGINE CYCLE UPDATE
@@ -1218,37 +1235,32 @@ class MainWindow(QMainWindow):
 
     def change_engine_cycle(self, cycle):
         """
-        Preview the prediction for the selected engine cycle.
-
-        Previewing never writes to prediction history.
+        Store the selected cycle without calculating a prediction,
+        changing dashboard data, or writing to prediction history.
         """
 
         if (
             self.analysis_state != "ready"
             or self.current_unit_id is None
-            or self.current_result is None
+            or self.applied_result is None
             or not self.current_subset
         ):
             return
 
         try:
-            result = predict_engine(
-                self.current_subset,
-                self.current_unit_id,
-                selected_cycle=int(cycle),
-                save=False,
+            selected_cycle = int(cycle)
+            applied_cycle = int(
+                self.applied_result["cycle"]
             )
 
-            self._apply_result(result)
-
-            applied_cycle = (
-                int(self.applied_result["cycle"])
-                if self.applied_result is not None
+            self.pending_cycle = (
+                selected_cycle
+                if selected_cycle != applied_cycle
                 else None
             )
 
             has_pending_change = (
-                applied_cycle != int(cycle)
+                self.pending_cycle is not None
             )
 
             self.rotary_cycle_panel.set_action_buttons_enabled(
@@ -1257,72 +1269,58 @@ class MainWindow(QMainWindow):
             )
 
             self.dashboard.log_message(
-                f"Previewing engine {self.current_unit_id} "
-                f"at cycle {cycle}."
+                f"Cycle {selected_cycle} selected for "
+                f"engine {self.current_unit_id}. "
+                "Prediction display remains unchanged."
             )
 
-        except Exception as error:
+        except (TypeError, ValueError, KeyError) as error:
             self.dashboard.log_message(
-                f"Cycle preview failed: {error}",
+                f"Invalid cycle selection: {error}",
                 "ERROR",
             )
-
-            self._show_notification(
-                "Cycle Preview Failed",
-                str(error),
-                "error",
-            )
-
-            if self.current_result is not None:
-                self.rotary_cycle_panel.set_cycle(
-                    int(self.current_result["cycle"]),
-                    emit=False,
-                )
-
-                self.header.set_selected_cycle(
-                    self.current_result.get("cycle")
-                )
 
     # =========================================================
     # APPLY SELECTED ENGINE CYCLE
     # =========================================================
-
     def apply_engine_cycle(self, cycle):
         """
-        Save the currently selected cycle as a new history record.
+        Calculate and save the pending cycle.
+        Update the dashboard only after successful persistence.
         """
 
         if (
             self.current_unit_id is None
             or not self.current_subset
-            or self.current_result is None
+            or self.applied_result is None
+            or self.pending_cycle is None
         ):
             return
 
-        if int(cycle) != int(self.current_result["cycle"]):
-            return
-
         try:
+            selected_cycle = int(cycle)
+
+            if selected_cycle != self.pending_cycle:
+                return
+
             result = predict_engine(
                 self.current_subset,
                 self.current_unit_id,
-                selected_cycle=int(cycle),
+                selected_cycle=selected_cycle,
                 save=True,
             )
 
             record_id = result.get("record_id")
 
             if record_id is None:
-                persistence_error = result.get(
-                    "persistence_error"
-                )
-
                 raise RuntimeError(
-                    persistence_error
+                    result.get("persistence_error")
                     or "The prediction could not be saved."
                 )
 
+            # Commit only after the database confirms the save.
             self.applied_result = result
+            self.pending_cycle = None
 
             self._apply_result(result)
 
@@ -1334,13 +1332,13 @@ class MainWindow(QMainWindow):
             self.refresh_history()
 
             self.dashboard.log_message(
-                f"Prediction at cycle {cycle} "
+                f"Prediction at cycle {selected_cycle} "
                 f"saved successfully. Record ID: {record_id}."
             )
 
             self._show_notification(
                 "Prediction Saved",
-                f"Cycle {cycle} was successfully saved "
+                f"Cycle {selected_cycle} was successfully saved "
                 "to prediction history.",
                 "success",
             )
@@ -1363,37 +1361,34 @@ class MainWindow(QMainWindow):
 
     def cancel_engine_cycle(self):
         """
-        Discard the pending cycle selection and restore
-        the last applied prediction.
+        Discard the pending cycle and restore the last
+        successfully applied cycle without recalculating anything.
         """
 
         if self.applied_result is None:
             return
 
-        try:
-            self._apply_result(self.applied_result)
+        applied_cycle = int(
+            self.applied_result["cycle"]
+        )
 
-            self.rotary_cycle_panel.set_action_buttons_enabled(
-                False,
-                False,
-            )
+        self.pending_cycle = None
 
-            self.dashboard.log_message(
-                f"Cycle selection cancelled. "
-                f"Restored cycle {self.applied_result['cycle']}."
-            )
+        self.rotary_cycle_panel.set_cycle(
+            applied_cycle,
+            emit=False,
+            animate=True,
+        )
 
-        except Exception as error:
-            self.dashboard.log_message(
-                f"Could not restore applied prediction: {error}",
-                "ERROR",
-            )
+        self.rotary_cycle_panel.set_action_buttons_enabled(
+            False,
+            False,
+        )
 
-            self._show_notification(
-                "Cancel Failed",
-                str(error),
-                "error",
-            )
+        self.dashboard.log_message(
+            f"Cycle selection cancelled. "
+            f"Restored cycle {applied_cycle}."
+        )
 
     # =========================================================
     # LEGACY RESET HANDLER

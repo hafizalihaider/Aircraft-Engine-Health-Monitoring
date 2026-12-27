@@ -76,18 +76,8 @@ class Database:
         """
         Initialize the database interface.
 
-        Args:
-            db_path:
-                Database file path. Relative paths are resolved against
-                the project root.
-
-            create_if_missing:
-                True:
-                    Create the database and prediction table when missing.
-
-                False:
-                    Require an existing, valid database. Do not create
-                    a replacement database or initialize a new schema.
+        Existing databases are migrated additively to support
+        prediction snapshots. Existing prediction records are preserved.
         """
 
         if not isinstance(create_if_missing, bool):
@@ -98,37 +88,28 @@ class Database:
         project_dir = Path(__file__).resolve().parent.parent
 
         if db_path is None:
-
             self.db_path = (
                 project_dir
                 / "database"
                 / "prediction_history.db"
             )
-
         else:
-
             supplied_path = Path(db_path).expanduser()
 
             if supplied_path.is_absolute():
-
                 self.db_path = supplied_path
-
             else:
-
-                self.db_path = (
-                    project_dir / supplied_path
-                )
+                self.db_path = project_dir / supplied_path
 
         self.db_path = self.db_path.resolve()
-
         self.create_if_missing = create_if_missing
+        self._available = False
 
         self._validate_database_path()
 
         if not self.db_path.exists():
 
             if not self.create_if_missing:
-
                 raise FileNotFoundError(
                     "Prediction history database was not found: "
                     f"{self.db_path}"
@@ -141,21 +122,18 @@ class Database:
 
             self.create_table()
 
-        elif self.create_if_missing:
-
-            self._validate_existing_file()
-
-            self._ensure_snapshot_column()
-
-            self.create_table()
-
         else:
 
             self._validate_existing_file()
 
+            # Migrate before schema validation.
+            # This preserves existing prediction records.
             self._ensure_snapshot_column()
 
-            self._validate_schema()
+            if self.create_if_missing:
+                self.create_table()
+            else:
+                self._validate_schema()
 
         self._available = True
 
@@ -782,34 +760,27 @@ class Database:
     # IMPORT PREDICTION HISTORY
     # ========================================================
 
+
     def import_prediction_records(self, records):
         """
-        Validate and insert an imported batch atomically.
+        Validate and atomically import prediction records and snapshots.
 
-        External record IDs are deliberately ignored. SQLite assigns
-        new IDs.
-
-        A malformed row aborts the complete import.
+        External record IDs are ignored. SQLite generates new IDs.
         """
 
         if isinstance(records, (str, bytes)):
-
             raise TypeError(
                 "Imported records must be an iterable of record objects."
             )
 
         try:
-
             records = list(records)
-
         except TypeError as error:
-
             raise TypeError(
                 "Imported records must be iterable."
             ) from error
 
         if not records:
-
             raise ValueError(
                 "The selected file contains no prediction records."
             )
@@ -819,13 +790,11 @@ class Database:
         for index, record in enumerate(records, start=1):
 
             if not isinstance(record, dict):
-
                 raise TypeError(
                     f"Imported record {index} must be a mapping."
                 )
 
             try:
-
                 values = self._validate_prediction(
                     record.get("subset"),
                     record.get("unit_id"),
@@ -837,7 +806,6 @@ class Database:
                 )
 
             except (TypeError, ValueError) as error:
-
                 raise ValueError(
                     f"Imported record {index}: {error}"
                 ) from error
@@ -845,16 +813,39 @@ class Database:
             created_at = record.get("created_at")
 
             if created_at is not None:
+                created_at = str(created_at).strip() or None
 
-                created_at = (
-                    str(created_at).strip() or None
-                )
+            snapshot = record.get("snapshot")
+
+            if snapshot is not None:
+
+                if not isinstance(snapshot, dict):
+                    raise ValueError(
+                        f"Imported record {index}: "
+                        "snapshot must be a dictionary."
+                    )
+
+                try:
+                    snapshot_json = json.dumps(
+                        snapshot,
+                        allow_nan=False,
+                        separators=(",", ":"),
+                    )
+
+                except (TypeError, ValueError) as error:
+                    raise ValueError(
+                        f"Imported record {index}: "
+                        "snapshot contains invalid data."
+                    ) from error
+
+            else:
+                snapshot_json = None
 
             validated.append(
-                (*values, created_at)
+                (*values, created_at, snapshot_json)
             )
 
-        query_with_timestamp = """
+        query = """
             INSERT INTO predictions (
                 subset,
                 unit_id,
@@ -862,9 +853,10 @@ class Database:
                 predicted_rul,
                 status,
                 recommendation,
-                created_at
+                created_at,
+                snapshot_json
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
         """
 
         query_default_timestamp = """
@@ -874,39 +866,35 @@ class Database:
                 cycle,
                 predicted_rul,
                 status,
-                recommendation
+                recommendation,
+                snapshot_json
             )
-            VALUES (?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
         """
 
         try:
-
             with closing(self._connect()) as connection:
 
                 with connection:
 
                     for row in validated:
 
-                        if row[-1] is None:
-
+                        if row[-2] is None:
                             connection.execute(
                                 query_default_timestamp,
-                                row[:-1],
+                                (*row[:-2], row[-1]),
                             )
 
                         else:
-
                             connection.execute(
-                                query_with_timestamp,
+                                query,
                                 row,
                             )
 
             self._available = True
-
             return len(validated)
 
         except sqlite3.Error as error:
-
             self._available = False
 
             raise RuntimeError(
@@ -915,9 +903,7 @@ class Database:
             ) from error
 
         except (OSError, FileNotFoundError):
-
             self._available = False
-
             raise
 
     # ========================================================
