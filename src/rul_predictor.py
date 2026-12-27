@@ -1,11 +1,10 @@
 
 import numpy as np
-from sklearn.base import RegressorMixin
-
+from sklearn.base import is_regressor
 
 class RULPredictor:
     def __init__(self, model):
-        if not isinstance(model, RegressorMixin):
+        if not is_regressor(model):
             raise TypeError("RULPredictor requires a scikit-learn regression model")
 
         self._model = model

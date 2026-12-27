@@ -1,10 +1,10 @@
 """XGBoost Regression model configuration."""
 
-from xgboost import XGBRegressor
-
 
 def build_model():
     """Construct an XGBoost regression estimator."""
+    from xgboost import XGBRegressor
+
     return XGBRegressor(
         objective="reg:squarederror",
         n_estimators=500,

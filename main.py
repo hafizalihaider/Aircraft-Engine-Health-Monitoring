@@ -330,50 +330,58 @@ def load_engine(df, unit_id):
 # ============================================================
 
 def load_predictor(subset):
-    """Deserialize and validate the model for a dataset subset."""
+    """Load the uniquely selected model for a dataset subset."""
 
     if subset not in subsets:
-        raise ValueError(
-            f"Invalid dataset subset: {subset}"
-        )
+        raise ValueError(f"Invalid dataset subset: {subset}")
 
     import joblib
 
-    candidates = [
-        model_dir / f"{subset}_capped125_random_forest.joblib",
-        model_dir / f"{subset}_capped125_linear_regression.joblib",
+    model_families = [
+        "linear_regression",
+        "random_forest",
+        "xgboost",
+        "svr",
     ]
 
-    existing = [
-        path
-        for path in candidates
-        if path.is_file()
+    candidates = [
+        model_dir / family / f"{subset}_capped125_{family}.joblib"
+        for family in model_families
     ]
+
+    existing = [path for path in candidates if path.is_file()]
+
+    # Backward compatibility with original root-level artifacts.
+    if not existing:
+        legacy_candidates = [
+            model_dir / f"{subset}_capped125_random_forest.joblib",
+            model_dir / f"{subset}_capped125_linear_regression.joblib",
+        ]
+        existing = [path for path in legacy_candidates if path.is_file()]
 
     if len(existing) != 1:
-        found = [
-            path.name
-            for path in existing
-        ]
-
         raise RuntimeError(
             f"Expected exactly one selected model for {subset}. "
-            f"Found {len(existing)}: {found}"
+            f"Found: {[str(path) for path in existing]}"
         )
 
     model_path = existing[0]
 
-    validate_asset_file(
-        model_path,
-        f"{subset} model",
-    )
+    validate_asset_file(model_path, f"{subset} model")
 
     predictor = joblib.load(model_path)
 
     if not isinstance(predictor, RULPredictor):
-        raise TypeError(
-            f"Invalid model format: {subset}"
-        )
+        raise TypeError(f"Invalid model format: {subset}")
+
+    if not predictor._is_trained:
+        raise RuntimeError(f"Model is not trained: {subset}")
+
+    if predictor._feature_count != len(feature_columns):
+        raise ValueError(f"Invalid feature count: {subset}")
+
+    if predictor.feature_names != feature_columns:
+        raise ValueError(f"Invalid feature names or order: {subset}")
 
     return predictor
 

@@ -1,9 +1,12 @@
 
 import joblib
-import pandas as pd
 import numpy as np
+import pandas as pd
+
 from pathlib import Path
-from sklearn.ensemble import RandomForestRegressor
+from sklearn.base import is_regressor
+from sklearn.utils.validation import check_is_fitted
+
 from src.rul_predictor import RULPredictor
 
 
@@ -20,13 +23,39 @@ columns = (
 feature_columns = columns[1:]
 subsets = ["FD001", "FD002", "FD003", "FD004"]
 
+MODEL_FAMILIES = [
+    "linear_regression",
+    "random_forest",
+    "xgboost",
+    "svr",
+]
 
-def verify_model(subset):
-    model_path = MODEL_DIR / f"{subset}_capped125_random_forest.joblib"
+
+def find_model_artifacts(subset):
+    artifacts = []
+
+    for family in MODEL_FAMILIES:
+        path = (
+            MODEL_DIR
+            / family
+            / f"{subset}_capped125_{family}.joblib"
+        )
+
+        if path.is_file():
+            artifacts.append(path)
+
+    if not artifacts:
+        for family in ("random_forest", "linear_regression"):
+            path = MODEL_DIR / f"{subset}_capped125_{family}.joblib"
+
+            if path.is_file():
+                artifacts.append(path)
+
+    return artifacts
+
+
+def verify_model(subset, model_path):
     test_path = DATASET_DIR / f"test_{subset}.txt"
-
-    if not model_path.is_file():
-        raise FileNotFoundError(f"Model not found: {model_path}")
 
     if not test_path.is_file():
         raise FileNotFoundError(f"Test dataset not found: {test_path}")
@@ -34,61 +63,79 @@ def verify_model(subset):
     predictor = joblib.load(model_path)
 
     if not isinstance(predictor, RULPredictor):
-        raise TypeError("Saved object is not an RULPredictor instance")
+        raise TypeError(f"Invalid predictor format: {model_path}")
 
     model = predictor.model
 
-    if not isinstance(model, RandomForestRegressor):
-        raise TypeError("Expected a RandomForestRegressor")
+    if not is_regressor(model):
+        raise TypeError(f"Model is not a recognized regressor: {model_path}")
 
     if not predictor._is_trained:
-        raise RuntimeError("RULPredictor training state is incorrect")
+        raise RuntimeError("RULPredictor is not trained")
 
     if predictor._feature_count != len(feature_columns):
-        raise ValueError("RULPredictor feature count is incorrect")
+        raise ValueError("Incorrect predictor feature count")
 
     if predictor.feature_names != feature_columns:
-        raise ValueError("Saved feature names or feature order do not match")
+        raise ValueError("Predictor feature names or order do not match")
+
+    check_is_fitted(model)
 
     if not hasattr(model, "n_features_in_"):
-        raise AttributeError("Model does not contain trained feature count")
+        raise AttributeError("Model does not expose trained feature count")
 
     if model.n_features_in_ != len(feature_columns):
-        raise ValueError("Random Forest feature count is incorrect")
+        raise ValueError("Incorrect model feature count")
 
-    if not hasattr(model, "feature_names_in_"):
-        raise AttributeError("Random Forest does not contain trained feature names")
+    model_feature_names = getattr(model, "feature_names_in_", None)
 
-    if list(model.feature_names_in_) != feature_columns:
-        raise ValueError("Random Forest feature names or order do not match")
+    if model_feature_names is not None:
+        if list(model_feature_names) != feature_columns:
+            raise ValueError("Model feature names or order do not match")
 
-    test_df = pd.read_csv(test_path, sep=r"\s+", header=None, names=columns)
+    test_df = pd.read_csv(
+        test_path,
+        sep=r"\s+",
+        header=None,
+        names=columns,
+    )
 
     if test_df.empty:
         raise ValueError("Test dataset is empty")
 
     engine_id = int(test_df["unit_id"].iloc[0])
-    engine_data = test_df[test_df["unit_id"] == engine_id].sort_values("cycle")
+
+    engine_data = (
+        test_df[test_df["unit_id"] == engine_id]
+        .sort_values("cycle")
+    )
 
     X_test = engine_data[feature_columns].tail(1)
     prediction = predictor.predict(X_test)
 
     if len(prediction) != 1 or not np.isfinite(prediction[0]):
-        raise ValueError("Test prediction is invalid")
+        raise ValueError("Invalid test prediction")
 
     print(
-        f"{subset}: PASS | 25 feature names and order verified | "
-        f"Engine: {engine_id} | Predicted RUL: {prediction[0]:.2f}"
+        f"{subset} | {model_path.parent.name} | PASS | "
+        f"25 features verified | Engine {engine_id} | "
+        f"Predicted RUL: {prediction[0]:.2f}"
     )
 
 
 if __name__ == "__main__":
-    try:
-        for subset in subsets:
-            verify_model(subset)
+    verified = 0
 
-        print("\nAll four saved models passed verification.")
+    for subset in subsets:
+        artifacts = find_model_artifacts(subset)
 
-    except Exception as error:
-        print(f"\nVERIFICATION FAILED: {error}")
-        raise
+        if len(artifacts) != 1:
+            raise RuntimeError(
+                f"Expected exactly one active model for {subset}. "
+                f"Found: {[str(path) for path in artifacts]}"
+            )
+
+        verify_model(subset, artifacts[0])
+        verified += 1
+
+    print(f"\nSUCCESS: {verified} active model artifacts verified.")
