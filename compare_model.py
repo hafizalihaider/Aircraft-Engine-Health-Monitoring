@@ -250,6 +250,18 @@ def load_candidate_model(path):
             "Candidate model feature names or ordering are incorrect."
         )
 
+    identity = predictor.get_model_identity()
+
+    if not identity:
+        raise ValueError(
+            f"Model identity metadata missing: {path}"
+        )
+
+    if identity["slug"] != model_slug(identity["name"]):
+        raise ValueError(
+            f"Invalid model identity metadata: {path}"
+        )
+
     return predictor
 
 
@@ -397,6 +409,8 @@ def train_and_save_selected_model(
     predictor = RULPredictor(
         estimator
     )
+
+    predictor.set_model_identity(model_name)
 
     predictor.train(
         X,

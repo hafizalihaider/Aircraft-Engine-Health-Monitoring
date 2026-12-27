@@ -5,16 +5,15 @@ Train all registered RUL models on each CMAPSS training subset.
 Candidate artifacts:
     models/
         linear_regression/
-            FD001_linear_regression.joblib
-            FD002_linear_regression.joblib
-            FD003_linear_regression.joblib
-            FD004_linear_regression.joblib
         random_forest/
-            FD001_random_forest.joblib
-            ...
+        svr/
+        xgboost/
 
-Each algorithm has its own directory. Each candidate filename
-identifies both its dataset subset and algorithm.
+Each candidate artifact stores:
+    - Trained estimator
+    - Registered model display name
+    - Automatically generated model slug
+    - Feature metadata
 
 Run:
     python train_model.py
@@ -70,6 +69,7 @@ EXPECTED_FEATURE_COUNT = len(FEATURE_COLUMNS)
 # ============================================================
 # MODEL REGISTRY
 # Add new model factories here.
+# The registered name becomes the artifact display name.
 # ============================================================
 
 def discover_models():
@@ -356,6 +356,18 @@ def validate_predictor(predictor):
             "Predictor feature names or feature order are incorrect."
         )
 
+    identity = predictor.get_model_identity()
+
+    if not identity:
+        raise ValueError(
+            "Predictor is missing its registered model identity."
+        )
+
+    if identity["slug"] != model_slug(identity["name"]):
+        raise ValueError(
+            "Predictor model identity metadata is inconsistent."
+        )
+
     return predictor
 
 
@@ -436,6 +448,12 @@ def train_one_model(
 
     predictor = RULPredictor(
         estimator
+    )
+
+    # Persist the registered name inside the artifact.
+    # No algorithm-specific display mapping is required.
+    predictor.set_model_identity(
+        model_name
     )
 
     predictor.train(

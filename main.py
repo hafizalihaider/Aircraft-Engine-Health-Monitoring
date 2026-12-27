@@ -458,21 +458,36 @@ def validate_predictor(predictor, subset):
             f"Feature names or feature order mismatch for {subset}."
         )
 
+    identity = predictor.get_model_identity()
+
+    if identity["slug"] != algorithm_slug:
+        raise ValueError(
+            f"Model identity mismatch for {model_path.name}. "
+            f"Filename identifies '{algorithm_slug}', "
+            f"but artifact identifies '{identity['slug']}'."
+        )
+
+    if not identity:
+        raise ValueError(
+            f"Model identity metadata is missing for {subset}."
+        )
+
+    if not identity.get("name") or not identity.get("slug"):
+        raise ValueError(
+            f"Model identity metadata is incomplete for {subset}."
+        )
+
     return predictor
 
 
 def load_predictor(subset):
     """
-    Load the algorithm-specific selected model.
-
-    The selected model filename identifies the algorithm.
+    Load the selected model and retrieve its embedded identity.
     """
 
     import joblib
 
-    model_path, algorithm_name = discover_selected_model(
-        subset
-    )
+    model_path, algorithm_slug = discover_selected_model(subset)
 
     if is_git_lfs_pointer(model_path):
         raise RuntimeError(
@@ -486,16 +501,28 @@ def load_predictor(subset):
 
     predictor = joblib.load(model_path)
 
-    validate_predictor(
-        predictor,
-        subset,
-    )
+    validate_predictor(predictor, subset)
+
+    identity = predictor.get_model_identity()
+
+    if not identity:
+        raise ValueError(
+            f"Model identity metadata is missing: {model_path.name}. "
+            "Retrain and select the model using the updated training pipeline."
+        )
+
+    if identity["slug"] != algorithm_slug:
+        raise ValueError(
+            f"Model identity mismatch. Filename identifies "
+            f"'{algorithm_slug}', but artifact identifies "
+            f"'{identity['slug']}'."
+        )
 
     logger.info(
-        "Loaded selected model for %s: %s (algorithm: %s)",
+        "Loaded %s | Model: %s | Artifact: %s",
         subset,
+        identity["name"],
         model_path.name,
-        algorithm_name,
     )
 
     return predictor
@@ -835,6 +862,9 @@ def predict_engine(
 
     predictor = load_predictor(subset)
 
+    model_identity = predictor.get_model_identity()
+    model_name = model_identity["name"]
+
     prediction = predictor.predict(features)
 
     if len(prediction) != 1:
@@ -915,18 +945,6 @@ def predict_engine(
                     for column in feature_columns
                 }
 
-                model_object = getattr(
-                    predictor,
-                    "model",
-                    getattr(predictor, "_model", None),
-                )
-
-                model_name = (
-                    type(model_object).__name__
-                    if model_object is not None
-                    else type(predictor).__name__
-                )
-
                 snapshot = {
                     "model_name": model_name,
                     "dataset": subset,
@@ -970,6 +988,7 @@ def predict_engine(
 
     return {
         "subset": subset,
+        "model_name": model_name,
         "unit_id": unit_id,
         "cycle": selected_cycle,
         "max_cycle": int(

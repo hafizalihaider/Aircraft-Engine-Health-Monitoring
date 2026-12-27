@@ -1871,8 +1871,15 @@ class PredictionHistoryPanel(QWidget):
     }
 
     HEADERS = [
-        "Record ID", "Dataset", "Engine ID", "Cycle",
-        "Predicted RUL", "Health Status", "Recommendation", "Created At",
+        "Record ID",
+        "Dataset",
+        "Engine ID",
+        "Cycle",
+        "Predicted RUL",
+        "Health Status",
+        "Recommendation",
+        "Model",
+        "Created At",
     ]
 
     def __init__(self, parent=None):
@@ -4533,6 +4540,7 @@ class PredictionHistoryPanel(QWidget):
                 self._format_rul(record[4]),
                 str(record[5]),
                 str(record[6]),
+                self._get_model_name(record),
                 str(record[7]),
             ]
 
@@ -4604,7 +4612,10 @@ class PredictionHistoryPanel(QWidget):
 
     def _get_export_records(self):
         return [
-            list(record[:8])
+            [
+                *list(record[:8]),
+                self._get_model_name(record),
+            ]
             for record in self.filtered_records
             if len(record) >= 8
         ]
@@ -4674,7 +4685,7 @@ class PredictionHistoryPanel(QWidget):
         numeric_columns = {3, 4}
         result = []
 
-        for index, value in enumerate(record[:8]):
+        for index, value in enumerate(record):
             if index in numeric_columns:
                 result.append(value)
             else:
@@ -4683,7 +4694,6 @@ class PredictionHistoryPanel(QWidget):
                 )
 
         return result
-
 
     def _show_export_format_dialog(self):
         """Display the export format popup centered over the main window."""
@@ -5513,3 +5523,30 @@ class PredictionHistoryPanel(QWidget):
 
         except Exception as error:
             self._show_export_error("JSON", error)
+
+    @staticmethod
+    def _get_model_name(record):
+        """Extract the model display name from a prediction snapshot."""
+
+        if len(record) < 9 or not record[8]:
+            return "Unknown"
+
+        try:
+            snapshot = (
+                json.loads(record[8])
+                if isinstance(record[8], str)
+                else record[8]
+            )
+
+            if not isinstance(snapshot, dict):
+                return "Unknown"
+
+            model_name = snapshot.get("model_name")
+
+            if not isinstance(model_name, str) or not model_name.strip():
+                return "Unknown"
+
+            return model_name.strip()
+
+        except (TypeError, ValueError, json.JSONDecodeError):
+            return "Unknown"
