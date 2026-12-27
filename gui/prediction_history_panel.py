@@ -4613,8 +4613,9 @@ class PredictionHistoryPanel(QWidget):
     def _get_export_records(self):
         return [
             [
-                *list(record[:8]),
+                *list(record[:7]),
                 self._get_model_name(record),
+                record[7],
             ]
             for record in self.filtered_records
             if len(record) >= 8
@@ -5334,7 +5335,7 @@ class PredictionHistoryPanel(QWidget):
 
                 sheet.row_dimensions[row_index].height = 25
 
-            widths = [13, 13, 13, 12, 18, 19, 55, 23]
+            widths = [13, 13, 13, 12, 18, 19, 55, 24, 23]
 
             for index, width in enumerate(widths, start=1):
                 sheet.column_dimensions[
