@@ -1,7 +1,7 @@
 
 import logging
 import math
-import sys
+import sys, re
 from numbers import Integral
 from pathlib import Path
 
@@ -418,9 +418,8 @@ def discover_selected_model(subset):
 
     return selected_path, algorithm_name
 
-
 def validate_predictor(predictor, subset):
-    """Validate the selected RUL predictor and its embedded metadata."""
+    """Validate predictor structure and embedded model identity."""
 
     if not isinstance(predictor, RULPredictor):
         raise TypeError(
@@ -465,9 +464,33 @@ def validate_predictor(predictor, subset):
             f"Model identity metadata is missing or invalid for {subset}."
         )
 
-    if not identity.get("name") or not identity.get("slug"):
+    model_name = identity.get("name")
+    model_slug = identity.get("slug")
+
+    if (
+        not isinstance(model_name, str)
+        or not model_name.strip()
+        or model_name != model_name.strip()
+    ):
         raise ValueError(
-            f"Model identity metadata is incomplete for {subset}."
+            f"Invalid model display name for {subset}."
+        )
+
+    expected_slug = re.sub(
+        r"[^a-z0-9]+",
+        "_",
+        model_name.lower(),
+    ).strip("_")
+
+    if (
+        not isinstance(model_slug, str)
+        or not model_slug
+        or model_slug != expected_slug
+    ):
+        raise ValueError(
+            f"Model identity inconsistency for {subset}. "
+            f"Display name '{model_name}' should generate "
+            f"slug '{expected_slug}', received '{model_slug}'."
         )
 
     return predictor
@@ -506,9 +529,10 @@ def load_predictor(subset):
 
     if identity["slug"] != algorithm_slug:
         raise ValueError(
-            f"Model identity mismatch. Filename identifies "
-            f"'{algorithm_slug}', but artifact identifies "
-            f"'{identity['slug']}'."
+            f"Selected artifact identity mismatch for {subset}. "
+            f"Filename slug: '{algorithm_slug}'. "
+            f"Embedded model name: '{identity['name']}'. "
+            f"Embedded slug: '{identity['slug']}'."
         )
 
     logger.info(

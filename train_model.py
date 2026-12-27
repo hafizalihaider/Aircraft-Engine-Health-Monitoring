@@ -33,7 +33,8 @@ from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import LinearRegression
 from sklearn.model_selection import GroupShuffleSplit
 from sklearn.svm import SVR
-
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import StandardScaler
 from src.rul_predictor import RULPredictor
 
 
@@ -84,11 +85,17 @@ def discover_models():
             n_jobs=-1,
         ),
 
-        "SVR": lambda: SVR(
-            kernel="rbf",
-            C=10.0,
-            epsilon=0.1,
-        ),
+        "SVR": lambda: Pipeline([
+            ("scaler", StandardScaler()),
+            (
+                "regressor",
+                SVR(
+                    kernel="rbf",
+                    C=10.0,
+                    epsilon=0.1,
+                ),
+            ),
+        ]),
     }
 
     try:
@@ -106,8 +113,11 @@ def discover_models():
             tree_method="hist",
         )
 
-    except ImportError:
-        print("[SKIPPED] XGBoost is not installed.")
+    except ImportError as exc:
+        raise RuntimeError(
+            "XGBoost is required for the configured model "
+            "comparison. Install it before training."
+        ) from exc
 
     return models
 

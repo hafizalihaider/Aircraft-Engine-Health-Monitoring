@@ -28,7 +28,7 @@ Run:
     python compare_model.py
 """
 
-import re
+import re, hashlib
 import time
 from pathlib import Path
 import json
@@ -274,6 +274,8 @@ def load_candidate_model(path):
         raise ValueError(
             f"Invalid model identity metadata: {path}"
         )
+
+    return predictor
 
 # ============================================================
 # EVALUATE ONE CANDIDATE
@@ -522,23 +524,66 @@ def train_and_save_selected_model(
 # COMPARE ALL MODELS FOR ONE SUBSET
 # ============================================================
 
-
-def save_comparison_report(subset, results, winner):
-    """Persist complete candidate evaluation results as JSON."""
+def save_comparison_report(
+    subset,
+    results,
+    winner,
+    dataframe,
+    X_train,
+    X_validation,
+    dataset_path,
+):
+    """Save model results and validation-split provenance."""
 
     report_directory = MODEL_DIR / "comparison_reports"
-    report_directory.mkdir(
-        parents=True,
-        exist_ok=True,
+    report_directory.mkdir(parents=True, exist_ok=True)
+
+    train_engines = sorted(
+        dataframe.loc[X_train.index, "unit_id"]
+        .astype(int)
+        .unique()
+        .tolist()
     )
+
+    validation_engines = sorted(
+        dataframe.loc[X_validation.index, "unit_id"]
+        .astype(int)
+        .unique()
+        .tolist()
+    )
+
+    overlap = set(train_engines) & set(validation_engines)
+
+    if overlap:
+        raise RuntimeError(
+            f"Engine leakage detected: {sorted(overlap)}"
+        )
+
+    dataset_hash = hashlib.sha256(
+        Path(dataset_path).read_bytes()
+    ).hexdigest()
 
     report = {
         "dataset": subset,
-        "selection_metric": "macro_engine_mae",
-        "tie_breaking_metrics": [
-            "macro_engine_rmse",
-            "model_slug",
-        ],
+        "dataset_sha256": dataset_hash,
+        "methodology": {
+            "splitter": "GroupShuffleSplit",
+            "random_state": RANDOM_STATE,
+            "validation_size": VALIDATION_SIZE,
+            "target": "RUL",
+            "max_rul": MAX_RUL,
+            "selection_metric": "macro_engine_mae",
+            "tie_breaking": [
+                "macro_engine_rmse",
+                "model_slug",
+            ],
+            "features": FEATURE_COLUMNS,
+            "training_engine_count": len(train_engines),
+            "validation_engine_count": len(validation_engines),
+            "training_engines": train_engines,
+            "validation_engines": validation_engines,
+            "engine_overlap": [],
+        },
         "selected_model": winner["model_name"],
         "selected_slug": winner["slug"],
         "candidate_count": len(results),
@@ -557,17 +602,13 @@ def save_comparison_report(subset, results, winner):
     }
 
     destination = (
-        report_directory
-        / f"{subset}_comparison.json"
+        report_directory / f"{subset}_comparison.json"
     )
 
     temporary = destination.with_suffix(".tmp")
 
     try:
-        with temporary.open(
-            "w",
-            encoding="utf-8",
-        ) as file:
+        with temporary.open("w", encoding="utf-8") as file:
             json.dump(
                 report,
                 file,
@@ -581,12 +622,9 @@ def save_comparison_report(subset, results, winner):
         if temporary.exists():
             temporary.unlink()
 
-    print(
-        f"[REPORT SAVED] {destination}"
-    )
+    print(f"[REPORT SAVED] {destination}")
 
     return destination
-
 
 def compare_subset(
     subset,
@@ -695,6 +733,10 @@ def compare_subset(
         subset,
         results,
         winner,
+        dataframe,
+        X_train,
+        X_validation,
+        dataset_path,
     )
 
     print("\nSelected candidate:")
