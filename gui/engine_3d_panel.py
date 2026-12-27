@@ -149,10 +149,6 @@ class Engine3DPanel(GlassPanel):
 
     FIXED_COMPONENTS = {112}
 
-    ROTATING_COMPONENTS = (
-        LP_SPOOL_COMPONENTS | HP_SPOOL_COMPONENTS
-    )
-
     XRAY_COMPONENTS = CASING_COMPONENTS
 
     COLORS = {
@@ -188,9 +184,7 @@ class Engine3DPanel(GlassPanel):
         self._actor_bounds = []
 
         self._actor_node_ids = []
-        self._node_to_actor = {}
 
-        self._actor_positions = []
         self._actor_origins = []
         self._actor_orientations = []
 
@@ -204,7 +198,6 @@ class Engine3DPanel(GlassPanel):
         self._actor_base_specular = []
         self._actor_base_ambient = []
 
-        self._actor_explosion_vectors = []
         self._actor_explosion_scales = []
 
         # Hierarchical matrix explosion.
@@ -214,7 +207,6 @@ class Engine3DPanel(GlassPanel):
         self._actor_explosion_axial_scales = []
         self._actor_explosion_radial_scales = []
 
-        self._assembly_center = (0.0, 0.0, 0.0)
         self._model_diagonal = 1.0
 
         self._shaft_axis_pivot = (0.0, 0.0, 0.0)
@@ -227,40 +219,28 @@ class Engine3DPanel(GlassPanel):
         self._health_score = None
         self._health_score_source = None
 
+        # Actual telemetry from the selected C-MAPSS cycle.
         self._lp_rpm = None
         self._hp_rpm = None
 
+        # Current visual spool speeds (degrees per second).
         self._lp_speed = 0.0
         self._hp_speed = 0.0
 
+        # Target visual spool speeds derived from predicted RUL.
         self._lp_target_speed = 0.0
         self._hp_target_speed = 0.0
 
-        self._condition_level = "UNKNOWN"
+        # Independent LP and HP spool rotation angles.
+        self._lp_angle = 0.0
+        self._hp_angle = 0.0
 
+        self._condition_level = "UNKNOWN"
         self._actor_mapping_valid = False
 
         self._explosion_amount = 0
         self._xray_enabled = False
         self._component_colors_enabled = True
-
-
-        self._hp_angle = 0.0
-
-        # Actual RPM from the selected C-MAPSS cycle
-        self._lp_rpm = 0.0
-        self._hp_rpm = 0.0
-
-        # Animation speeds in degrees per second
-        self._lp_speed = 0.0
-        self._hp_speed = 0.0
-
-        # Target animation speeds
-        self._lp_target_speed = 0.0
-        self._hp_target_speed = 0.0
-
-        # Visual scaling: actual RPM remains unchanged in the display
-        self.RPM_VISUAL_SCALE = 0.01
 
         self._last_animation_time = None
 
@@ -278,7 +258,6 @@ class Engine3DPanel(GlassPanel):
         )
 
         self._build_interface()
-
     # -----------------------------------------------------------------
     # INTERFACE
     # -----------------------------------------------------------------
@@ -400,21 +379,6 @@ class Engine3DPanel(GlassPanel):
         footer.addWidget(self.lp_rpm_label)
         footer.addWidget(self.hp_rpm_label)
         footer.addWidget(self.rul_label)
-        self.rul_label.setAlignment(
-            Qt.AlignmentFlag.AlignRight
-            | Qt.AlignmentFlag.AlignVCenter
-        )
-
-        self.rul_label.setStyleSheet(
-            "color:#75D9F2;"
-            "font-size:9px;"
-            "font-weight:900;"
-            "background:transparent;"
-            "border:0;"
-        )
-
-        footer.addWidget(self.model_status_label, 1)
-        footer.addWidget(self.rul_label)
 
         layout.addLayout(footer)
 
@@ -438,29 +402,6 @@ class Engine3DPanel(GlassPanel):
 
         self.reset_button = QPushButton("RESET VIEW")
 
-        self.hand_control_button = QPushButton(
-            "HAND CONTROL"
-        )
-
-        self.hand_control_button.setCheckable(True)
-
-        self.hand_control_button.setToolTip(
-            "Enable webcam-based engine gesture controls."
-        )
-
-        self.hand_control_button.toggled.connect(
-            self.toggle_hand_gesture_control
-        )
-
-        self.hand_status_label = QLabel("CAMERA OFF")
-
-        self.hand_status_label.setStyleSheet(
-            "color:#91AFC2;"
-            "font-size:8px;"
-            "font-weight:800;"
-            "background:transparent;"
-            "border:0;"
-        )
         self.reset_button.setToolTip(
             "Restore the original camera position only."
         )
@@ -509,7 +450,6 @@ class Engine3DPanel(GlassPanel):
             "}"
         )
         for button in (
-            self.hand_control_button,
             self.reset_button,
             self.xray_button,
             self.color_button,
@@ -571,9 +511,6 @@ class Engine3DPanel(GlassPanel):
             "background:transparent;"
             "border:0;"
         )
-
-        row.addWidget(self.hand_control_button)
-        row.addWidget(self.hand_status_label)
 
         row.addWidget(self.reset_button)
         row.addWidget(self.xray_button)
@@ -795,7 +732,10 @@ class Engine3DPanel(GlassPanel):
         # Preserve actual measured RPM as separate telemetry.
         sensor_values = (
             self._analysis_result or {}
-        ).get("sensor_values", {})
+        ).get("sensor_values")
+
+        if not isinstance(sensor_values, dict):
+            sensor_values = {}
 
         self._lp_rpm = self._finite_number(
             sensor_values.get("sensor_8")
@@ -1174,33 +1114,6 @@ class Engine3DPanel(GlassPanel):
                 vtkInteractorStyleTrackballCamera()
             )
 
-            # Track mouse interaction so gesture rotation cannot
-            # overwrite a camera movement performed with the mouse.
-            interactor.AddObserver(
-                "LeftButtonPressEvent",
-                self._on_vtk_mouse_press,
-            )
-            interactor.AddObserver(
-                "LeftButtonReleaseEvent",
-                self._on_vtk_mouse_release,
-            )
-            interactor.AddObserver(
-                "MiddleButtonPressEvent",
-                self._on_vtk_mouse_press,
-            )
-            interactor.AddObserver(
-                "MiddleButtonReleaseEvent",
-                self._on_vtk_mouse_release,
-            )
-            interactor.AddObserver(
-                "RightButtonPressEvent",
-                self._on_vtk_mouse_press,
-            )
-            interactor.AddObserver(
-                "RightButtonReleaseEvent",
-                self._on_vtk_mouse_release,
-            )
-
             self.importer = vtkGLTFImporter()
             self.importer.SetFileName(str(self.model_path))
             self.importer.SetRenderWindow(render_window)
@@ -1269,7 +1182,6 @@ class Engine3DPanel(GlassPanel):
         self._actors = []
         self._actor_bounds = []
 
-        self._actor_positions = []
         self._actor_origins = []
         self._actor_orientations = []
 
@@ -1346,10 +1258,6 @@ class Engine3DPanel(GlassPanel):
 
             self._actor_bounds.append(
                 tuple(float(v) for v in bounds)
-            )
-
-            self._actor_positions.append(
-                (0.0, 0.0, 0.0)
             )
 
             self._actor_origins.append(
@@ -1474,11 +1382,6 @@ class Engine3DPanel(GlassPanel):
             for index in range(len(self._actors))
         ]
 
-        self._node_to_actor = {
-            node_id: actor_index
-            for actor_index, node_id
-            in enumerate(self._actor_node_ids)
-        }
 
         self._actor_mapping_valid = True
 
@@ -1525,8 +1428,6 @@ class Engine3DPanel(GlassPanel):
             (overall[4] + overall[5]) / 2,
         )
 
-        self._assembly_center = center
-
         diagonal = math.sqrt(
             (overall[1] - overall[0]) ** 2
             + (overall[3] - overall[2]) ** 2
@@ -1546,7 +1447,6 @@ class Engine3DPanel(GlassPanel):
             | self.HPT_COMPONENTS
         )
 
-        self._actor_explosion_vectors = []
         self._actor_explosion_scales = []
 
         self._actor_explosion_axial_vectors = []
@@ -1561,7 +1461,6 @@ class Engine3DPanel(GlassPanel):
 
             if node_id in self.FIXED_COMPONENTS:
 
-                self._actor_explosion_vectors.append((0.0, 0.0, 0.0))
                 self._actor_explosion_scales.append(0.0)
 
                 self._actor_explosion_axial_vectors.append(
@@ -1689,52 +1588,9 @@ class Engine3DPanel(GlassPanel):
                 radial_scale
             )
 
-            # Preserve the existing compatibility arrays.
-            combined = (
-                axial_direction * axial_scale,
-                radial_y * radial_scale,
-                radial_z * radial_scale,
-            )
-
-            length = math.sqrt(
-                sum(component ** 2 for component in combined)
-            )
-
-            if length > 1e-8:
-                combined = tuple(
-                    component / length
-                    for component in combined
-                )
-
-            self._actor_explosion_vectors.append(combined)
-
             self._actor_explosion_scales.append(
                 self._component_explosion_scale(node_id)
             )
-
-    @staticmethod
-    def _central_component_direction(node_id):
-        """Assign deterministic directions to central components."""
-
-        if node_id in {0, 34}:
-            return (1.0, 0.0, 0.0)
-
-        if node_id in {1, 2} or 27 <= node_id <= 29:
-            return (-1.0, 0.0, 0.0)
-
-        if 30 <= node_id <= 33:
-            return (1.0, 0.0, 0.0)
-
-        if 35 <= node_id <= 44:
-            return (-1.0, 0.0, 0.0)
-
-        if 63 <= node_id <= 87:
-            return (0.0, 0.0, 1.0)
-
-        if node_id in {97, 98, 99, 100, 101}:
-            return (0.0, 1.0, 0.0)
-
-        return (0.0, 0.0, 1.0)
 
     @staticmethod
     def _component_explosion_scale(node_id):
