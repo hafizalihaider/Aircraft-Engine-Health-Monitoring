@@ -1637,69 +1637,207 @@ class MainWindow(QMainWindow):
 
         super().changeEvent(event)
 
-    def nativeEvent(self, eventType, message):
-        if sys.platform != "win32" or self.isMaximized():
-            return super().nativeEvent(eventType, message)
 
-        msg = wintypes.MSG.from_address(
-            int(message)
+    def showEvent(self, event):
+        super().showEvent(event)
+
+        if sys.platform == "win32":
+            self._enable_windows_native_resize()
+
+    def _enable_windows_native_resize(self):
+        """
+        Restore native Windows resizing while retaining
+        the application's custom frameless title bar.
+        """
+        if sys.platform != "win32":
+            return
+
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+
+        hwnd = wintypes.HWND(int(self.winId()))
+
+        GWL_STYLE = -16
+
+        WS_THICKFRAME = 0x00040000
+        WS_MINIMIZEBOX = 0x00020000
+        WS_MAXIMIZEBOX = 0x00010000
+        WS_SYSMENU = 0x00080000
+
+        if ctypes.sizeof(ctypes.c_void_p) == 8:
+            get_window_long = user32.GetWindowLongPtrW
+            set_window_long = user32.SetWindowLongPtrW
+        else:
+            get_window_long = user32.GetWindowLongW
+            set_window_long = user32.SetWindowLongW
+
+        get_window_long.argtypes = (
+            wintypes.HWND,
+            ctypes.c_int,
+        )
+        get_window_long.restype = ctypes.c_ssize_t
+
+        set_window_long.argtypes = (
+            wintypes.HWND,
+            ctypes.c_int,
+            ctypes.c_ssize_t,
+        )
+        set_window_long.restype = ctypes.c_ssize_t
+
+        style = get_window_long(hwnd, GWL_STYLE)
+
+        required_styles = (
+            WS_THICKFRAME
+            | WS_MINIMIZEBOX
+            | WS_MAXIMIZEBOX
+            | WS_SYSMENU
         )
 
+        updated_style = style | required_styles
+
+        if updated_style != style:
+            set_window_long(
+                hwnd,
+                GWL_STYLE,
+                updated_style,
+            )
+
+        # Tell Windows to recalculate the non-client frame.
+        set_window_pos = user32.SetWindowPos
+
+        set_window_pos.argtypes = (
+            wintypes.HWND,
+            wintypes.HWND,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            ctypes.c_int,
+            wintypes.UINT,
+        )
+        set_window_pos.restype = wintypes.BOOL
+
+        SWP_NOMOVE = 0x0002
+        SWP_NOSIZE = 0x0001
+        SWP_NOZORDER = 0x0004
+        SWP_NOACTIVATE = 0x0010
+        SWP_FRAMECHANGED = 0x0020
+
+        set_window_pos(
+            hwnd,
+            None,
+            0,
+            0,
+            0,
+            0,
+            (
+                SWP_NOMOVE
+                | SWP_NOSIZE
+                | SWP_NOZORDER
+                | SWP_NOACTIVATE
+                | SWP_FRAMECHANGED
+            ),
+        )
+
+
+    def nativeEvent(self, eventType, message):
+        if sys.platform != "win32":
+            return super().nativeEvent(eventType, message)
+
+        try:
+            msg = wintypes.MSG.from_address(int(message))
+        except (TypeError, ValueError, OSError):
+            return super().nativeEvent(eventType, message)
+
+        WM_NCCALCSIZE = 0x0083
         WM_NCHITTEST = 0x0084
+
+        # Remove the visible native Windows frame.
+        # The native resize functionality remains enabled.
+        if msg.message == WM_NCCALCSIZE:
+            return True, 0
 
         if msg.message != WM_NCHITTEST:
             return super().nativeEvent(eventType, message)
 
+        if self.isMaximized() or self.isFullScreen():
+            return super().nativeEvent(eventType, message)
+
+        user32 = ctypes.WinDLL("user32", use_last_error=True)
+
+        hwnd = wintypes.HWND(int(self.winId()))
+
+        # Declare correct 64-bit-safe Windows API signatures.
+        get_window_rect = user32.GetWindowRect
+        get_window_rect.argtypes = (
+            wintypes.HWND,
+            ctypes.POINTER(wintypes.RECT),
+        )
+        get_window_rect.restype = wintypes.BOOL
+
+        get_cursor_pos = user32.GetCursorPos
+        get_cursor_pos.argtypes = (
+            ctypes.POINTER(wintypes.POINT),
+        )
+        get_cursor_pos.restype = wintypes.BOOL
+
         rect = wintypes.RECT()
+        point = wintypes.POINT()
 
-        user32 = ctypes.windll.user32
-
-        if not user32.GetWindowRect(
-            self.winId(),
-            ctypes.byref(rect)
+        if not get_window_rect(
+            hwnd,
+            ctypes.byref(rect),
         ):
             return super().nativeEvent(eventType, message)
 
-        point = wintypes.POINT()
-
-        if not user32.GetCursorPos(ctypes.byref(point)):
+        if not get_cursor_pos(ctypes.byref(point)):
             return super().nativeEvent(eventType, message)
 
-        edge = 8
+        # Scale the resize area for the current display DPI.
+        edge = max(
+            8,
+            round(10 * self.devicePixelRatioF()),
+        )
 
         left = point.x < rect.left + edge
         right = point.x >= rect.right - edge
+
         top = point.y < rect.top + edge
         bottom = point.y >= rect.bottom - edge
 
-        hit_tests = {
-            (True, True): 13,    # Top-left
-            (False, True): 14,   # Top-right
-        }
+        # Windows native hit-test constants.
+        HTLEFT = 10
+        HTRIGHT = 11
+        HTTOP = 12
+        HTTOPLEFT = 13
+        HTTOPRIGHT = 14
+        HTBOTTOM = 15
+        HTBOTTOMLEFT = 16
+        HTBOTTOMRIGHT = 17
 
+        # Four corners.
         if top and left:
-            return True, 13
+            return True, HTTOPLEFT
 
         if top and right:
-            return True, 14
+            return True, HTTOPRIGHT
 
         if bottom and left:
-            return True, 16
+            return True, HTBOTTOMLEFT
 
         if bottom and right:
-            return True, 17
+            return True, HTBOTTOMRIGHT
 
+        # Four edges.
         if left:
-            return True, 10
+            return True, HTLEFT
 
         if right:
-            return True, 11
+            return True, HTRIGHT
 
         if top:
-            return True, 12
+            return True, HTTOP
 
         if bottom:
-            return True, 15
+            return True, HTBOTTOM
 
         return super().nativeEvent(eventType, message)
 
