@@ -1336,13 +1336,6 @@ class MainWindow(QMainWindow):
                 f"saved successfully. Record ID: {record_id}."
             )
 
-            self._show_notification(
-                "Prediction Saved",
-                f"Cycle {selected_cycle} was successfully saved "
-                "to prediction history.",
-                "success",
-            )
-
         except Exception as error:
             self.dashboard.log_message(
                 f"Could not save cycle {cycle}: {error}",
