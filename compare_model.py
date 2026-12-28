@@ -1,37 +1,20 @@
-
 """
-Compare trained candidate models and select the best model
-independently for each CMAPSS subset.
+Compare tuned candidate models and select one model per CMAPSS subset.
 
-Candidate artifacts:
-    models/linear_regression/FD001.joblib
-    models/random_forest/FD001.joblib
-    models/svr/FD001.joblib
-    models/xgboost/FD001.joblib
-
-Selected artifacts:
-    models/FD001_linear_regression.joblib
-    models/FD002_random_forest.joblib
-    models/FD003_svr.joblib
-    models/FD004_xgboost.joblib
-
-Selection procedure:
-    1. Load each candidate model.
-    2. Evaluate candidates on the same engine-disjoint validation set.
-    3. Compare MAE and RMSE.
-    4. Select the candidate with the lowest MAE.
-    5. Retrain the winning algorithm on the complete training subset.
-    6. Save the selected model using its algorithm name.
-    7. Remove obsolete selected artifacts for that subset.
+Candidates are evaluated on a deterministic engine-disjoint validation set.
+The winning candidate's tuned hyperparameters are then used to refit that
+algorithm on the complete training subset.
 
 Run:
     python compare_model.py
 """
 
-import re, hashlib
+import hashlib
+import json
+import re
 import time
 from pathlib import Path
-import json
+
 import joblib
 import numpy as np
 import pandas as pd
@@ -40,12 +23,12 @@ from sklearn.metrics import (
     mean_absolute_error,
     mean_squared_error,
 )
+
 from sklearn.model_selection import GroupShuffleSplit
 
 from src.rul_predictor import RULPredictor
 
 from train_model import (
-    DATASET_DIR,
     EXPECTED_SUBSETS,
     FEATURE_COLUMNS,
     MAX_RUL,
@@ -95,9 +78,9 @@ def load_subset_dataframe(subset, dataset_path):
             f"{subset} training dataset is empty."
         )
 
-    values = dataframe.to_numpy(dtype=float)
-
-    if not np.isfinite(values).all():
+    if not np.isfinite(
+        dataframe.to_numpy(dtype=float)
+    ).all():
         raise ValueError(
             f"{subset} contains missing or non-finite values."
         )
@@ -155,13 +138,12 @@ def load_subset_dataframe(subset, dataset_path):
 
 
 # ============================================================
-# CREATE THE SAME ENGINE-DISJOINT VALIDATION SPLIT
+# CREATE ENGINE-DISJOINT VALIDATION SPLIT
 # ============================================================
 
 def create_validation_split(dataframe):
     """
-    Create the deterministic engine-disjoint split used
-    during candidate training.
+    Recreate the deterministic holdout split used during candidate tuning.
     """
 
     X = dataframe[FEATURE_COLUMNS]
@@ -209,11 +191,14 @@ def create_validation_split(dataframe):
 
 
 # ============================================================
-# VALIDATE CANDIDATE MODEL
+# LOAD AND VALIDATE CANDIDATE
 # ============================================================
 
 def load_candidate_model(path):
-    """Load and validate one trained candidate artifact."""
+    """
+    Load a candidate and validate its identity, features,
+    and hyperparameter-tuning metadata.
+    """
 
     path = Path(path)
 
@@ -265,17 +250,62 @@ def load_candidate_model(path):
         or not model_name.strip()
         or not isinstance(algorithm_slug, str)
         or not algorithm_slug.strip()
+        or algorithm_slug != model_slug(model_name)
     ):
-        raise ValueError(
-            f"Incomplete model identity metadata: {path}"
-        )
-
-    if algorithm_slug != model_slug(model_name):
         raise ValueError(
             f"Invalid model identity metadata: {path}"
         )
 
+    tuning = getattr(
+        predictor,
+        "_tuning_metadata",
+        None,
+    )
+
+    if not isinstance(tuning, dict):
+        raise ValueError(
+            f"Candidate lacks tuning metadata and must be retrained: {path}"
+        )
+
+    best_params = tuning.get("best_params")
+
+    if not isinstance(best_params, dict):
+        raise ValueError(
+            f"Candidate has invalid best_params metadata: {path}"
+        )
+
+    best_cv_mae = tuning.get("best_cv_mae")
+
+    if (
+        not isinstance(best_cv_mae, (int, float))
+        or not np.isfinite(best_cv_mae)
+    ):
+        raise ValueError(
+            f"Candidate has invalid CV score metadata: {path}"
+        )
+
+    cv_folds = tuning.get("cv_folds")
+
+    if (
+        not isinstance(cv_folds, int)
+        or cv_folds < 2
+    ):
+        raise ValueError(
+            f"Candidate has invalid CV fold metadata: {path}"
+        )
+
+    if tuning.get("method") != "GridSearchCV":
+        raise ValueError(
+            f"Unsupported tuning method in candidate: {path}"
+        )
+
+    if tuning.get("cv") != "GroupKFold":
+        raise ValueError(
+            f"Candidate was not tuned using GroupKFold: {path}"
+        )
+
     return predictor
+
 
 # ============================================================
 # EVALUATE ONE CANDIDATE
@@ -288,7 +318,13 @@ def evaluate_candidate(
     y_validation,
     validation_groups,
 ):
-    """Evaluate a candidate using equal-weight engine metrics."""
+    """
+    Evaluate one candidate and retain its tuned parameter metadata.
+
+    Selection metrics:
+        Primary: macro engine MAE
+        Secondary: macro engine RMSE
+    """
 
     candidate_path = get_candidate_path(
         model_name,
@@ -329,9 +365,14 @@ def evaluate_candidate(
         )
 
     evaluation = pd.DataFrame({
-        "actual": np.asarray(y_validation, dtype=float),
+        "actual": np.asarray(
+            y_validation,
+            dtype=float,
+        ),
         "predicted": predictions,
-        "unit_id": np.asarray(validation_groups),
+        "unit_id": np.asarray(
+            validation_groups
+        ),
     })
 
     evaluation["absolute_error"] = (
@@ -347,13 +388,20 @@ def evaluate_candidate(
         mse=("squared_error", "mean"),
     )
 
-    per_engine["rmse"] = np.sqrt(per_engine["mse"])
+    per_engine["rmse"] = np.sqrt(
+        per_engine["mse"]
+    )
 
-    # Every validation engine contributes equally.
-    macro_mae = float(per_engine["mae"].mean())
-    macro_rmse = float(per_engine["rmse"].mean())
+    # Each validation engine contributes equally.
+    macro_mae = float(
+        per_engine["mae"].mean()
+    )
 
-    # Retain pooled metrics for supplementary reporting.
+    macro_rmse = float(
+        per_engine["rmse"].mean()
+    )
+
+    # Pooled metrics are retained for supplementary reporting.
     pooled_mae = float(
         mean_absolute_error(
             y_validation,
@@ -370,6 +418,8 @@ def evaluate_candidate(
         )
     )
 
+    tuning = predictor._tuning_metadata
+
     return {
         "model_name": model_name,
         "slug": expected_slug,
@@ -377,9 +427,13 @@ def evaluate_candidate(
         "rmse": macro_rmse,
         "pooled_mae": pooled_mae,
         "pooled_rmse": pooled_rmse,
-        "engine_count": len(per_engine),
-        "candidate_path": candidate_path,
+        "engine_count": int(len(per_engine)),
+        "candidate_path": str(candidate_path),
+        "best_params": tuning["best_params"],
+        "best_cv_mae": float(tuning["best_cv_mae"]),
+        "cv_folds": int(tuning["cv_folds"]),
     }
+
 
 # ============================================================
 # SELECT THE BEST MODEL
@@ -387,7 +441,7 @@ def evaluate_candidate(
 
 def select_best_model(results):
     """
-    Select by lowest MAE.
+    Select by lowest macro engine MAE.
 
     RMSE and algorithm name provide deterministic tie-breaking.
     """
@@ -408,7 +462,7 @@ def select_best_model(results):
 
 
 # ============================================================
-# SAVE SELECTED MODEL
+# SELECTED MODEL PATH
 # ============================================================
 
 def get_selected_model_path(subset, algorithm_slug):
@@ -419,17 +473,22 @@ def get_selected_model_path(subset, algorithm_slug):
     )
 
 
+# ============================================================
+# REMOVE OBSOLETE SELECTED MODELS
+# ============================================================
+
 def remove_obsolete_selections(subset, selected_path):
     """
     Remove other selected artifacts for this subset.
 
-    This function is called only after the new selected
-    artifact has been saved and successfully reloaded.
+    Called only after the newly selected artifact has been
+    saved and successfully reloaded.
     """
 
     for path in MODEL_DIR.glob(
         f"{subset}_*.joblib"
     ):
+
         if path == selected_path:
             continue
 
@@ -443,14 +502,21 @@ def remove_obsolete_selections(subset, selected_path):
             )
 
 
+# ============================================================
+# REFIT AND SAVE SELECTED MODEL
+# ============================================================
+
 def train_and_save_selected_model(
     model_name,
     subset,
     dataframe,
+    best_params,
+    best_cv_mae,
+    cv_folds,
 ):
     """
-    Retrain the winning algorithm on the complete training
-    subset and save the selected artifact.
+    Refit the winning algorithm with its tuned parameters
+    on the complete training subset.
     """
 
     registry = discover_models()
@@ -460,21 +526,72 @@ def train_and_save_selected_model(
             f"Selected algorithm is no longer registered: {model_name}"
         )
 
+    if not isinstance(best_params, dict):
+        raise TypeError(
+            "Winning candidate's best_params must be a dictionary."
+        )
+
+    if (
+        not isinstance(best_cv_mae, (int, float))
+        or not np.isfinite(best_cv_mae)
+    ):
+        raise ValueError(
+            "Winning candidate's CV MAE is invalid."
+        )
+
+    if (
+        not isinstance(cv_folds, int)
+        or cv_folds < 2
+    ):
+        raise ValueError(
+            "Winning candidate's CV fold count is invalid."
+        )
+
+    # Create a fresh estimator from the registered factory.
+    estimator = registry[model_name]()
+
+    # Apply the exact hyperparameters selected during tuning.
+    try:
+        estimator.set_params(
+            **best_params
+        )
+
+    except (TypeError, ValueError) as exc:
+        raise ValueError(
+            f"Could not apply tuned parameters for {model_name}: "
+            f"{best_params}"
+        ) from exc
+
     X = dataframe[FEATURE_COLUMNS]
     y = dataframe["RUL"]
-
-    estimator = registry[model_name]()
 
     predictor = RULPredictor(
         estimator
     )
 
-    predictor.set_model_identity(model_name)
+    predictor.set_model_identity(
+        model_name
+    )
 
+    # Refit on every available training engine and row.
     predictor.train(
         X,
         y,
     )
+
+    predictor._tuning_metadata = {
+        "method": "GridSearchCV",
+        "cv": "GroupKFold",
+        "cv_folds": int(cv_folds),
+        "scoring": "negative_mean_absolute_error",
+        "best_cv_mae": float(best_cv_mae),
+        "best_params": best_params,
+        "refit_training_rows": int(len(X)),
+        "refit_training_engines": int(
+            dataframe["unit_id"].nunique()
+        ),
+        "refit_scope": "complete_training_subset",
+    }
 
     algorithm_slug = model_slug(
         model_name
@@ -490,11 +607,21 @@ def train_and_save_selected_model(
         selected_path,
     )
 
-    # Verify the newly saved artifact before removing old selections.
+    # Reload and validate the newly saved artifact.
     reloaded = load_candidate_model(
         selected_path
     )
 
+    # Confirm that the selected artifact retained the exact parameters.
+    saved_params = reloaded._tuning_metadata["best_params"]
+
+    if saved_params != best_params:
+        raise RuntimeError(
+            "Selected artifact does not contain the winning "
+            "candidate's tuned parameters."
+        )
+
+    # Confirm that the artifact can produce valid predictions.
     sample_predictions = np.asarray(
         reloaded.predict(
             X.iloc[:2]
@@ -512,6 +639,7 @@ def train_and_save_selected_model(
             "Selected model produced non-finite post-save predictions."
         )
 
+    # Remove obsolete selections only after successful validation.
     remove_obsolete_selections(
         subset,
         selected_path,
@@ -521,7 +649,7 @@ def train_and_save_selected_model(
 
 
 # ============================================================
-# COMPARE ALL MODELS FOR ONE SUBSET
+# SAVE COMPARISON REPORT
 # ============================================================
 
 def save_comparison_report(
@@ -533,26 +661,41 @@ def save_comparison_report(
     X_validation,
     dataset_path,
 ):
-    """Save model results and validation-split provenance."""
+    """Save metrics, selected parameters, and validation provenance."""
 
-    report_directory = MODEL_DIR / "comparison_reports"
-    report_directory.mkdir(parents=True, exist_ok=True)
+    report_directory = (
+        MODEL_DIR / "comparison_reports"
+    )
+
+    report_directory.mkdir(
+        parents=True,
+        exist_ok=True,
+    )
 
     train_engines = sorted(
-        dataframe.loc[X_train.index, "unit_id"]
+        dataframe.loc[
+            X_train.index,
+            "unit_id",
+        ]
         .astype(int)
         .unique()
         .tolist()
     )
 
     validation_engines = sorted(
-        dataframe.loc[X_validation.index, "unit_id"]
+        dataframe.loc[
+            X_validation.index,
+            "unit_id",
+        ]
         .astype(int)
         .unique()
         .tolist()
     )
 
-    overlap = set(train_engines) & set(validation_engines)
+    overlap = (
+        set(train_engines)
+        & set(validation_engines)
+    )
 
     if overlap:
         raise RuntimeError(
@@ -565,9 +708,14 @@ def save_comparison_report(
 
     report = {
         "dataset": subset,
+
         "dataset_sha256": dataset_hash,
+
         "methodology": {
-            "splitter": "GroupShuffleSplit",
+            "candidate_tuning": "GridSearchCV",
+            "tuning_cv": "GroupKFold",
+            "tuning_objective": "negative_mean_absolute_error",
+            "selection_splitter": "GroupShuffleSplit",
             "random_state": RANDOM_STATE,
             "validation_size": VALIDATION_SIZE,
             "target": "RUL",
@@ -584,9 +732,17 @@ def save_comparison_report(
             "validation_engines": validation_engines,
             "engine_overlap": [],
         },
+
         "selected_model": winner["model_name"],
+
         "selected_slug": winner["slug"],
+
+        "selected_best_params": winner["best_params"],
+
+        "selected_best_cv_mae": winner["best_cv_mae"],
+
         "candidate_count": len(results),
+
         "candidates": [
             {
                 "model_name": result["model_name"],
@@ -596,19 +752,27 @@ def save_comparison_report(
                 "pooled_mae": result["pooled_mae"],
                 "pooled_rmse": result["pooled_rmse"],
                 "engine_count": result["engine_count"],
+                "best_params": result["best_params"],
+                "best_cv_mae": result["best_cv_mae"],
+                "cv_folds": result["cv_folds"],
             }
             for result in results
         ],
     }
 
     destination = (
-        report_directory / f"{subset}_comparison.json"
+        report_directory
+        / f"{subset}_comparison.json"
     )
 
     temporary = destination.with_suffix(".tmp")
 
     try:
-        with temporary.open("w", encoding="utf-8") as file:
+        with temporary.open(
+            "w",
+            encoding="utf-8",
+        ) as file:
+
             json.dump(
                 report,
                 file,
@@ -616,22 +780,31 @@ def save_comparison_report(
                 allow_nan=False,
             )
 
-        temporary.replace(destination)
+        temporary.replace(
+            destination
+        )
 
     finally:
         if temporary.exists():
             temporary.unlink()
 
-    print(f"[REPORT SAVED] {destination}")
+    print(
+        f"[REPORT SAVED] {destination}"
+    )
 
     return destination
+
+
+# ============================================================
+# COMPARE ALL MODELS FOR ONE SUBSET
+# ============================================================
 
 def compare_subset(
     subset,
     dataset_path,
     registry,
 ):
-    """Compare all registered algorithms for one subset."""
+    """Evaluate every tuned candidate, select a winner, and refit it."""
 
     print("\n" + "=" * 76)
     print(f"MODEL COMPARISON: {subset}")
@@ -654,22 +827,31 @@ def compare_subset(
     print(
         f"Training records:   {len(X_train)}"
     )
+
     print(
         f"Validation records: {len(X_validation)}"
     )
+
     print(
         f"Training engines:   "
         f"{dataframe.loc[X_train.index, 'unit_id'].nunique()}"
     )
+
     print(
         f"Validation engines: "
         f"{dataframe.loc[X_validation.index, 'unit_id'].nunique()}"
     )
 
+    validation_groups = dataframe.loc[
+        X_validation.index,
+        "unit_id",
+    ]
+
     results = []
     evaluation_failures = []
 
     for model_name in registry:
+
         started = time.perf_counter()
 
         try:
@@ -678,22 +860,20 @@ def compare_subset(
                 subset,
                 X_validation,
                 y_validation,
-                dataframe.loc[
-                    X_validation.index,
-                    "unit_id",
-                ],
+                validation_groups,
             )
 
             results.append(result)
 
-            elapsed = time.perf_counter() - started
+            elapsed = (
+                time.perf_counter() - started
+            )
 
             print(
                 f"[EVALUATED] {model_name:<22} "
                 f"Macro MAE: {result['mae']:.4f} | "
                 f"Macro RMSE: {result['rmse']:.4f} | "
-                f"Pooled MAE: {result['pooled_mae']:.4f} | "
-                f"Pooled RMSE: {result['pooled_rmse']:.4f} | "
+                f"CV MAE: {result['best_cv_mae']:.4f} | "
                 f"{elapsed:.2f}s"
             )
 
@@ -708,6 +888,7 @@ def compare_subset(
             )
 
     if evaluation_failures:
+
         details = "\n".join(
             f"{name}: {type(exc).__name__}: {exc}"
             for name, exc in evaluation_failures
@@ -740,23 +921,38 @@ def compare_subset(
     )
 
     print("\nSelected candidate:")
+
     print(
         f"  Algorithm: {winner['model_name']}"
     )
+
     print(
-        f"  MAE:       {winner['mae']:.4f}"
+        f"  Validation macro MAE: {winner['mae']:.4f}"
     )
+
     print(
-        f"  RMSE:      {winner['rmse']:.4f}"
+        f"  Validation macro RMSE: {winner['rmse']:.4f}"
+    )
+
+    print(
+        f"  Best grouped-CV MAE: {winner['best_cv_mae']:.4f}"
+    )
+
+    print(
+        f"  Tuned parameters: {winner['best_params']}"
     )
 
     selected_path = train_and_save_selected_model(
         winner["model_name"],
         subset,
         dataframe,
+        winner["best_params"],
+        winner["best_cv_mae"],
+        winner["cv_folds"],
     )
 
     print("\nFinal selected model:")
+
     print(
         f"  {selected_path}"
     )
@@ -767,6 +963,8 @@ def compare_subset(
         "slug": winner["slug"],
         "mae": winner["mae"],
         "rmse": winner["rmse"],
+        "best_params": winner["best_params"],
+        "best_cv_mae": winner["best_cv_mae"],
         "selected_path": selected_path,
         "evaluated_candidates": len(results),
         "comparison_report": report_path,
@@ -778,9 +976,10 @@ def compare_subset(
 # ============================================================
 
 def main():
+
     print("=" * 76)
     print("AIRCRAFT ENGINE HEALTH MONITORING")
-    print("MODEL COMPARISON AND SELECTION")
+    print("TUNED MODEL COMPARISON AND SELECTION")
     print("=" * 76)
 
     MODEL_DIR.mkdir(
@@ -825,12 +1024,15 @@ def main():
             f"  - {name} ({model_slug(name)})"
         )
 
-    print("\nStarting independent subset comparisons...")
+    print(
+        "\nStarting independent subset comparisons..."
+    )
 
     summary = {}
     failed_subsets = []
 
     for subset in EXPECTED_SUBSETS:
+
         started = time.perf_counter()
 
         try:
@@ -852,7 +1054,9 @@ def main():
             )
 
         except Exception as exc:
-            failed_subsets.append(subset)
+            failed_subsets.append(
+                subset
+            )
 
             print(
                 f"\n[SUBSET FAILED] {subset}: "
@@ -869,6 +1073,7 @@ def main():
     print("=" * 76)
 
     if summary:
+
         print(
             f"\n{'SUBSET':<10}"
             f"{'SELECTED MODEL':<24}"
@@ -879,6 +1084,7 @@ def main():
         print("-" * 58)
 
         for subset in EXPECTED_SUBSETS:
+
             result = summary.get(subset)
 
             if result is None:
@@ -894,8 +1100,13 @@ def main():
                 f"{result['rmse']:>12.4f}"
             )
 
-    print("\nSelected artifact directory:")
-    print(MODEL_DIR)
+    print(
+        "\nSelected artifact directory:"
+    )
+
+    print(
+        MODEL_DIR
+    )
 
     print(
         f"\nSuccessful subsets: "

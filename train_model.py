@@ -1,24 +1,19 @@
-
 """
-Train all registered RUL models on each CMAPSS training subset.
+Train and tune every registered RUL model on each CMAPSS subset.
+
+For each subset:
+1. Reserve a deterministic engine-disjoint validation set.
+2. Tune each algorithm on the remaining training engines using GroupKFold.
+3. Save the tuned candidate and its hyperparameter/CV metadata.
 
 Candidate artifacts:
-    models/
-        linear_regression/
-        random_forest/
-        svr/
-        xgboost/
-
-Each candidate artifact stores:
-    - Trained estimator
-    - Registered model display name
-    - Automatically generated model slug
-    - Feature metadata
+    models/<algorithm_slug>/<subset>_<algorithm_slug>.joblib
 
 Run:
     python train_model.py
 """
 
+import json
 import os
 import re
 import tempfile
@@ -28,13 +23,18 @@ from pathlib import Path
 import joblib
 import numpy as np
 import pandas as pd
-from sklearn.model_selection import GroupKFold, ParameterGrid
+
 from sklearn.ensemble import RandomForestRegressor
 from sklearn.linear_model import LinearRegression
-from sklearn.model_selection import GroupShuffleSplit
-from sklearn.svm import SVR
+from sklearn.model_selection import (
+    GroupKFold,
+    GroupShuffleSplit,
+    GridSearchCV,
+)
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
+from sklearn.svm import SVR
+
 from src.rul_predictor import RULPredictor
 
 
@@ -56,6 +56,7 @@ EXPECTED_SUBSETS = (
 MAX_RUL = 125
 RANDOM_STATE = 42
 VALIDATION_SIZE = 0.20
+CV_FOLDS = 3
 
 COLUMNS = (
     ["unit_id", "cycle"]
@@ -69,107 +70,10 @@ EXPECTED_FEATURE_COUNT = len(FEATURE_COLUMNS)
 
 # ============================================================
 # MODEL REGISTRY
-# Add new model factories here.
-# The registered name becomes the artifact display name.
 # ============================================================
 
-def tune_model(model_name, model_factory, X_train, y_train, groups):
-    """Tune using grouped CV and macro per-engine MAE."""
-
-    search_spaces = {
-        "Random Forest": {
-            "n_estimators": [100, 200],
-            "max_depth": [None, 20],
-        },
-        "SVR": {
-            "regressor__C": [1.0, 10.0],
-            "regressor__epsilon": [0.1, 0.5],
-        },
-        "XGBoost": {
-            "n_estimators": [200, 300],
-            "max_depth": [4, 6],
-        },
-    }
-
-    if model_name not in search_spaces:
-        return {}
-
-    groups = np.asarray(groups)
-    y_values = np.asarray(y_train)
-
-    if len(groups) != len(X_train):
-        raise ValueError("Training groups do not match training samples.")
-
-    if len(np.unique(groups)) < 3:
-        raise ValueError("At least three engines are required for grouped CV.")
-
-    splitter = GroupKFold(n_splits=3)
-    results = []
-
-    for params in ParameterGrid(search_spaces[model_name]):
-        engine_errors = []
-
-        for train_idx, val_idx in splitter.split(
-            X_train, y_train, groups
-        ):
-            estimator = model_factory()
-            estimator.set_params(**params)
-
-            estimator.fit(
-                X_train.iloc[train_idx],
-                y_train.iloc[train_idx],
-            )
-
-            predictions = np.asarray(
-                estimator.predict(X_train.iloc[val_idx])
-            ).reshape(-1)
-
-            actual = y_values[val_idx]
-
-            if (
-                len(predictions) != len(actual)
-                or not np.isfinite(predictions).all()
-            ):
-                raise ValueError(
-                    f"Invalid predictions during tuning: {model_name}"
-                )
-
-            fold_groups = groups[val_idx]
-
-            for engine in np.unique(fold_groups):
-                mask = fold_groups == engine
-
-                engine_errors.append(
-                    float(np.mean(np.abs(
-                        predictions[mask] - actual[mask]
-                    )))
-                )
-
-        macro_mae = float(np.mean(engine_errors))
-        results.append((macro_mae, params))
-
-        print(
-            f"[TUNING] {model_name} | "
-            f"Macro engine MAE: {macro_mae:.4f} | "
-            f"Parameters: {params}"
-        )
-
-    # ParameterGrid provides deterministic ordering.
-    best_mae, best_params = min(
-        results,
-        key=lambda item: item[0],
-    )
-
-    print(
-        f"[BEST PARAMETERS] {model_name} | "
-        f"Macro engine MAE: {best_mae:.4f} | "
-        f"{best_params}"
-    )
-
-    return best_params
-
 def discover_models():
-    """Return all registered model factories."""
+    """Return registered estimator factories."""
 
     models = {
         "Linear Regression": LinearRegression,
@@ -210,11 +114,76 @@ def discover_models():
 
     except ImportError as exc:
         raise RuntimeError(
-            "XGBoost is required for the configured model "
-            "comparison. Install it before training."
+            "XGBoost is required. Install xgboost before training."
         ) from exc
 
     return models
+
+
+# ============================================================
+# HYPERPARAMETER SEARCH SPACES
+# ============================================================
+
+def discover_parameter_grids():
+    """
+    Return explicit, bounded hyperparameter search spaces.
+
+    Every parameter is compatible with its corresponding estimator.
+    """
+
+    return {
+        "Linear Regression": {
+            "fit_intercept": [
+                True,
+                False,
+            ],
+        },
+
+        "Random Forest": {
+            "n_estimators": [
+                100,
+                200,
+            ],
+            "max_features": [
+                1.0,
+                "sqrt",
+            ],
+            "min_samples_leaf": [
+                1,
+                2,
+            ],
+        },
+
+        "SVR": {
+            "regressor__C": [
+                1.0,
+                10.0,
+                50.0,
+            ],
+            "regressor__epsilon": [
+                0.1,
+                0.5,
+            ],
+            "regressor__gamma": [
+                "scale",
+            ],
+        },
+
+        "XGBoost": {
+            "n_estimators": [
+                200,
+                300,
+            ],
+            "max_depth": [
+                4,
+                6,
+            ],
+            "learning_rate": [
+                0.03,
+                0.05,
+            ],
+        },
+    }
 
 
 # ============================================================
@@ -252,7 +221,9 @@ def get_candidate_filename(model_name, subset):
             f"Unsupported dataset subset: {subset}"
         )
 
-    return f"{subset}_{model_slug(model_name)}.joblib"
+    return (
+        f"{subset}_{model_slug(model_name)}.joblib"
+    )
 
 
 def get_candidate_path(model_name, subset):
@@ -387,15 +358,21 @@ def load_training_data(path, subset):
 # ============================================================
 
 def split_training_data(dataframe):
-    """Split by engine, preventing engine leakage."""
+    """
+    Reserve engines for final candidate comparison.
+
+    The reserved validation engines are excluded from
+    hyperparameter tuning and candidate fitting.
+    """
 
     X = dataframe[FEATURE_COLUMNS]
     y = dataframe["RUL"]
     groups = dataframe["unit_id"]
 
-    if groups.nunique() < 2:
+    if groups.nunique() < CV_FOLDS + 1:
         raise ValueError(
-            "At least two engines are required for validation."
+            f"At least {CV_FOLDS + 1} engines are required "
+            "for the validation split and grouped cross-validation."
         )
 
     splitter = GroupShuffleSplit(
@@ -431,6 +408,137 @@ def split_training_data(dataframe):
         y.iloc[train_indices],
         y.iloc[validation_indices],
     )
+
+
+# ============================================================
+# JSON-COMPATIBLE METADATA
+# ============================================================
+
+def json_compatible(value):
+    """Convert estimator parameters into JSON-compatible values."""
+
+    if isinstance(value, dict):
+        return {
+            str(key): json_compatible(item)
+            for key, item in value.items()
+        }
+
+    if isinstance(value, (list, tuple)):
+        return [
+            json_compatible(item)
+            for item in value
+        ]
+
+    if isinstance(value, np.generic):
+        return value.item()
+
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+
+    return repr(value)
+
+
+# ============================================================
+# HYPERPARAMETER TUNING
+# ============================================================
+
+def tune_estimator(
+    model_name,
+    estimator,
+    X_train,
+    y_train,
+    groups,
+):
+    """
+    Tune an estimator using engine-grouped cross-validation.
+
+    Only the training engines are passed to this function.
+    The held-out comparison-validation engines are never used.
+
+    Optimization objective:
+        Negative mean absolute error.
+
+    The winning parameters are then used to fit a fresh
+    estimator on all available candidate-training rows.
+    """
+
+    parameter_grids = discover_parameter_grids()
+
+    if model_name not in parameter_grids:
+        raise KeyError(
+            f"No hyperparameter grid registered for {model_name}."
+        )
+
+    unique_engines = pd.Series(groups).nunique()
+
+    folds = min(
+        CV_FOLDS,
+        unique_engines,
+    )
+
+    if folds < 2:
+        raise ValueError(
+            "At least two distinct engines are required for CV."
+        )
+
+    cv = GroupKFold(
+        n_splits=folds
+    )
+
+    search = GridSearchCV(
+        estimator=estimator,
+        param_grid=parameter_grids[model_name],
+        scoring="neg_mean_absolute_error",
+        cv=cv,
+        refit=False,
+        n_jobs=1,
+        error_score="raise",
+        return_train_score=False,
+    )
+
+    search.fit(
+        X_train,
+        y_train,
+        groups=np.asarray(groups),
+    )
+
+    if not np.isfinite(search.best_score_):
+        raise ValueError(
+            f"Hyperparameter search produced an invalid score "
+            f"for {model_name}."
+        )
+
+    best_estimator = estimator.set_params(
+        **search.best_params_
+    )
+
+    predictor = RULPredictor(
+        best_estimator
+    )
+
+    predictor.set_model_identity(
+        model_name
+    )
+
+    predictor.train(
+        X_train,
+        y_train,
+    )
+
+    predictor._tuning_metadata = {
+        "method": "GridSearchCV",
+        "cv": "GroupKFold",
+        "cv_folds": int(folds),
+        "scoring": "negative_mean_absolute_error",
+        "best_cv_mae": float(-search.best_score_),
+        "best_params": json_compatible(search.best_params_),
+        "tuning_engine_count": int(unique_engines),
+        "search_space": json_compatible(
+            parameter_grids[model_name]
+        ),
+    }
+
+    return predictor
 
 
 # ============================================================
@@ -475,6 +583,7 @@ def validate_predictor(predictor):
 
     return predictor
 
+
 def validate_artifact_destination(predictor, destination):
     """Ensure artifact identity matches its destination path."""
 
@@ -483,6 +592,7 @@ def validate_artifact_destination(predictor, destination):
 
     try:
         relative_path = destination.relative_to(model_root)
+
     except ValueError as error:
         raise ValueError(
             f"Artifact destination must be inside {model_root}."
@@ -495,15 +605,14 @@ def validate_artifact_destination(predictor, destination):
             "Cannot validate destination without model identity."
         )
 
-    model_name = identity["name"]
-    algorithm_slug = model_slug(model_name)
+    algorithm_slug = model_slug(
+        identity["name"]
+    )
 
     if len(relative_path.parts) == 1:
-        # Selected artifact at models/ root.
         filename = relative_path.name
 
     elif len(relative_path.parts) == 2:
-        # Candidate artifact inside models/<algorithm_slug>/.
         directory_slug = relative_path.parts[0]
 
         if directory_slug != algorithm_slug:
@@ -532,6 +641,7 @@ def validate_artifact_destination(predictor, destination):
         )
 
     return destination
+
 
 # ============================================================
 # ARTIFACT SAVING
@@ -590,7 +700,7 @@ def save_predictor(predictor, destination):
 
 
 # ============================================================
-# TRAIN ONE MODEL
+# TRAIN ONE TUNED CANDIDATE
 # ============================================================
 
 def train_one_model(
@@ -601,47 +711,49 @@ def train_one_model(
     y_train,
     groups,
 ):
-    """Tune, refit on the complete training partition, and save."""
+    """Tune, fit, and save one algorithm for one dataset."""
 
-    start_time = time.perf_counter()
+    started = time.perf_counter()
 
-    destination = get_candidate_path(model_name, subset)
-
-    best_params = tune_model(
+    destination = get_candidate_path(
         model_name,
-        model_factory,
+        subset,
+    )
+
+    predictor = tune_estimator(
+        model_name,
+        model_factory(),
         X_train,
         y_train,
         groups,
     )
 
-    estimator = model_factory()
+    save_predictor(
+        predictor,
+        destination,
+    )
 
-    if best_params:
-        estimator.set_params(**best_params)
+    metadata = predictor._tuning_metadata
 
-    predictor = RULPredictor(estimator)
-    predictor.set_model_identity(model_name)
-    predictor.train(X_train, y_train)
-
-    save_predictor(predictor, destination)
-
-    elapsed = time.perf_counter() - start_time
+    elapsed = time.perf_counter() - started
 
     print(
         f"[SAVED] {model_name} | {subset} | "
-        f"Parameters: {best_params or 'default'} | "
-        f"Time: {elapsed:.2f}s | {destination}"
+        f"CV MAE: {metadata['best_cv_mae']:.4f} | "
+        f"Parameters: {metadata['best_params']} | "
+        f"{destination.relative_to(MODEL_DIR)} | "
+        f"{elapsed:.2f}s"
     )
 
     return destination
+
 
 # ============================================================
 # TRAIN ALL REGISTERED MODELS
 # ============================================================
 
 def train_registered_models():
-    """Train every registered algorithm on all four datasets."""
+    """Tune and train every registered algorithm on all four datasets."""
 
     registry = discover_models()
     datasets = discover_datasets()
@@ -666,10 +778,34 @@ def train_registered_models():
             "Duplicate model directory names detected."
         )
 
+    parameter_grids = discover_parameter_grids()
+
+    missing_grids = (
+        set(registry) - set(parameter_grids)
+    )
+
+    if missing_grids:
+        raise RuntimeError(
+            "Missing hyperparameter grids for: "
+            + ", ".join(sorted(missing_grids))
+        )
+
     print("=" * 72)
     print("AIRCRAFT ENGINE HEALTH MONITORING")
-    print("MODEL TRAINING")
+    print("GROUPED HYPERPARAMETER TUNING AND MODEL TRAINING")
     print("=" * 72)
+
+    print(
+        f"Cross-validation: GroupKFold ({CV_FOLDS} folds)"
+    )
+
+    print(
+        "Optimization objective: negative mean absolute error"
+    )
+
+    print(
+        "Final comparison-validation engines remain held out."
+    )
 
     print("\nRegistered algorithms:")
 
@@ -681,12 +817,15 @@ def train_registered_models():
     print("\nRequired datasets:")
 
     for subset in datasets:
-        print(f"  - {subset}")
+        print(
+            f"  - {subset}"
+        )
 
     summary = {}
     failures = []
 
     for subset, dataset_path in datasets.items():
+
         print("\n" + "=" * 72)
         print(f"TRAINING DATASET: {subset}")
         print("=" * 72)
@@ -697,14 +836,22 @@ def train_registered_models():
                 subset,
             )
 
-            X_train, _, y_train, _ = split_training_data(dataframe)
+            X_train, _, y_train, _ = (
+                split_training_data(dataframe)
+            )
 
-            train_groups = dataframe.loc[
-                X_train.index, "unit_id"
-            ].to_numpy()
+            groups = dataframe.loc[
+                X_train.index,
+                "unit_id",
+            ]
 
-            print(f"Training records: {len(X_train)}")
-            print(f"Training engines: {len(np.unique(train_groups))}")
+            print(
+                f"Training records: {len(X_train)}"
+            )
+
+            print(
+                f"Training engines: {groups.nunique()}"
+            )
 
         except Exception as exc:
             raise RuntimeError(
@@ -715,6 +862,7 @@ def train_registered_models():
         summary[subset] = {}
 
         for model_name, model_factory in registry.items():
+
             try:
                 train_one_model(
                     model_name,
@@ -722,7 +870,7 @@ def train_registered_models():
                     subset,
                     X_train,
                     y_train,
-                    train_groups,
+                    groups,
                 )
 
                 summary[subset][model_name] = "SAVED"
@@ -751,6 +899,7 @@ def train_registered_models():
     total_failed = 0
 
     for subset, results in summary.items():
+
         saved = sum(
             status == "SAVED"
             for status in results.values()
@@ -775,12 +924,14 @@ def train_registered_models():
 
     if failures:
         details = "\n".join(
-            f"{subset} / {name}: {exc}"
+            f"{subset} / {name}: "
+            f"{type(exc).__name__}: {exc}"
             for subset, name, exc in failures
         )
 
         raise RuntimeError(
-            "Training was incomplete. Comparison must not proceed.\n"
+            "Tuning/training was incomplete. "
+            "Comparison must not proceed.\n"
             + details
         )
 
@@ -795,7 +946,7 @@ def train_registered_models():
         )
 
     print(
-        "\nAll registered candidate models were trained successfully."
+        "\nAll tuned candidate models were saved successfully."
     )
 
     return summary

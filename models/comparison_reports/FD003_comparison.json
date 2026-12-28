@@ -2,7 +2,10 @@
     "dataset": "FD003",
     "dataset_sha256": "2abbe9968cc5e8eb091980f51b20f62bb4127336d3482cb52071d53bf23329e2",
     "methodology": {
-        "splitter": "GroupShuffleSplit",
+        "candidate_tuning": "GridSearchCV",
+        "tuning_cv": "GroupKFold",
+        "tuning_objective": "negative_mean_absolute_error",
+        "selection_splitter": "GroupShuffleSplit",
         "random_state": 42,
         "validation_size": 0.2,
         "target": "RUL",
@@ -149,6 +152,12 @@
     },
     "selected_model": "XGBoost",
     "selected_slug": "xgboost",
+    "selected_best_params": {
+        "learning_rate": 0.03,
+        "max_depth": 6,
+        "n_estimators": 200
+    },
+    "selected_best_cv_mae": 9.639435157909277,
     "candidate_count": 4,
     "candidates": [
         {
@@ -158,34 +167,60 @@
             "macro_rmse": 19.52831334819769,
             "pooled_mae": 15.004219305526748,
             "pooled_rmse": 19.20772133476203,
-            "engine_count": 20
+            "engine_count": 20,
+            "best_params": {
+                "fit_intercept": true
+            },
+            "best_cv_mae": 15.327940710403789,
+            "cv_folds": 3
         },
         {
             "model_name": "Random Forest",
             "model_slug": "random_forest",
-            "macro_mae": 8.621622976514715,
-            "macro_rmse": 12.538453203642305,
-            "pooled_mae": 8.157130054421708,
-            "pooled_rmse": 13.018864852479325,
-            "engine_count": 20
+            "macro_mae": 8.61975208970252,
+            "macro_rmse": 12.548798836562558,
+            "pooled_mae": 8.162768922848839,
+            "pooled_rmse": 13.029154006680004,
+            "engine_count": 20,
+            "best_params": {
+                "max_features": 1.0,
+                "min_samples_leaf": 2,
+                "n_estimators": 200
+            },
+            "best_cv_mae": 9.839322239686867,
+            "cv_folds": 3
         },
         {
             "model_name": "SVR",
             "model_slug": "svr",
-            "macro_mae": 9.037809271507124,
-            "macro_rmse": 12.832035063776814,
-            "pooled_mae": 8.049112288817417,
-            "pooled_rmse": 13.640174212058634,
-            "engine_count": 20
+            "macro_mae": 8.96171957480449,
+            "macro_rmse": 12.845053705109304,
+            "pooled_mae": 8.001581370275268,
+            "pooled_rmse": 13.565124529908458,
+            "engine_count": 20,
+            "best_params": {
+                "regressor__C": 50.0,
+                "regressor__epsilon": 0.1,
+                "regressor__gamma": "scale"
+            },
+            "best_cv_mae": 9.424025196935476,
+            "cv_folds": 3
         },
         {
             "model_name": "XGBoost",
             "model_slug": "xgboost",
-            "macro_mae": 8.571114687301712,
-            "macro_rmse": 12.248107035108156,
-            "pooled_mae": 8.048198444691241,
-            "pooled_rmse": 12.5868619454252,
-            "engine_count": 20
+            "macro_mae": 8.562577824306626,
+            "macro_rmse": 12.179054669311174,
+            "pooled_mae": 8.025253827573641,
+            "pooled_rmse": 12.5669187123199,
+            "engine_count": 20,
+            "best_params": {
+                "learning_rate": 0.03,
+                "max_depth": 6,
+                "n_estimators": 200
+            },
+            "best_cv_mae": 9.639435157909277,
+            "cv_folds": 3
         }
     ]
 }
