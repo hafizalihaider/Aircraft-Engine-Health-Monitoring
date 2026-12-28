@@ -943,65 +943,69 @@ def predict_engine(
     record_id = None
     persistence_error = None
 
-    if save:
-        if database is None:
-            persistence_error = (
-                "Prediction was calculated, but history could not "
-                "be saved because the database is unavailable."
-            )
 
-        else:
-            try:
-                if not database.health_check():
+    if save:
+        try:
+            # Initialize the existing database on demand.
+            # Do not recreate it if the production database is missing.
+            if database is None:
+                if not initialize_database():
                     raise RuntimeError(
-                        "The prediction history database is not healthy."
+                        f"Database initialization failed: "
+                        f"{get_database_error()}"
                     )
 
-                feature_values = {
-                    column: float(selected_row[column])
-                    for column in feature_columns
-                }
-
-                snapshot = {
-                    "model_name": model_name,
-                    "dataset": subset,
-                    "engine_id": unit_id,
-                    "cycle": selected_cycle,
-                    "max_cycle": int(
-                        engine_data["cycle"].max()
-                    ),
-                    "predicted_rul": predicted_rul,
-                    "health_status": str(health_status),
-                    "maintenance_status": str(
-                        maintenance["status"]
-                    ),
-                    "recommendation": str(
-                        maintenance["recommendation"]
-                    ),
-                    "sensor_values": sensor_values,
-                    "operating_settings": operating_settings,
-                    "feature_values": feature_values,
-                }
-
-                record_id = database.save_prediction(
-                    subset=subset,
-                    unit_id=unit_id,
-                    cycle=selected_cycle,
-                    predicted_rul=predicted_rul,
-                    status=maintenance["status"],
-                    recommendation=maintenance["recommendation"],
-                    snapshot=snapshot,
+            if not database.health_check():
+                raise RuntimeError(
+                    "The prediction history database is not healthy."
                 )
 
-            except Exception as exc:
-                persistence_error = (
-                    "Prediction was calculated successfully, but "
-                    f"saving it to history failed: {exc}"
-                )
+            feature_values = {
+                column: float(selected_row[column])
+                for column in feature_columns
+            }
 
-                logger.exception(
-                    "Could not save prediction history."
-                )
+            snapshot = {
+                "model_name": model_name,
+                "dataset": subset,
+                "engine_id": unit_id,
+                "cycle": selected_cycle,
+                "max_cycle": int(
+                    engine_data["cycle"].max()
+                ),
+                "predicted_rul": predicted_rul,
+                "health_status": str(health_status),
+                "maintenance_status": str(
+                    maintenance["status"]
+                ),
+                "recommendation": str(
+                    maintenance["recommendation"]
+                ),
+                "sensor_values": sensor_values,
+                "operating_settings": operating_settings,
+                "feature_values": feature_values,
+            }
+
+            record_id = database.save_prediction(
+                subset=subset,
+                unit_id=unit_id,
+                cycle=selected_cycle,
+                predicted_rul=predicted_rul,
+                status=maintenance["status"],
+                recommendation=maintenance["recommendation"],
+                snapshot=snapshot,
+            )
+
+        except Exception as exc:
+            persistence_error = (
+                "Prediction was calculated successfully, but "
+                f"saving it to history failed: {exc}"
+            )
+
+            logger.exception(
+                "Could not save prediction history."
+            )
+
 
     return {
         "subset": subset,

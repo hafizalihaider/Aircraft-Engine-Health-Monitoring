@@ -1,0 +1,132 @@
+{
+    "evaluation_timestamp_utc": "2026-12-28T00:31:45.758174+00:00",
+    "evaluation_type": "Independent official CMAPSS test-set evaluation",
+    "evaluation_method": {
+        "engine_selection": "Final observed cycle per test engine",
+        "actual_rul_formula": "Official RUL label + final observed test cycle",
+        "actual_rul_capped": false,
+        "predicted_rul_clipping": [
+            0.0,
+            125.0
+        ],
+        "prediction_postprocessing": "Matches main.predict_engine",
+        "feature_columns": [
+            "cycle",
+            "setting_1",
+            "setting_2",
+            "setting_3",
+            "sensor_1",
+            "sensor_2",
+            "sensor_3",
+            "sensor_4",
+            "sensor_5",
+            "sensor_6",
+            "sensor_7",
+            "sensor_8",
+            "sensor_9",
+            "sensor_10",
+            "sensor_11",
+            "sensor_12",
+            "sensor_13",
+            "sensor_14",
+            "sensor_15",
+            "sensor_16",
+            "sensor_17",
+            "sensor_18",
+            "sensor_19",
+            "sensor_20",
+            "sensor_21"
+        ],
+        "feature_count": 25,
+        "test_data_used_for_training": false,
+        "test_data_used_for_model_selection": false,
+        "model_retraining_during_evaluation": false
+    },
+    "overall_micro_metrics": {
+        "sample_count": 707,
+        "mae": 18.599473617719074,
+        "rmse": 25.95016360386335,
+        "median_absolute_error": 13.11,
+        "max_absolute_error": 99.43990325927734
+    },
+    "overall_macro_metrics": {
+        "dataset_count": 4,
+        "macro_mae": 17.125024483645408,
+        "macro_rmse": 23.415691959521094
+    },
+    "datasets": [
+        {
+            "dataset": "FD001",
+            "model_name": "SVR",
+            "model_slug": "svr",
+            "model_artifact": "FD001_svr.joblib",
+            "model_artifact_sha256": "0def37f88407af107ad47e3e589ed2e3efcfb6c48b018110253cce9116ea5eda",
+            "test_dataset": "test_FD001.txt",
+            "test_dataset_sha256": "3cda7109ce17bafb5443f2ac926cfcf88154b941b8c4cf95eb55d1ddd6f52851",
+            "official_rul_file": "RUL_FD001.txt",
+            "official_rul_sha256": "a19c8ec94931949d0485bdc35118206e9c81c4547b422efb9cf86f4ceddbceca",
+            "metrics": {
+                "sample_count": 100,
+                "mae": 13.581460815177836,
+                "rmse": 18.63456894036944,
+                "median_absolute_error": 8.970958868503875,
+                "max_absolute_error": 54.90454995859531
+            }
+        },
+        {
+            "dataset": "FD002",
+            "model_name": "XGBoost",
+            "model_slug": "xgboost",
+            "model_artifact": "FD002_xgboost.joblib",
+            "model_artifact_sha256": "d5ab69c5de672830e149e8c27bf519273ca1bfdfad536f75df8c8fe699d0f8b4",
+            "test_dataset": "test_FD002.txt",
+            "test_dataset_sha256": "de7b5bf7e998a985c378488480528b7c02cff1406a46740def362dda8d9b4e02",
+            "official_rul_file": "RUL_FD002.txt",
+            "official_rul_sha256": "c851dd96a6ea6998d3c4a8f834d3c8013aa90e93a6ed950dc826ad0655b2906b",
+            "metrics": {
+                "sample_count": 259,
+                "mae": 19.602125113074845,
+                "rmse": 27.67479933899417,
+                "median_absolute_error": 13.838829040527344,
+                "max_absolute_error": 99.43990325927734
+            }
+        },
+        {
+            "dataset": "FD003",
+            "model_name": "XGBoost",
+            "model_slug": "xgboost",
+            "model_artifact": "FD003_xgboost.joblib",
+            "model_artifact_sha256": "5862865d2313c4d37d00d5abf5104adb4d2a0a7ad04f314fceb8b29c268164a2",
+            "test_dataset": "test_FD003.txt",
+            "test_dataset_sha256": "299babd63c8d987cef079c4a425429f33b3a34797d803bbe2ad48c29dbd0d790",
+            "official_rul_file": "RUL_FD003.txt",
+            "official_rul_sha256": "df1e0566306b174a2de41c67a3e7a51877889598b78643fc3e5685259091b7cb",
+            "metrics": {
+                "sample_count": 100,
+                "mae": 13.809213619232178,
+                "rmse": 18.28285977240545,
+                "median_absolute_error": 10.163955688476562,
+                "max_absolute_error": 48.007469177246094
+            }
+        },
+        {
+            "dataset": "FD004",
+            "model_name": "Random Forest",
+            "model_slug": "random_forest",
+            "model_artifact": "FD004_random_forest.joblib",
+            "model_artifact_sha256": "1d7aa690b5559c0155038080d29fc062a2ff05ec3b6c475a23b127dd8767d667",
+            "test_dataset": "test_FD004.txt",
+            "test_dataset_sha256": "1dc675fff0624bac10786927c6715b37d1297657137400d2b1a3138d777a3ba5",
+            "official_rul_file": "RUL_FD004.txt",
+            "official_rul_sha256": "196b836b85a95ac7fdbbf29c5fdf1657382eafa445644d114ffaaf50dc2975e1",
+            "metrics": {
+                "sample_count": 248,
+                "mae": 21.50729838709677,
+                "rmse": 29.07053978631532,
+                "median_absolute_error": 15.79,
+                "max_absolute_error": 82.2
+            }
+        }
+    ],
+    "predictions_csv": "official_test_predictions.csv"
+}
