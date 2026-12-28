@@ -1,5 +1,5 @@
 {
-    "evaluation_timestamp_utc": "2026-12-28T05:41:19.318100+00:00",
+    "evaluation_timestamp_utc": "2026-12-28T07:13:11.447853+00:00",
     "evaluation_type": "Independent official CMAPSS test-set evaluation",
     "evaluation_method": {
         "engine_selection": "Final observed cycle per test engine",
@@ -66,7 +66,7 @@
             "model_name": "SVR",
             "model_slug": "svr",
             "model_artifact": "FD001_svr.joblib",
-            "model_artifact_sha256": "73e0cf441ae04fb89ded7e95e41cf0c5173cb65f7982c28bcb8a93cd48c07c52",
+            "model_artifact_sha256": "0def37f88407af107ad47e3e589ed2e3efcfb6c48b018110253cce9116ea5eda",
             "test_dataset": "test_FD001.txt",
             "test_dataset_sha256": "3cda7109ce17bafb5443f2ac926cfcf88154b941b8c4cf95eb55d1ddd6f52851",
             "official_rul_file": "RUL_FD001.txt",
@@ -135,7 +135,7 @@
             "model_name": "Random Forest",
             "model_slug": "random_forest",
             "model_artifact": "FD004_random_forest.joblib",
-            "model_artifact_sha256": "b21269933ccaa6b70dcd0528a74e7ac9052b7c922974d6a54988156e2f4b87ce",
+            "model_artifact_sha256": "1d7aa690b5559c0155038080d29fc062a2ff05ec3b6c475a23b127dd8767d667",
             "test_dataset": "test_FD004.txt",
             "test_dataset_sha256": "1dc675fff0624bac10786927c6715b37d1297657137400d2b1a3138d777a3ba5",
             "official_rul_file": "RUL_FD004.txt",

@@ -323,10 +323,10 @@
         {
             "model_name": "Random Forest",
             "model_slug": "random_forest",
-            "macro_mae": 12.043864422281276,
-            "macro_rmse": 15.98349800919707,
-            "pooled_mae": 11.64304322486644,
-            "pooled_rmse": 16.710615687887913,
+            "macro_mae": 12.022292098451892,
+            "macro_rmse": 15.95268044441951,
+            "pooled_mae": 11.605921542017887,
+            "pooled_rmse": 16.691764099422354,
             "engine_count": 52
         },
         {

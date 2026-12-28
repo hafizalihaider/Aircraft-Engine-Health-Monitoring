@@ -39,7 +39,6 @@ logs/
 
 # Model and generated binary files
 *.pkl
-*.joblib
 *.h5
 *.keras
 

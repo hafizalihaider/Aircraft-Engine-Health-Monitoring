@@ -163,10 +163,10 @@
         {
             "model_name": "Random Forest",
             "model_slug": "random_forest",
-            "macro_mae": 8.666389516442392,
-            "macro_rmse": 12.61861968092699,
-            "pooled_mae": 8.205405692438402,
-            "pooled_rmse": 13.06908643812194,
+            "macro_mae": 8.621622976514715,
+            "macro_rmse": 12.538453203642305,
+            "pooled_mae": 8.157130054421708,
+            "pooled_rmse": 13.018864852479325,
             "engine_count": 20
         },
         {
@@ -181,10 +181,10 @@
         {
             "model_name": "XGBoost",
             "model_slug": "xgboost",
-            "macro_mae": 8.586558888677796,
-            "macro_rmse": 12.275611082042541,
-            "pooled_mae": 8.066184040405961,
-            "pooled_rmse": 12.604819257643042,
+            "macro_mae": 8.571114687301712,
+            "macro_rmse": 12.248107035108156,
+            "pooled_mae": 8.048198444691241,
+            "pooled_rmse": 12.5868619454252,
             "engine_count": 20
         }
     ]

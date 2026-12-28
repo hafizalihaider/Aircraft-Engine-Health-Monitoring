@@ -312,19 +312,19 @@
         {
             "model_name": "Random Forest",
             "model_slug": "random_forest",
-            "macro_mae": 13.43168254424299,
-            "macro_rmse": 18.2109839845851,
-            "pooled_mae": 13.009455457967375,
-            "pooled_rmse": 19.676304812086407,
+            "macro_mae": 13.39849856586977,
+            "macro_rmse": 18.15797527453209,
+            "pooled_mae": 12.954057899052065,
+            "pooled_rmse": 19.640290320794833,
             "engine_count": 50
         },
         {
             "model_name": "SVR",
             "model_slug": "svr",
-            "macro_mae": 18.877676859889853,
-            "macro_rmse": 23.42224934271599,
-            "pooled_mae": 17.908838461980853,
-            "pooled_rmse": 23.79783710207802,
+            "macro_mae": 18.87935028179409,
+            "macro_rmse": 23.423539613918436,
+            "pooled_mae": 17.910580178175948,
+            "pooled_rmse": 23.798607677147686,
             "engine_count": 50
         },
         {

@@ -73,6 +73,101 @@ EXPECTED_FEATURE_COUNT = len(FEATURE_COLUMNS)
 # The registered name becomes the artifact display name.
 # ============================================================
 
+def tune_model(model_name, model_factory, X_train, y_train, groups):
+    """Tune using grouped CV and macro per-engine MAE."""
+
+    search_spaces = {
+        "Random Forest": {
+            "n_estimators": [100, 200],
+            "max_depth": [None, 20],
+        },
+        "SVR": {
+            "regressor__C": [1.0, 10.0],
+            "regressor__epsilon": [0.1, 0.5],
+        },
+        "XGBoost": {
+            "n_estimators": [200, 300],
+            "max_depth": [4, 6],
+        },
+    }
+
+    if model_name not in search_spaces:
+        return {}
+
+    groups = np.asarray(groups)
+    y_values = np.asarray(y_train)
+
+    if len(groups) != len(X_train):
+        raise ValueError("Training groups do not match training samples.")
+
+    if len(np.unique(groups)) < 3:
+        raise ValueError("At least three engines are required for grouped CV.")
+
+    splitter = GroupKFold(n_splits=3)
+    results = []
+
+    for params in ParameterGrid(search_spaces[model_name]):
+        engine_errors = []
+
+        for train_idx, val_idx in splitter.split(
+            X_train, y_train, groups
+        ):
+            estimator = model_factory()
+            estimator.set_params(**params)
+
+            estimator.fit(
+                X_train.iloc[train_idx],
+                y_train.iloc[train_idx],
+            )
+
+            predictions = np.asarray(
+                estimator.predict(X_train.iloc[val_idx])
+            ).reshape(-1)
+
+            actual = y_values[val_idx]
+
+            if (
+                len(predictions) != len(actual)
+                or not np.isfinite(predictions).all()
+            ):
+                raise ValueError(
+                    f"Invalid predictions during tuning: {model_name}"
+                )
+
+            fold_groups = groups[val_idx]
+
+            for engine in np.unique(fold_groups):
+                mask = fold_groups == engine
+
+                engine_errors.append(
+                    float(np.mean(np.abs(
+                        predictions[mask] - actual[mask]
+                    )))
+                )
+
+        macro_mae = float(np.mean(engine_errors))
+        results.append((macro_mae, params))
+
+        print(
+            f"[TUNING] {model_name} | "
+            f"Macro engine MAE: {macro_mae:.4f} | "
+            f"Parameters: {params}"
+        )
+
+    # ParameterGrid provides deterministic ordering.
+    best_mae, best_params = min(
+        results,
+        key=lambda item: item[0],
+    )
+
+    print(
+        f"[BEST PARAMETERS] {model_name} | "
+        f"Macro engine MAE: {best_mae:.4f} | "
+        f"{best_params}"
+    )
+
+    return best_params
+
 def discover_models():
     """Return all registered model factories."""
 
@@ -504,48 +599,42 @@ def train_one_model(
     subset,
     X_train,
     y_train,
+    groups,
 ):
-    """Train and save one algorithm for one dataset."""
+    """Tune, refit on the complete training partition, and save."""
 
-    started = time.perf_counter()
+    start_time = time.perf_counter()
 
-    destination = get_candidate_path(
+    destination = get_candidate_path(model_name, subset)
+
+    best_params = tune_model(
         model_name,
-        subset,
+        model_factory,
+        X_train,
+        y_train,
+        groups,
     )
 
     estimator = model_factory()
 
-    predictor = RULPredictor(
-        estimator
-    )
+    if best_params:
+        estimator.set_params(**best_params)
 
-    # Persist the registered name inside the artifact.
-    # No algorithm-specific display mapping is required.
-    predictor.set_model_identity(
-        model_name
-    )
+    predictor = RULPredictor(estimator)
+    predictor.set_model_identity(model_name)
+    predictor.train(X_train, y_train)
 
-    predictor.train(
-        X_train,
-        y_train,
-    )
+    save_predictor(predictor, destination)
 
-    save_predictor(
-        predictor,
-        destination,
-    )
-
-    elapsed = time.perf_counter() - started
+    elapsed = time.perf_counter() - start_time
 
     print(
         f"[SAVED] {model_name} | {subset} | "
-        f"{destination.relative_to(MODEL_DIR)} | "
-        f"{elapsed:.2f}s"
+        f"Parameters: {best_params or 'default'} | "
+        f"Time: {elapsed:.2f}s | {destination}"
     )
 
     return destination
-
 
 # ============================================================
 # TRAIN ALL REGISTERED MODELS
@@ -608,18 +697,14 @@ def train_registered_models():
                 subset,
             )
 
-            X_train, _, y_train, _ = (
-                split_training_data(dataframe)
-            )
+            X_train, _, y_train, _ = split_training_data(dataframe)
 
-            print(
-                f"Training records: {len(X_train)}"
-            )
+            train_groups = dataframe.loc[
+                X_train.index, "unit_id"
+            ].to_numpy()
 
-            print(
-                f"Training engines: "
-                f"{dataframe['unit_id'].nunique()}"
-            )
+            print(f"Training records: {len(X_train)}")
+            print(f"Training engines: {len(np.unique(train_groups))}")
 
         except Exception as exc:
             raise RuntimeError(
@@ -637,6 +722,7 @@ def train_registered_models():
                     subset,
                     X_train,
                     y_train,
+                    train_groups,
                 )
 
                 summary[subset][model_name] = "SAVED"
