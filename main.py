@@ -496,10 +496,8 @@ def validate_predictor(predictor, subset):
     return predictor
 
 
-def load_predictor(subset):
-    """
-    Load the selected model and retrieve its embedded identity.
-    """
+def _load_selected_predictor(subset):
+    """Load and fully validate the selected model artifact."""
 
     import joblib
 
@@ -523,8 +521,7 @@ def load_predictor(subset):
 
     if not identity:
         raise ValueError(
-            f"Model identity metadata is missing: {model_path.name}. "
-            "Retrain and select the model using the updated training pipeline."
+            f"Model identity metadata is missing: {model_path.name}."
         )
 
     if identity["slug"] != algorithm_slug:
@@ -545,6 +542,95 @@ def load_predictor(subset):
     return predictor
 
 
+def _recover_selected_model(subset):
+    """Re-run candidate comparison and selection for one dataset."""
+
+    from compare_model import compare_subset
+    from train_model import discover_datasets, discover_models
+
+    logger.warning(
+        "Attempting automatic model-selection recovery for %s.",
+        subset,
+    )
+
+    datasets = discover_datasets()
+    registry = discover_models()
+
+    if subset not in datasets:
+        raise FileNotFoundError(
+            f"Training dataset unavailable for recovery: {subset}"
+        )
+
+    if not registry:
+        raise RuntimeError(
+            "No registered candidate algorithms are available."
+        )
+
+    result = compare_subset(
+        subset,
+        datasets[subset],
+        registry,
+    )
+
+    logger.info(
+        "Recovery selection completed for %s: %s",
+        subset,
+        result["model_name"],
+    )
+
+
+def load_predictor(subset):
+    """
+    Load the selected model.
+
+    If loading or validation fails, automatically regenerate
+    the selected model for that dataset and retry once.
+    """
+
+    try:
+        return _load_selected_predictor(subset)
+
+    except Exception as original_error:
+        logger.exception(
+            "Selected model loading failed for %s. "
+            "Starting targeted recovery.",
+            subset,
+        )
+
+        try:
+            _recover_selected_model(subset)
+
+            predictor = _load_selected_predictor(subset)
+
+            logger.info(
+                "Automatic recovery successful for %s.",
+                subset,
+            )
+
+            return predictor
+
+        except Exception as recovery_error:
+            logger.exception(
+                "Automatic model recovery failed for %s.",
+                subset,
+            )
+
+            raise RuntimeError(
+                f"Model loading and automatic recovery both failed "
+                f"for {subset}. "
+                f"Original error: {type(original_error).__name__}: "
+                f"{original_error}. "
+                f"Recovery error: {type(recovery_error).__name__}: "
+                f"{recovery_error}."
+            ) from recovery_error
+
+def load_selected_predictor_strict(subset):
+    """
+    Load and validate the existing selected model.
+    Never trigger automatic recovery or retraining.
+    """
+    return _load_selected_predictor(subset)
+    
 # ============================================================
 # DATASET STARTUP CHECKS
 # ============================================================

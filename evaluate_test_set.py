@@ -2,7 +2,6 @@
 import hashlib
 import json
 import logging
-import math
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -138,9 +137,7 @@ def load_official_rul_labels(subset, engine_ids):
 # ============================================================
 
 def extract_final_engine_observations(dataframe, subset):
-    """
-    Extract exactly one final observation per test engine.
-    """
+    """Extract exactly one final observation per test engine."""
 
     if dataframe.empty:
         raise ValueError(
@@ -212,8 +209,8 @@ def extract_final_engine_observations(dataframe, subset):
 # METRICS
 # ============================================================
 
-def calculate_metrics(actual, predicted):
-    """Calculate standard regression evaluation metrics."""
+def _validate_metric_arrays(actual, predicted):
+    """Validate arrays shared by regression metrics."""
 
     actual = np.asarray(actual, dtype=float)
     predicted = np.asarray(predicted, dtype=float)
@@ -223,10 +220,23 @@ def calculate_metrics(actual, predicted):
         or predicted.ndim != 1
         or len(actual) != len(predicted)
         or len(actual) == 0
+        or not np.isfinite(actual).all()
+        or not np.isfinite(predicted).all()
     ):
         raise ValueError(
             "Invalid arrays supplied for metric calculation."
         )
+
+    return actual, predicted
+
+
+def calculate_metrics(actual, predicted):
+    """Calculate standard regression evaluation metrics."""
+
+    actual, predicted = _validate_metric_arrays(
+        actual,
+        predicted,
+    )
 
     errors = predicted - actual
     absolute_errors = np.abs(errors)
@@ -241,6 +251,49 @@ def calculate_metrics(actual, predicted):
         "max_absolute_error": float(
             np.max(absolute_errors)
         ),
+    }
+
+
+def calculate_nasa_score(actual, predicted):
+    """
+    Calculate the asymmetric NASA CMAPSS scoring function.
+
+    Negative error: underprediction, denominator 13.
+    Non-negative error: overprediction, denominator 10.
+
+    Lower scores indicate better predictions.
+    """
+
+    actual, predicted = _validate_metric_arrays(
+        actual,
+        predicted,
+    )
+
+    errors = predicted - actual
+
+    # Avoid evaluating both exponential branches through np.where.
+    scores = np.empty_like(errors)
+
+    underprediction = errors < 0
+    overprediction = ~underprediction
+
+    scores[underprediction] = (
+        np.exp(-errors[underprediction] / 13.0) - 1.0
+    )
+
+    scores[overprediction] = (
+        np.exp(errors[overprediction] / 10.0) - 1.0
+    )
+
+    if not np.isfinite(scores).all():
+        raise ValueError(
+            "NASA scoring produced non-finite values."
+        )
+
+    return {
+        "sample_count": int(len(scores)),
+        "total_score": float(np.sum(scores)),
+        "mean_score": float(np.mean(scores)),
     }
 
 
@@ -278,20 +331,23 @@ def evaluate_subset(subset):
         )
     )
 
-    # Official NASA labels already represent RUL
-    # at each engine's final observed test cycle.
+    # Official labels represent RUL at the final observed cycle.
     final_cycles = final_rows[
         "cycle"
     ].to_numpy(dtype=float)
 
     actual_rul = official_labels.copy()
 
-    # Load the previously selected artifact.
-    predictor = main.load_predictor(subset)
+    # Strict loading: never recover or retrain during evaluation.
+    predictor = main.load_selected_predictor_strict(subset)
 
     identity = predictor.get_model_identity()
 
-    if not identity or not identity.get("name"):
+    if (
+        not identity
+        or not identity.get("name")
+        or not identity.get("slug")
+    ):
         raise ValueError(
             f"{subset} selected model has invalid identity metadata."
         )
@@ -328,7 +384,14 @@ def evaluate_subset(subset):
         MAX_RUL,
     )
 
+    # Standard regression metrics.
     metrics = calculate_metrics(
+        actual_rul,
+        predictions,
+    )
+
+    # Asymmetric NASA CMAPSS benchmark score.
+    nasa_metrics = calculate_nasa_score(
         actual_rul,
         predictions,
     )
@@ -382,15 +445,18 @@ def evaluate_subset(subset):
             label_path
         ),
         "metrics": metrics,
+        "nasa_score": nasa_metrics,
     }
 
     logger.info(
-        "%s | %s | Engines: %d | MAE: %.4f | RMSE: %.4f",
+        "%s | %s | Engines: %d | MAE: %.4f | "
+        "RMSE: %.4f | NASA Score: %.4f",
         subset,
         identity["name"],
         metrics["sample_count"],
         metrics["mae"],
         metrics["rmse"],
+        nasa_metrics["total_score"],
     )
 
     return result, records
@@ -421,16 +487,30 @@ def evaluate_all():
         dataset_results.append(result)
         all_records.extend(records)
 
+    if not all_records:
+        raise RuntimeError(
+            "Official test evaluation produced no engine predictions."
+        )
+
     # Overall micro metrics: every test engine has equal weight.
+    actual_all = [
+        record["actual_rul"]
+        for record in all_records
+    ]
+
+    predicted_all = [
+        record["predicted_rul"]
+        for record in all_records
+    ]
+
     overall_metrics = calculate_metrics(
-        [
-            record["actual_rul"]
-            for record in all_records
-        ],
-        [
-            record["predicted_rul"]
-            for record in all_records
-        ],
+        actual_all,
+        predicted_all,
+    )
+
+    overall_nasa_metrics = calculate_nasa_score(
+        actual_all,
+        predicted_all,
     )
 
     # Macro metrics: each dataset receives equal weight.
@@ -469,7 +549,7 @@ def evaluate_all():
         "evaluation_method": {
             "engine_selection": "Final observed cycle per test engine",
             "actual_rul_formula": (
-                "Official RUL label + final observed test cycle"
+                "Official RUL label at the final observed test cycle"
             ),
             "actual_rul_capped": False,
             "predicted_rul_clipping": [
@@ -484,8 +564,10 @@ def evaluate_all():
             "test_data_used_for_training": False,
             "test_data_used_for_model_selection": False,
             "model_retraining_during_evaluation": False,
+            "model_loading": "Strict selected-artifact loading; recovery disabled",
         },
         "overall_micro_metrics": overall_metrics,
+        "overall_nasa_score": overall_nasa_metrics,
         "overall_macro_metrics": macro_metrics,
         "datasets": dataset_results,
         "predictions_csv": predictions_path.name,
@@ -506,13 +588,17 @@ def evaluate_all():
             allow_nan=False,
         )
 
-    # Final console report.
+    # ========================================================
+    # FINAL CONSOLE REPORT
+    # ========================================================
+
     print("\n" + "=" * 72)
     print("OFFICIAL CMAPSS TEST-SET EVALUATION")
     print("=" * 72)
 
     for result in dataset_results:
         metrics = result["metrics"]
+        nasa = result["nasa_score"]
 
         print(
             f"\n{result['dataset']} | "
@@ -541,6 +627,14 @@ def evaluate_all():
             f"{metrics['max_absolute_error']:.4f}"
         )
 
+        print(
+            f"NASA Score: {nasa['total_score']:.4f}"
+        )
+
+        print(
+            f"NASA Mean Score: {nasa['mean_score']:.4f}"
+        )
+
     print("\n" + "-" * 72)
     print("OVERALL MICRO METRICS")
     print("-" * 72)
@@ -556,6 +650,18 @@ def evaluate_all():
 
     print(
         f"RMSE: {overall_metrics['rmse']:.4f}"
+    )
+
+    print("\nOVERALL NASA CMAPSS SCORE")
+
+    print(
+        f"Total Score: "
+        f"{overall_nasa_metrics['total_score']:.4f}"
+    )
+
+    print(
+        f"Mean Score: "
+        f"{overall_nasa_metrics['mean_score']:.4f}"
     )
 
     print("\nOVERALL MACRO METRICS")
