@@ -13,7 +13,7 @@ from src.health_monitor import HealthMonitor
 from src.maintenance_manager import MaintenanceManager
 from src.rul_predictor import RULPredictor
 from src.database import Database
-
+from src.error_handler import install_global_exception_handlers
 
 # ============================================================
 # PROJECT CONFIGURATION
@@ -581,48 +581,28 @@ def _recover_selected_model(subset):
 
 def load_predictor(subset):
     """
-    Load the selected model.
+    Load the selected model without modifying or regenerating
+    existing model artifacts.
 
-    If loading or validation fails, automatically regenerate
-    the selected model for that dataset and retry once.
+    Any loading or validation failure is propagated to the caller.
+    Recovery must be explicitly requested.
     """
+    logger.info("Loading selected model for %s.", subset)
 
     try:
-        return _load_selected_predictor(subset)
+        predictor = _load_selected_predictor(subset)
 
-    except Exception as original_error:
+    except Exception:
         logger.exception(
             "Selected model loading failed for %s. "
-            "Starting targeted recovery.",
+            "Automatic recovery was not attempted.",
             subset,
         )
+        raise
 
-        try:
-            _recover_selected_model(subset)
+    logger.info("Selected model loaded successfully for %s.", subset)
 
-            predictor = _load_selected_predictor(subset)
-
-            logger.info(
-                "Automatic recovery successful for %s.",
-                subset,
-            )
-
-            return predictor
-
-        except Exception as recovery_error:
-            logger.exception(
-                "Automatic model recovery failed for %s.",
-                subset,
-            )
-
-            raise RuntimeError(
-                f"Model loading and automatic recovery both failed "
-                f"for {subset}. "
-                f"Original error: {type(original_error).__name__}: "
-                f"{original_error}. "
-                f"Recovery error: {type(recovery_error).__name__}: "
-                f"{recovery_error}."
-            ) from recovery_error
+    return predictor
 
 def load_selected_predictor_strict(subset):
     """
@@ -1162,6 +1142,8 @@ def delete_all_prediction_records():
 
 def launch_application():
     """Launch the application with application-controlled startup errors."""
+
+    error_handler = install_global_exception_handlers()
 
     from PySide6.QtGui import QSurfaceFormat
     from PySide6.QtWidgets import (

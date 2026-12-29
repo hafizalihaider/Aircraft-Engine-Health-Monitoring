@@ -43,7 +43,7 @@ def test_select_best_model_rejects_empty_results():
         compare_model.select_best_model([])
 
 
-def test_load_predictor_does_not_recover_when_loading_succeeds(monkeypatch):
+def test_load_predictor_returns_selected_predictor(monkeypatch):
     predictor = object()
     recovery_called = False
 
@@ -70,53 +70,41 @@ def test_load_predictor_does_not_recover_when_loading_succeeds(monkeypatch):
         ValueError("Selected artifact is invalid"),
     ],
 )
-def test_load_predictor_recovers_after_loading_failure(
+def test_load_predictor_propagates_loading_failure(
     monkeypatch,
     loading_error,
 ):
-    predictor = object()
-    attempts = {"count": 0}
     recovery_calls = []
 
-    def mocked_loader(subset):
-        attempts["count"] += 1
+    monkeypatch.setattr(
+        main,
+        "_load_selected_predictor",
+        lambda subset: (_ for _ in ()).throw(loading_error),
+    )
 
-        if attempts["count"] == 1:
-            raise loading_error
-
-        return predictor
-
-    monkeypatch.setattr(main, "_load_selected_predictor", mocked_loader)
     monkeypatch.setattr(
         main,
         "_recover_selected_model",
         lambda subset: recovery_calls.append(subset),
     )
 
-    result = main.load_predictor("FD001")
-
-    assert result is predictor
-    assert attempts["count"] == 2
-    assert recovery_calls == ["FD001"]
-
-
-def test_load_predictor_reports_recovery_failure(monkeypatch):
-    original_error = FileNotFoundError("Selected artifact is missing")
-    recovery_error = RuntimeError("Candidate comparison failed")
-
-    monkeypatch.setattr(
-        main,
-        "_load_selected_predictor",
-        lambda subset: (_ for _ in ()).throw(original_error),
-    )
-
-    monkeypatch.setattr(
-        main,
-        "_recover_selected_model",
-        lambda subset: (_ for _ in ()).throw(recovery_error),
-    )
-
-    with pytest.raises(RuntimeError) as exc_info:
+    with pytest.raises(type(loading_error)) as exc_info:
         main.load_predictor("FD001")
 
-    assert exc_info.value.__cause__ is recovery_error
+    assert exc_info.value is loading_error
+    assert recovery_calls == []
+
+
+def test_load_predictor_does_not_retry_after_failure(monkeypatch):
+    attempts = {"count": 0}
+
+    def failing_loader(subset):
+        attempts["count"] += 1
+        raise FileNotFoundError("Selected artifact is missing")
+
+    monkeypatch.setattr(main, "_load_selected_predictor", failing_loader)
+
+    with pytest.raises(FileNotFoundError):
+        main.load_predictor("FD001")
+
+    assert attempts["count"] == 1
