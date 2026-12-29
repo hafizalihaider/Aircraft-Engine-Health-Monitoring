@@ -236,10 +236,24 @@ class HeaderPanel(GlassPanel):
             self.cycle_label,
         ) = self._create_context_item("CYCLE", "cycle")
 
+        (
+            self.model_caption,
+            self.model_icon,
+            self.model_label,
+        ) = self._create_context_item("MODEL", "model")
+
         context_layout = QHBoxLayout()
         context_layout.setContentsMargins(0, 0, 0, 0)
         context_layout.setSpacing(9)
 
+        context_layout.addLayout(
+            self._context_column(
+                self.model_caption,
+                self.model_icon,
+                self.model_label,
+            ),
+            1,
+        )
         context_layout.addLayout(
             self._context_column(
                 self.dataset_caption,
@@ -266,6 +280,8 @@ class HeaderPanel(GlassPanel):
             ),
             1,
         )
+
+        
 
         # =====================================================
         # LIVE DATE AND TIME
@@ -540,6 +556,12 @@ class HeaderPanel(GlassPanel):
                             stroke-width="1.8"/>
                     <circle cx="12" cy="12" r="2"
                             fill="#55D9FF"/>
+                </svg>
+            """,
+            "model": """
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+                    <rect x="5" y="5" width="14" height="14" rx="2" fill="none" stroke="#55D9FF" stroke-width="1.8"/>
+                    <path d="M9 9h6v6H9zM2 9h3M2 15h3M19 9h3M19 15h3M9 2v3M15 2v3M9 19v3M15 19v3" fill="none" stroke="#55D9FF" stroke-width="1.6" stroke-linecap="round"/>
                 </svg>
             """,
             "cycle": """
@@ -844,6 +866,8 @@ class HeaderPanel(GlassPanel):
     # =====================================================
     # PUBLIC ENGINE METHOD
     # =====================================================
+    def set_selected_model(self, model_name):
+        self._set_context_value("model", model_name)
     def set_selected_engine(self, engine_id):
         engine_id = (
             str(engine_id).strip()
@@ -869,6 +893,7 @@ class HeaderPanel(GlassPanel):
         self.set_selected_dataset(None)
         self.set_selected_engine(None)
         self.set_selected_cycle(None)
+        self.set_selected_model(None)
 
     # =====================================================
     # CLOCK UPDATE
@@ -1196,3 +1221,8 @@ class HeaderPanel(GlassPanel):
     # =====================================================
     def paintEvent(self, event):
         super().paintEvent(event)
+
+
+
+
+

@@ -57,6 +57,7 @@ runtime_health_report = {
     "datasets_by_subset": {},
     "models_by_subset": {},
     "analysis_by_subset": {},
+    "model_identities_by_subset": {},
 }
 
 logger = logging.getLogger("AircraftEngineHealthMonitoring")
@@ -662,7 +663,7 @@ def check_model_assets(dataset_results):
         None  = inference could not be tested because its dataset
                 was unavailable.
     """
-
+    model_identities = {}
     model_results = {}
     analysis_results = {}
 
@@ -670,7 +671,11 @@ def check_model_assets(dataset_results):
         try:
             predictor = load_predictor(subset)
 
-            model_results[subset] = True
+            identity = predictor.get_model_identity()
+
+            if isinstance(identity, dict) and identity.get("name"):
+                model_identities[subset] = dict(identity)
+                model_results[subset] = True
 
             logger.info(
                 "%s model validation passed.",
@@ -743,8 +748,7 @@ def check_model_assets(dataset_results):
                 str(exc),
             )
 
-    return model_results, analysis_results
-
+    return model_results, analysis_results, model_identities
 
 # ============================================================
 # RUNTIME HEALTH INITIALIZATION
@@ -761,7 +765,7 @@ def initialize_runtime():
 
     dataset_results = check_dataset_assets()
 
-    model_results, analysis_results = check_model_assets(
+    model_results, analysis_results, model_identities = check_model_assets(
         dataset_results
     )
 
@@ -838,6 +842,7 @@ def initialize_runtime():
         "online": online,
         "datasets_by_subset": dict(dataset_results),
         "models_by_subset": dict(model_results),
+        "model_identities_by_subset": dict(model_identities),
         "analysis_by_subset": dict(analysis_results),
     }
 
@@ -1232,3 +1237,5 @@ def launch_application():
 
 if __name__ == "__main__":
     launch_application()
+
+

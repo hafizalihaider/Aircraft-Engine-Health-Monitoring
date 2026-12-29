@@ -326,6 +326,9 @@ class MainWindow(QMainWindow):
             report if isinstance(report, dict) else {}
         )
 
+        self.model_identities = self.runtime_health.get(
+            "model_identities_by_subset", {}
+        )
         self.startup_issues = (
             issues if isinstance(issues, list) else []
         )
@@ -1074,6 +1077,7 @@ class MainWindow(QMainWindow):
             self.current_subset
         )
 
+        self.header.set_selected_model(result.get("model_name"))
         self.header.set_selected_cycle(
             result.get("cycle")
         )
@@ -1154,6 +1158,9 @@ class MainWindow(QMainWindow):
             )
 
             self.header.set_selected_dataset(subset)
+            self.header.set_selected_model(
+                self.model_identities.get(subset, {}).get("name")
+            )
 
             self.dashboard.log_message(
                 f"Loaded dataset {subset}: "
@@ -1688,3 +1695,7 @@ class MainWindow(QMainWindow):
         self._refresh_pending = False
 
         super().closeEvent(event)
+
+
+
+
