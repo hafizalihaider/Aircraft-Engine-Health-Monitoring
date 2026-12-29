@@ -91,7 +91,19 @@ class StartupHealthWorker(QThread):
         except Exception as exc:
             try:
                 issues = drain_startup_issues() or []
-            except Exception:
+
+            except Exception as issue_error:
+                get_error_handler().report_exception(
+                    issue_error,
+                    title="Startup Diagnostics Error",
+                    message=(
+                        "Startup diagnostics could not be retrieved. "
+                        "See the application log for technical details."
+                    ),
+                    source="StartupHealthWorker.drain_startup_issues",
+                    show_notification=False,
+                )
+
                 issues = []
 
             issues.append({
@@ -385,11 +397,12 @@ class MainWindow(QMainWindow):
         )
 
     def _on_startup_worker_finished(self):
-        """Release the finished worker and process a queued refresh."""
+        """Release the finished worker and process pending actions."""
 
         self._startup_worker = None
 
         if self._closing:
+            QTimer.singleShot(0, self.close)
             return
 
         if self._refresh_pending:
@@ -1661,17 +1674,17 @@ class MainWindow(QMainWindow):
     # =========================================================
 
     def closeEvent(self, event):
-        """
-        Do not destroy the window while its health worker is active.
-        """
-
-        self._closing = True
-        self._refresh_pending = False
+        """Defer window closure until the startup worker finishes."""
 
         worker = self._startup_worker
 
         if worker is not None and worker.isRunning():
-            worker.quit()
-            worker.wait()
+            self._closing = True
+            self._refresh_pending = False
+            event.ignore()
+            return
+
+        self._closing = True
+        self._refresh_pending = False
 
         super().closeEvent(event)

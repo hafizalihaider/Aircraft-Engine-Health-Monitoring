@@ -1171,6 +1171,8 @@ class Engine3DPanel(GlassPanel):
 
         except Exception as error:
 
+            self._cleanup_failed_vtk_initialization()
+
             self._report_failure(
                 "3D Visualization Unavailable",
                 error,
@@ -2225,6 +2227,112 @@ class Engine3DPanel(GlassPanel):
     # -----------------------------------------------------------------
     # ERROR HANDLING
     # -----------------------------------------------------------------
+
+
+    def _cleanup_failed_vtk_initialization(self):
+        """Release partially initialized VTK resources after failure."""
+
+        self.animation_timer.stop()
+        self._vtk_ready = False
+
+        widget = self.vtk_widget
+
+        if widget is not None:
+            try:
+                widget.hide()
+
+                try:
+                    self.viewport_layout.removeWidget(widget)
+                except RuntimeError:
+                    pass
+
+                try:
+                    widget.Finalize()
+                except Exception as cleanup_error:
+                    from src.error_handler import get_error_handler
+
+                    get_error_handler().report_exception(
+                        cleanup_error,
+                        title="VTK Cleanup Error",
+                        message=(
+                            "Failed to finalize the partially "
+                            "initialized 3D visualization."
+                        ),
+                        source=(
+                            "Engine3DPanel."
+                            "_cleanup_failed_vtk_initialization"
+                        ),
+                        show_notification=False,
+                    )
+
+            except Exception as cleanup_error:
+                from src.error_handler import get_error_handler
+
+                get_error_handler().report_exception(
+                    cleanup_error,
+                    title="VTK Widget Cleanup Error",
+                    message=(
+                        "Failed to release the partially initialized "
+                        "VTK widget."
+                    ),
+                    source=(
+                        "Engine3DPanel."
+                        "_cleanup_failed_vtk_initialization"
+                    ),
+                    show_notification=False,
+                )
+
+            finally:
+                try:
+                    widget.deleteLater()
+                except RuntimeError as cleanup_error:
+                    from src.error_handler import get_error_handler
+
+                    get_error_handler().report_exception(
+                        cleanup_error,
+                        title="VTK Widget Deletion Error",
+                        message=(
+                            "Failed to schedule deletion of the "
+                            "partially initialized VTK widget."
+                        ),
+                        source=(
+                            "Engine3DPanel."
+                            "_cleanup_failed_vtk_initialization"
+                        ),
+                        show_notification=False,
+                    )
+
+        self.vtk_widget = None
+        self.importer = None
+        self.renderer = None
+
+        self._actors = []
+        self._actor_bounds = []
+        self._actor_node_ids = []
+
+        self._actor_origins = []
+        self._actor_orientations = []
+
+        self._actor_base_matrices = []
+        self._actor_geometry_transforms = []
+        self._actor_geometry_filters = []
+
+        self._actor_base_colors = []
+        self._actor_base_opacities = []
+        self._actor_base_specular = []
+        self._actor_base_ambient = []
+
+        self._actor_explosion_scales = []
+
+        self._actor_explosion_axial_vectors = []
+        self._actor_explosion_radial_vectors = []
+
+        self._actor_explosion_axial_scales = []
+        self._actor_explosion_radial_scales = []
+
+        self._actor_mapping_valid = False
+        self._initial_camera = None
+        self._last_animation_time = None
 
     def _report_failure(self, title, error):
 

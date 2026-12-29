@@ -448,6 +448,7 @@ class HeaderPanel(GlassPanel):
     # =====================================================
     # BRAND ICON
     # =====================================================
+
     def _load_brand_icon(self, logo_path):
         """Load the original aircraft logo."""
 
@@ -474,8 +475,19 @@ class HeaderPanel(GlassPanel):
                     """)
                     return
 
-        except Exception:
-            pass
+        except Exception as error:
+            from src.error_handler import get_error_handler
+
+            get_error_handler().report_exception(
+                error,
+                title="Aircraft Logo Loading Error",
+                message=(
+                    "The aircraft logo could not be loaded. "
+                    "The default aircraft icon will be displayed."
+                ),
+                source="HeaderPanel._load_brand_icon",
+                show_notification=False,
+            )
 
         self.brand_icon.setText("✈")
         self.brand_icon.setStyleSheet("""
@@ -489,6 +501,7 @@ class HeaderPanel(GlassPanel):
                 padding: 0px;
             }
         """)
+
 
     # =====================================================
     # ORIGINAL CONTEXT ICON DEFINITIONS

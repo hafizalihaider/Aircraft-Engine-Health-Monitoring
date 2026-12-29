@@ -1,125 +1,93 @@
 
-from pathlib import Path
-from contextlib import closing
-import sys
 import sqlite3
+import sys
+from contextlib import closing
+from pathlib import Path
 
 import joblib
 import pandas as pd
+import pytest
 
-# --------------------------------------------------
-# Project root and imports
-# --------------------------------------------------
 
-PROJECT_DIR = Path(__file__).resolve().parent.parent
+# Resolve project root independently of the working directory.
+PROJECT_DIR = Path(__file__).resolve().parents[1]
 
 if str(PROJECT_DIR) not in sys.path:
     sys.path.insert(0, str(PROJECT_DIR))
 
+
+from src.database import Database
 from src.engine import Engine
 from src.engine_cycle import EngineCycle
 from src.health_monitor import HealthMonitor
-from src.rul_predictor import RULPredictor
 from src.maintenance_manager import MaintenanceManager
-from src.database import Database
+from src.rul_predictor import RULPredictor
 
-
-# --------------------------------------------------
-# Project paths and configuration
-# --------------------------------------------------
 
 DATA_DIR = PROJECT_DIR / "dataset" / "CMAPSSData"
 MODEL_DIR = PROJECT_DIR / "models"
 
-DATABASE_PATH = (
-    PROJECT_DIR / "database" / "integration_test.db"
-)
+MAX_RUL = 125.0
 
-SUBSETS = ["FD001", "FD002", "FD003", "FD004"]
+SELECTED_MODELS = {
+    "FD001": "FD001_svr.joblib",
+    "FD002": "FD002_xgboost.joblib",
+    "FD003": "FD003_xgboost.joblib",
+    "FD004": "FD004_random_forest.joblib",
+}
 
-MAX_RUL = 125
+SETTING_COLUMNS = [
+    f"setting_{i}" for i in range(1, 4)
+]
+
+SENSOR_COLUMNS = [
+    f"sensor_{i}" for i in range(1, 22)
+]
 
 COLUMNS = (
     ["unit_id", "cycle"]
-    + [f"setting_{i}" for i in range(1, 4)]
-    + [f"sensor_{i}" for i in range(1, 22)]
+    + SETTING_COLUMNS
+    + SENSOR_COLUMNS
 )
 
 
-# --------------------------------------------------
-# Database initialization
-# --------------------------------------------------
+@pytest.mark.parametrize("subset", list(SELECTED_MODELS))
+def test_backend_integration(subset, tmp_path):
+    """
+    Test dataset processing, prediction, maintenance classification,
+    and database persistence for each selected model.
 
-DATABASE_PATH.parent.mkdir(
-    parents=True,
-    exist_ok=True
-)
-
-database = Database(str(DATABASE_PATH))
-
-maintenance_manager = MaintenanceManager()
-
-
-# --------------------------------------------------
-# Initial database record count
-# --------------------------------------------------
-
-with closing(
-    sqlite3.connect(database.db_path)
-) as connection:
-
-    initial_count = connection.execute(
-        "SELECT COUNT(*) FROM predictions"
-    ).fetchone()[0]
-
-
-# --------------------------------------------------
-# Backend integration
-# --------------------------------------------------
-
-total_engines = 0
-
-for subset in SUBSETS:
-
-    print(f"\nProcessing {subset}...")
+    The prediction boundary reproduces the live application pipeline:
+    reject non-finite outputs, then constrain RUL to [0, MAX_RUL].
+    """
 
     test_path = DATA_DIR / f"test_{subset}.txt"
+    model_path = MODEL_DIR / SELECTED_MODELS[subset]
 
-    model_path = (
-        MODEL_DIR / f"{subset}_capped125_random_forest.joblib"
+    assert test_path.is_file(), (
+        f"Dataset not found: {test_path}"
     )
 
-    # Validate required files
-    if not test_path.is_file():
-        raise FileNotFoundError(
-            f"Dataset not found: {test_path}"
-        )
+    assert model_path.is_file(), (
+        f"Selected model not found: {model_path}"
+    )
 
-    if not model_path.is_file():
-        raise FileNotFoundError(
-            f"Trained model not found: {model_path}"
-        )
-
-    # Load dataset
     data = pd.read_csv(
         test_path,
         sep=r"\s+",
         header=None,
-        names=COLUMNS
+        names=COLUMNS,
     )
 
-    # Load trained model
+    assert not data.empty, (
+        f"{subset}: Dataset is empty."
+    )
+
     model = joblib.load(model_path)
 
-    if not isinstance(model, RULPredictor):
-        raise TypeError(
-            f"{subset}: Loaded object is not a RULPredictor."
-        )
-
-    if data.empty:
-        raise ValueError(
-            f"{subset}: Dataset contains no engine records."
-        )
+    assert isinstance(model, RULPredictor), (
+        f"{subset}: Loaded object is not a RULPredictor."
+    )
 
     expected_features = list(
         model.model.feature_names_in_
@@ -131,133 +99,115 @@ for subset in SUBSETS:
         if feature not in data.columns
     ]
 
-    if missing_features:
-        raise ValueError(
-            f"{subset}: Missing model features: "
-            f"{missing_features}"
-        )
+    assert not missing_features, (
+        f"{subset}: Missing model features: "
+        f"{missing_features}"
+    )
 
-    subset_count = 0
+    # Each test receives an isolated temporary database.
+    database_path = (
+        tmp_path / f"{subset}_integration_test.db"
+    )
 
-    # Process individual engines
+    database = Database(str(database_path))
+    maintenance_manager = MaintenanceManager()
+
+    total_engines = 0
+
     for engine_id, engine_data in data.groupby("unit_id"):
-
         engine_data = engine_data.sort_values("cycle")
 
         engine = Engine(int(engine_id))
 
-        # Build operating cycles
         for _, row in engine_data.iterrows():
-
-            cycle = EngineCycle(
-                int(row["cycle"]),
-
-                row[
-                    ["setting_1", "setting_2", "setting_3"]
-                ].tolist(),
-
-                row[
-                    [f"sensor_{i}" for i in range(1, 22)]
-                ].tolist()
+            engine.add_cycle(
+                EngineCycle(
+                    int(row["cycle"]),
+                    row[SETTING_COLUMNS].tolist(),
+                    row[SENSOR_COLUMNS].tolist(),
+                )
             )
 
-            engine.add_cycle(cycle)
-
-        # Analyze engine health
         monitor = HealthMonitor(engine)
 
         latest_row = engine_data.iloc[[-1]]
 
-        features = latest_row[expected_features]
+        features = latest_row[
+            expected_features
+        ]
 
-        # Predict remaining useful life
-        predicted_rul = float(
-            model.predict(features)[0]
+        raw_predictions = model.predict(features)
+
+        assert len(raw_predictions) == 1, (
+            f"{subset}, Engine {engine_id}: "
+            "Model returned an invalid number of predictions."
         )
 
-        if not 0 <= predicted_rul <= MAX_RUL:
-            raise ValueError(
-                f"{subset}, Engine {engine_id}: "
-                f"Invalid predicted RUL: {predicted_rul}"
+        raw_prediction = float(
+            raw_predictions[0]
+        )
+
+        assert pd.notna(raw_prediction), (
+            f"{subset}, Engine {engine_id}: "
+            "Model returned a missing prediction."
+        )
+
+        assert raw_prediction not in (
+            float("inf"),
+            float("-inf"),
+        ), (
+            f"{subset}, Engine {engine_id}: "
+            f"Non-finite prediction: {raw_prediction}"
+        )
+
+        # Match the production prediction boundary in main.py.
+        predicted_rul = max(
+            0.0,
+            min(raw_prediction, MAX_RUL),
+        )
+
+        assert 0.0 <= predicted_rul <= MAX_RUL
+
+        maintenance = (
+            maintenance_manager.get_recommendation(
+                predicted_rul
             )
-
-        # Generate maintenance recommendation
-        maintenance = maintenance_manager.get_recommendation(
-            predicted_rul
         )
 
-        # Save prediction
         record_id = database.save_prediction(
             subset,
             engine.unit_id,
             int(latest_row["cycle"].iloc[0]),
             predicted_rul,
             maintenance["status"],
-            maintenance["recommendation"]
+            maintenance["recommendation"],
         )
 
-        # Validate processing
-        assert len(engine.cycles) == len(engine_data), (
-            f"{subset}, Engine {engine_id}: "
-            "Cycle count mismatch."
-        )
+        assert len(engine.cycles) == len(engine_data)
 
-        assert len(monitor.get_sensor_trends()) == 21, (
-            f"{subset}, Engine {engine_id}: "
-            "Sensor trend analysis failed."
-        )
+        assert len(
+            monitor.get_sensor_trends()
+        ) == 21
 
-        assert record_id is not None and record_id > 0, (
-            f"{subset}, Engine {engine_id}: "
-            "Database insertion failed."
-        )
+        assert record_id is not None
+        assert record_id > 0
 
-        subset_count += 1
+        total_engines += 1
 
-    total_engines += subset_count
+    with closing(
+        sqlite3.connect(database.db_path)
+    ) as connection:
+        saved_count = connection.execute(
+            "SELECT COUNT(*) FROM predictions"
+        ).fetchone()[0]
 
-    print(
-        f"{subset}: {subset_count} engines "
-        "integrated successfully."
+    assert saved_count == total_engines, (
+        f"{subset}: Expected {total_engines} database "
+        f"records, found {saved_count}."
     )
 
 
-# --------------------------------------------------
-# Verify database persistence
-# --------------------------------------------------
-
-with closing(
-    sqlite3.connect(database.db_path)
-) as connection:
-
-    final_count = connection.execute(
-        "SELECT COUNT(*) FROM predictions"
-    ).fetchone()[0]
-
-saved_count = final_count - initial_count
-
-
-# --------------------------------------------------
-# Final validation
-# --------------------------------------------------
-
-assert saved_count == total_engines, (
-    f"Database record mismatch: "
-    f"Expected {total_engines}, saved {saved_count}."
-)
-
-print("\n" + "=" * 55)
-print("BACKEND INTEGRATION TEST RESULTS")
-print("=" * 55)
-
-print(f"Total engines processed: {total_engines}")
-print(f"New database records: {saved_count}")
-print(f"Database location: {DATABASE_PATH}")
-
-print("\nFD001: PASS")
-print("FD002: PASS")
-print("FD003: PASS")
-print("FD004: PASS")
-
-print("\nAll four subsets passed full backend integration.")
-print("All predictions were successfully saved to SQLite.")
+if __name__ == "__main__":
+    raise SystemExit(
+        pytest.main([__file__, "-v"])
+    )

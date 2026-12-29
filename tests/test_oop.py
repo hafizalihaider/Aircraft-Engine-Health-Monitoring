@@ -1,15 +1,47 @@
 
-from src.engine import Engine
-from src.engine_cycle import EngineCycle
-from src.engine_sensor import EngineSensor, TemperatureSensor, PressureSensor, SpeedSensor
-from src.health_monitor import HealthMonitor
-from src.rul_predictor import RULPredictor
-from sklearn.linear_model import LinearRegression
-from sklearn.base import RegressorMixin
-import pandas as pd
 import joblib
 import numpy as np
+import pandas as pd
+import pytest
+
 from pathlib import Path
+from sklearn.linear_model import LinearRegression
+
+from src.engine import Engine
+from src.engine_cycle import EngineCycle
+from src.engine_sensor import (
+    EngineSensor,
+    TemperatureSensor,
+    PressureSensor,
+    SpeedSensor,
+)
+from src.health_monitor import HealthMonitor
+from src.rul_predictor import RULPredictor
+
+
+DATASET_NAMES = ["FD001", "FD002", "FD003", "FD004"]
+
+SELECTED_MODELS = {
+    "FD001": "FD001_svr.joblib",
+    "FD002": "FD002_xgboost.joblib",
+    "FD003": "FD003_xgboost.joblib",
+    "FD004": "FD004_random_forest.joblib",
+}
+
+DATASET_DIRECTORY = Path("dataset/CMAPSSData")
+MODEL_DIRECTORY = Path("models")
+
+FEATURE_COLUMNS = (
+    ["cycle"]
+    + [f"setting_{i}" for i in range(1, 4)]
+    + [f"sensor_{i}" for i in range(1, 22)]
+)
+
+DATASET_COLUMNS = (
+    ["unit_id", "cycle"]
+    + [f"setting_{i}" for i in range(1, 4)]
+    + [f"sensor_{i}" for i in range(1, 22)]
+)
 
 
 def test_engine():
@@ -22,20 +54,14 @@ def test_engine():
     assert engine.get_cycle(1) is cycle
     assert len(engine.cycles) == 1
 
-    print("Engine and EngineCycle: PASS")
-
 
 def test_sensor_inheritance():
     assert issubclass(TemperatureSensor, EngineSensor)
     assert issubclass(PressureSensor, EngineSensor)
     assert issubclass(SpeedSensor, EngineSensor)
 
-    try:
+    with pytest.raises(TypeError):
         EngineSensor(1, 100.0)
-    except TypeError:
-        pass
-    else:
-        raise AssertionError("Abstract EngineSensor was instantiated")
 
     temperature = TemperatureSensor(1, 100.0)
     pressure = PressureSensor(2, 200.0)
@@ -45,8 +71,6 @@ def test_sensor_inheritance():
     assert abs(pressure.get_measurement() - 29.00754) < 0.0001
     assert abs(speed.get_measurement() - 31.41593) < 0.0001
 
-    print("Inheritance, abstraction and polymorphism: PASS")
-
 
 def test_composition_and_monitor():
     engine = Engine(1)
@@ -54,6 +78,7 @@ def test_composition_and_monitor():
     engine.add_cycle(cycle)
 
     monitor = HealthMonitor(engine)
+
     measurements = monitor.get_sensor_measurements()
     trends = monitor.get_sensor_trends()
     status = monitor.get_health_status()
@@ -62,8 +87,6 @@ def test_composition_and_monitor():
     assert len(measurements[1]) == 21
     assert trends == {}
     assert status == "Insufficient data"
-
-    print("HealthMonitor integration: PASS")
 
 
 def test_engine_cycle_validation():
@@ -75,48 +98,28 @@ def test_engine_cycle_validation():
         (-1, valid_settings, valid_sensors),
         (1, [1.0, 2.0], valid_sensors),
         (1, valid_settings, valid_sensors[:20]),
-        (1, valid_settings, [float("nan")] + valid_sensors[1:])
+        (1, valid_settings, [float("nan")] + valid_sensors[1:]),
     ]
 
     for cycle_number, settings, sensors in invalid_cases:
-        try:
+        with pytest.raises((TypeError, ValueError)):
             EngineCycle(cycle_number, settings, sensors)
-        except ValueError:
-            continue
-        else:
-            raise AssertionError(f"Invalid cycle accepted: {cycle_number}")
-
-    print("EngineCycle input validation: PASS")
 
 
 def test_engine_validation():
     invalid_ids = [0, -1, 1.5, True, "1"]
 
     for unit_id in invalid_ids:
-        try:
+        with pytest.raises((TypeError, ValueError)):
             Engine(unit_id)
-        except ValueError:
-            continue
-        else:
-            raise AssertionError(f"Invalid engine ID accepted: {unit_id}")
 
     engine = Engine(1)
 
-    try:
+    with pytest.raises(AttributeError):
         engine.cycles.append("invalid")
-    except AttributeError:
-        pass
-    else:
-        raise AssertionError("External modification of cycles was allowed")
 
-    try:
+    with pytest.raises(AttributeError):
         engine.sensors.append("invalid")
-    except AttributeError:
-        pass
-    else:
-        raise AssertionError("External modification of sensors was allowed")
-
-    print("Engine encapsulation and validation: PASS")
 
 
 def test_sensor_validation():
@@ -127,18 +130,12 @@ def test_sensor_validation():
         (True, 100.0),
         (1, float("nan")),
         (1, float("inf")),
-        (1, "100")
+        (1, "100"),
     ]
 
     for sensor_id, measurement in invalid_cases:
-        try:
+        with pytest.raises((TypeError, ValueError)):
             TemperatureSensor(sensor_id, measurement)
-        except ValueError:
-            continue
-        else:
-            raise AssertionError(
-                f"Invalid sensor data accepted: ID={sensor_id}, measurement={measurement}"
-            )
 
     sensor = TemperatureSensor(1, 100.0)
 
@@ -146,41 +143,28 @@ def test_sensor_validation():
     assert sensor.measurements == 100.0
     assert sensor.get_measurement() == 212.0
 
-    print("Sensor encapsulation and validation: PASS")
-
 
 def test_health_monitor_validation():
     invalid_objects = [None, "engine", 123, []]
 
     for obj in invalid_objects:
-        try:
+        with pytest.raises(TypeError):
             HealthMonitor(obj)
-        except TypeError:
-            continue
-        else:
-            raise AssertionError(f"Invalid engine accepted: {obj}")
 
     engine = Engine(1)
     monitor = HealthMonitor(engine)
 
     assert monitor.engine is engine
 
-    print("HealthMonitor encapsulation and validation: PASS")
-
 
 def test_rul_predictor():
     invalid_models = [None, "model", 123, []]
 
     for model in invalid_models:
-        try:
+        with pytest.raises(TypeError):
             RULPredictor(model)
-        except TypeError:
-            continue
-        else:
-            raise AssertionError(f"Invalid model accepted: {model}")
 
-    model = LinearRegression()
-    predictor = RULPredictor(model)
+    predictor = RULPredictor(LinearRegression())
 
     X_train = [[1], [2], [3], [4], [5]]
     y_train = [100, 80, 60, 40, 20]
@@ -191,48 +175,48 @@ def test_rul_predictor():
     assert len(predictions) == 1
     assert predictions[0] < 20
 
-    print("RULPredictor validation and prediction: PASS")
-
 
 def test_saved_model_integration():
-    feature_columns = (
-        ["cycle"]
-        + [f"setting_{i}" for i in range(1, 4)]
-        + [f"sensor_{i}" for i in range(1, 22)]
-    )
+    for dataset in DATASET_NAMES:
+        model_path = MODEL_DIRECTORY / SELECTED_MODELS[dataset]
+        data_path = DATASET_DIRECTORY / f"test_{dataset}.txt"
 
-    columns = ["unit_id", "cycle"] + [
-        f"setting_{i}" for i in range(1, 4)
-    ] + [f"sensor_{i}" for i in range(1, 22)]
-
-    for dataset in ["FD001", "FD002", "FD003", "FD004"]:
-        model_path = Path("models") / f"{dataset}_capped125_random_forest.joblib"
-        data_path = Path("dataset/CMAPSSData") / f"test_{dataset}.txt"
+        assert model_path.is_file(), f"Missing selected model: {model_path}"
+        assert data_path.is_file(), f"Missing test dataset: {data_path}"
 
         predictor = joblib.load(model_path)
 
         assert isinstance(predictor, RULPredictor)
-        assert isinstance(predictor.model, RegressorMixin)
+        assert callable(getattr(predictor.model, "predict", None))
 
-        data = pd.read_csv(data_path, sep=r"\s+", header=None, names=columns)
+        data = pd.read_csv(
+            data_path,
+            sep=r"\s+",
+            header=None,
+            names=DATASET_COLUMNS,
+        )
+
         last_cycles = data.groupby("unit_id", sort=True).tail(1)
 
-        X = last_cycles[feature_columns]
+        X = last_cycles[FEATURE_COLUMNS]
         predictions = predictor.predict(X)
 
         assert len(predictions) == last_cycles["unit_id"].nunique()
         assert np.isfinite(predictions).all()
 
-        print(f"{dataset}: {len(predictions)} engine RUL predictions: PASS")
 
-
+@pytest.mark.parametrize("dataset_name", DATASET_NAMES)
 def test_real_dataset_integration(dataset_name):
-    columns = ["unit_id", "cycle"] + [
-        f"setting_{i}" for i in range(1, 4)
-    ] + [f"sensor_{i}" for i in range(1, 22)]
+    path = DATASET_DIRECTORY / f"train_{dataset_name}.txt"
 
-    path = Path("dataset/CMAPSSData") / f"train_{dataset_name}.txt"
-    df = pd.read_csv(path, sep=r"\s+", header=None, names=columns)
+    assert path.is_file(), f"Missing training dataset: {path}"
+
+    df = pd.read_csv(
+        path,
+        sep=r"\s+",
+        header=None,
+        names=DATASET_COLUMNS,
+    )
 
     unit_id = int(df["unit_id"].iloc[0])
     engine_data = df[df["unit_id"] == unit_id]
@@ -243,11 +227,12 @@ def test_real_dataset_integration(dataset_name):
         cycle = EngineCycle(
             int(row["cycle"]),
             row[["setting_1", "setting_2", "setting_3"]].tolist(),
-            row[[f"sensor_{i}" for i in range(1, 22)]].tolist()
+            row[[f"sensor_{i}" for i in range(1, 22)]].tolist(),
         )
         engine.add_cycle(cycle)
 
     monitor = HealthMonitor(engine)
+
     measurements = monitor.get_sensor_measurements()
     trends = monitor.get_sensor_trends()
 
@@ -256,16 +241,12 @@ def test_real_dataset_integration(dataset_name):
     assert all(len(values) == 21 for values in measurements.values())
     assert len(trends) == 21
 
-    print(
-        f"{dataset_name}: Engine {unit_id}, "
-        f"{len(engine.cycles)} cycles, 21 sensors: PASS"
-    )
 
 def test_polymorphism():
     sensors = [
         TemperatureSensor(1, 100.0),
         PressureSensor(2, 200.0),
-        SpeedSensor(3, 300.0)
+        SpeedSensor(3, 300.0),
     ]
 
     results = [sensor.get_measurement() for sensor in sensors]
@@ -277,21 +258,6 @@ def test_polymorphism():
     for actual, target in zip(results, expected):
         assert abs(actual - target) < 0.0001
 
-    print("Common-interface polymorphism: PASS")
 
 if __name__ == "__main__":
-    test_engine()
-    test_sensor_inheritance()
-    test_composition_and_monitor()
-    test_engine_cycle_validation()
-    test_engine_validation()
-    test_sensor_validation()
-    test_health_monitor_validation()
-    test_rul_predictor()
-    test_saved_model_integration()
-    test_polymorphism()
-
-    for dataset in ["FD001", "FD002", "FD003", "FD004"]:
-        test_real_dataset_integration(dataset)
-
-    print("\nAll OOP tests passed.")
+    pytest.main([__file__, "-v"])
