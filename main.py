@@ -1,5 +1,6 @@
 
 import logging
+import copy
 import math
 import sys, re
 from numbers import Integral
@@ -101,20 +102,9 @@ def get_database_error():
 
 
 def get_runtime_health_report():
-    """Return an independent copy of the latest health report."""
+    """Return a fully independent copy of the latest health report."""
 
-    return {
-        **runtime_health_report,
-        "datasets_by_subset": dict(
-            runtime_health_report["datasets_by_subset"]
-        ),
-        "models_by_subset": dict(
-            runtime_health_report["models_by_subset"]
-        ),
-        "analysis_by_subset": dict(
-            runtime_health_report["analysis_by_subset"]
-        ),
-    }
+    return copy.deepcopy(runtime_health_report)
 
 
 def is_database_available():

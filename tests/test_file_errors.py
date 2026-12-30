@@ -1,39 +1,29 @@
-
 from pathlib import Path
+
 import joblib
+import pytest
 
-# Test missing dataset
-missing_dataset = Path("dataset/CMAPSSData/missing_test.txt")
 
-try:
-    if not missing_dataset.exists():
-        raise FileNotFoundError("Dataset file not found")
-except FileNotFoundError:
-    print("Missing dataset handling: PASS")
+def test_missing_dataset_detection(tmp_path):
+    missing_dataset = tmp_path / "missing_test.txt"
 
-# Test missing model
-missing_model = Path("models/missing_model.joblib")
+    assert not missing_dataset.exists()
 
-try:
-    if not missing_model.exists():
-        raise FileNotFoundError("Model file not found")
-except FileNotFoundError:
-    print("Missing model handling: PASS")
 
-# Test corrupted model
-corrupt_model = Path("models/corrupt_test.joblib")
+def test_missing_model_detection(tmp_path):
+    missing_model = tmp_path / "missing_model.joblib"
 
-try:
-    corrupt_model.write_text("This is not a valid joblib model")
+    assert not missing_model.exists()
 
-    try:
+
+def test_corrupted_model_rejected(tmp_path):
+    corrupt_model = tmp_path / "corrupt_test.joblib"
+    corrupt_model.write_text(
+        "This is not a valid joblib model",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(
+        (ValueError, EOFError, OSError, ImportError)
+    ):
         joblib.load(corrupt_model)
-        raise AssertionError("Corrupted model was accepted")
-    except (ValueError, EOFError, OSError, ImportError):
-        print("Corrupted model handling: PASS")
-
-finally:
-    if corrupt_model.exists():
-        corrupt_model.unlink()
-
-print("\nAll file error tests passed.")

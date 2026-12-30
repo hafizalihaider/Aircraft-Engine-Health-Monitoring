@@ -138,28 +138,28 @@ class ErrorHandler:
             datefmt="%Y-%m-%d %H:%M:%S",
         )
 
-        # Avoid adding duplicate handlers.
+        # Reuse existing handlers or create a new file handler.
         if not self.logger.handlers:
 
             handler = self._create_file_handler()
 
-            if handler is not None:
+            if handler is None:
+                self._logging_initialized = False
+                return False
 
-                handler.setFormatter(formatter)
+            handler.setFormatter(formatter)
+            self.logger.addHandler(handler)
 
-                self.logger.addHandler(handler)
+        self._logging_initialized = bool(self.logger.handlers)
 
-        self._logging_initialized = True
+        if not self._logging_initialized:
+            return False
 
-        if self.logger.handlers:
+        self.logger.info(
+            "Application error handler initialized."
+        )
 
-            self.logger.info(
-                "Application error handler initialized."
-            )
-
-            return True
-
-        return False
+        return True
 
     def _create_file_handler(self):
         """
@@ -482,6 +482,12 @@ class ErrorHandler:
             "error",
         )
 
+        self._original_sys_excepthook(
+            exception_type,
+            exception,
+            traceback,
+        )
+
     # ========================================================
     # BACKGROUND THREAD EXCEPTION HOOK
     # ========================================================
@@ -517,6 +523,9 @@ class ErrorHandler:
             "error",
         )
 
+        if callable(self._original_threading_excepthook):
+            self._original_threading_excepthook(args)
+
     # ========================================================
     # UNRAISABLE EXCEPTION HOOK
     # ========================================================
@@ -544,6 +553,9 @@ class ErrorHandler:
             ),
             "error",
         )
+
+        if callable(self._original_unraisablehook):
+            self._original_unraisablehook(args)
 
 
 # ============================================================

@@ -1670,6 +1670,10 @@ class MainWindow(QMainWindow):
         self._closing = True
         self._refresh_pending = False
 
+        # Prevent the process-wide error handler from retaining
+        # a callback to this window's Qt notification bridge.
+        self._error_handler.set_notification_callback(None)
+
         super().closeEvent(event)
 
 
