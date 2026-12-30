@@ -329,9 +329,8 @@ class MainWindow(QMainWindow):
         self.model_identities = self.runtime_health.get(
             "model_identities_by_subset", {}
         )
-
-        self.header.set_available_models(
-            self.model_identities
+        self.available_models_by_subset = self.runtime_health.get(
+            "available_models_by_subset", {}
         )
         self.startup_issues = (
             issues if isinstance(issues, list) else []
@@ -1156,8 +1155,14 @@ class MainWindow(QMainWindow):
             )
 
             self.header.set_selected_dataset(subset)
-            self.header.set_selected_model(
-                self.model_identities.get(subset, {}).get("name")
+            selected_model = self.model_identities.get(
+                subset, {}
+            ).get("name")
+            self.header.set_selected_model(selected_model)
+            self.header.set_available_models(
+                subset,
+                selected_model,
+                self.available_models_by_subset.get(subset, {}),
             )
 
             self.dashboard.log_message(

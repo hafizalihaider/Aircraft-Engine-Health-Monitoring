@@ -14,6 +14,7 @@ from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QHBoxLayout,
     QVBoxLayout,
+    QGridLayout,
     QLabel,
     QGraphicsOpacityEffect,
     QSizePolicy,
@@ -284,6 +285,86 @@ class HeaderPanel(GlassPanel):
         
 
         # =====================================================
+        # MODEL INFORMATION AREA
+        # All five information sections share one horizontal row.
+        # =====================================================
+        self.model_info_container = QWidget(self)
+        self.model_info_container.setSizePolicy(
+            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Preferred,
+        )
+
+        model_info_layout = QHBoxLayout(self.model_info_container)
+        model_info_layout.setContentsMargins(0, 0, 0, 0)
+        model_info_layout.setSpacing(14)
+
+        # First four sections: selected model, dataset, engine, cycle.
+        model_info_layout.addLayout(context_layout, 4)
+
+        # Fifth section: alternative models, beside the context fields.
+        self.available_models_container = QWidget(
+            self.model_info_container
+        )
+        alternatives_layout = QVBoxLayout(
+            self.available_models_container
+        )
+        alternatives_layout.setContentsMargins(0, 0, 0, 0)
+        alternatives_layout.setSpacing(4)
+
+        self.available_models_title = QLabel("OTHER MODELS")
+        self.available_models_title.setAlignment(
+            Qt.AlignmentFlag.AlignCenter
+        )
+        self.available_models_title.setStyleSheet("""
+            QLabel {
+                color: rgba(185, 218, 240, 220);
+                font-family: "Segoe UI";
+                font-size: 12px;
+                font-weight: 800;
+                letter-spacing: 1.1px;
+                background: transparent;
+                border: none;
+            }
+        """)
+        alternatives_layout.addWidget(self.available_models_title)
+        # Persistent empty state matching the other context values.
+        self.available_models_empty_label = QLabel("—")
+        self.available_models_empty_label.setAlignment(
+            Qt.AlignmentFlag.AlignCenter
+        )
+        self.available_models_empty_label.setStyleSheet("""
+            QLabel {
+                color: #F2FAFF;
+                font-family: "Segoe UI";
+                font-size: 14px;
+                font-weight: 800;
+                letter-spacing: 0.35px;
+                background: transparent;
+                border: none;
+            }
+        """)
+        alternatives_layout.addWidget(
+            self.available_models_empty_label
+        )
+
+        self.available_models_host = QWidget(
+            self.available_models_container
+        )
+        self.available_models_grid = QGridLayout(
+            self.available_models_host
+        )
+        self.available_models_grid.setContentsMargins(0, 0, 0, 0)
+        self.available_models_grid.setHorizontalSpacing(12)
+        self.available_models_grid.setVerticalSpacing(2)
+
+        alternatives_layout.addWidget(self.available_models_host)
+        model_info_layout.addWidget(
+            self.available_models_container, 3
+        )
+
+        self.available_models_container.show()
+
+        # =====================================================
         # LIVE DATE AND TIME
         # =====================================================
         datetime_container = QWidget()
@@ -436,8 +517,8 @@ class HeaderPanel(GlassPanel):
         # 4. Overall System Status
         # 5. Dataset / Analysis / History
         # =====================================================
-        main_layout.addLayout(brand_layout, 5)
-        main_layout.addLayout(context_layout, 3)
+        main_layout.addLayout(brand_layout, 4)
+        main_layout.addWidget(self.model_info_container, 5)
         main_layout.addWidget(datetime_container, 0)
         main_layout.addWidget(self.overall_status_container, 0)
         main_layout.addWidget(self.component_status_container, 0)
@@ -857,45 +938,154 @@ class HeaderPanel(GlassPanel):
         animation.stop()
         animation.start()
 
-    def set_available_models(self, model_identities):
-        """Display validated production models in the MODEL tooltip."""
+    @staticmethod
+    def _model_algorithm_icon_svg(slug):
+        """Return a distinct icon for known algorithms and future models."""
+        key = str(slug).strip().lower().replace("-", "_").replace(" ", "_")
 
-        if not isinstance(model_identities, dict):
-            model_identities = {}
+        icons = {
+            "linear_regression": """
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+                    <path d="M4 20V4M4 20h17" fill="none"
+                          stroke="#55D9FF" stroke-width="1.7"
+                          stroke-linecap="round"/>
+                    <path d="M6 17L18 7" fill="none"
+                          stroke="#55D9FF" stroke-width="2.2"
+                          stroke-linecap="round"/>
+                    <circle cx="6" cy="17" r="1.7" fill="#55D9FF"/>
+                    <circle cx="18" cy="7" r="1.7" fill="#55D9FF"/>
+                </svg>
+            """,
+            "random_forest": """
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+                    <path d="M7 3L3 9h3l-2 4h6L8 9h3z
+                             M17 3l-4 6h3l-2 4h6l-2-4h3z
+                             M12 11l-4 6h3l-2 4h6l-2-4h3z"
+                          fill="none" stroke="#72E6A8"
+                          stroke-width="1.5" stroke-linejoin="round"/>
+                </svg>
+            """,
+            "xgboost": """
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+                    <path d="M4 20V14h4v6M10 20V9h4v11M16 20V4h4v16"
+                          fill="none" stroke="#FFBD69"
+                          stroke-width="1.8" stroke-linejoin="round"/>
+                    <path d="M5 10l5-4 4 1 6-5"
+                          fill="none" stroke="#FFBD69"
+                          stroke-width="1.7" stroke-linecap="round"/>
+                </svg>
+            """,
+            "svr": """
+                <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+                    <circle cx="12" cy="12" r="2.3"
+                            fill="#C5A3FF"/>
+                    <circle cx="5" cy="6" r="1.8"
+                            fill="none" stroke="#C5A3FF" stroke-width="1.6"/>
+                    <circle cx="19" cy="6" r="1.8"
+                            fill="none" stroke="#C5A3FF" stroke-width="1.6"/>
+                    <circle cx="5" cy="18" r="1.8"
+                            fill="none" stroke="#C5A3FF" stroke-width="1.6"/>
+                    <circle cx="19" cy="18" r="1.8"
+                            fill="none" stroke="#C5A3FF" stroke-width="1.6"/>
+                    <path d="M7 7.5l3.2 3M17 7.5l-3.2 3
+                             M7 16.5l3.2-3M17 16.5l-3.2-3"
+                          stroke="#C5A3FF" stroke-width="1.5"/>
+                </svg>
+            """,
+        }
 
-        lines = []
+        if key in icons:
+            return icons[key]
 
-        for subset in ("FD001", "FD002", "FD003", "FD004"):
-            identity = model_identities.get(subset)
+        # Future algorithms receive a name-specific fallback icon.
+        initials = "".join(
+            part[0] for part in key.split("_") if part
+        )[:2].upper() or "ML"
 
-            if not isinstance(identity, dict):
-                continue
+        color_index = sum(ord(char) for char in key) % 3
+        colors = ("#55D9FF", "#72E6A8", "#FFBD69")
+        color = colors[color_index]
 
-            model_name = identity.get("name")
+        return f"""
+            <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">
+                <path d="M12 2.5L21 7.5v9L12 21.5 3 16.5v-9z"
+                      fill="none" stroke="{color}" stroke-width="1.6"/>
+                <text x="12" y="15" text-anchor="middle"
+                      font-family="Segoe UI" font-size="8"
+                      font-weight="700" fill="{color}">{initials}</text>
+            </svg>
+        """
 
-            if not model_name:
-                continue
+    def set_available_models(self, subset, selected_model, available_models):
+        """Display validated alternative models in three-row columns."""
+        while self.available_models_grid.count():
+            item = self.available_models_grid.takeAt(0)
+            widget = item.widget()
+            if widget is not None:
+                widget.deleteLater()
 
-            lines.append(f"{subset}: {model_name}")
-
-        tooltip = (
-            "Validated production models:\n"
-            + "\n".join(lines)
-            if lines
-            else "No validated production models available."
+        models = sorted(
+            (available_models or {}).items(),
+            key=lambda item: (str(item[1]).lower(), str(item[0]).lower()),
         )
 
-        for key in ("model",):
-            widget = self.context_values.get(key)
+        self.model_label.setToolTip(
+            f"Selected production model: {selected_model or 'Not selected'}"
+        )
 
-            if widget is not None:
-                widget.setToolTip(tooltip)
+        # Keep this header section visible throughout application use.
+        self.available_models_container.setVisible(True)
 
-            icon = self.context_icons.get(key)
+        if not models:
+            self.available_models_empty_label.show()
+            return
 
-            if icon is not None:
-                icon.setToolTip(tooltip)
-                
+        self.available_models_empty_label.hide()
+        for index, (slug, model_name) in enumerate(models):
+            entry = QWidget(self.available_models_host)
+            entry_layout = QHBoxLayout(entry)
+            entry_layout.setContentsMargins(0, 0, 0, 0)
+            entry_layout.setSpacing(5)
+
+            icon = QLabel(entry)
+            icon.setFixedSize(17, 17)
+            icon.setAlignment(Qt.AlignmentFlag.AlignCenter)
+            icon.setPixmap(
+                self._render_svg(
+                    self._model_algorithm_icon_svg(slug),
+                    17,
+                )
+            )
+
+            name = QLabel(str(model_name), entry)
+            name.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+            name.setStyleSheet("""
+                QLabel {
+                    color: rgba(225, 239, 250, 235);
+                    font-family: "Segoe UI";
+                    font-size: 10px;
+                    font-weight: 650;
+                    background: transparent;
+                    border: none;
+                }
+            """)
+
+            entry.setToolTip(
+                f"Validated alternative model: {model_name} ({slug})"
+            )
+
+            entry_layout.addWidget(icon)
+            entry_layout.addWidget(name)
+            entry_layout.addStretch(1)
+
+            # Two entries per column; the third starts column two.
+            row = index % 2
+            column = index // 2
+            self.available_models_grid.addWidget(
+                entry, row, column
+            )
+
+
     # =====================================================
     # PUBLIC DATASET METHOD
     # =====================================================
@@ -933,6 +1123,7 @@ class HeaderPanel(GlassPanel):
         self.set_selected_engine(None)
         self.set_selected_cycle(None)
         self.set_selected_model(None)
+        self.set_available_models(None, None, {})
 
     # =====================================================
     # CLOCK UPDATE

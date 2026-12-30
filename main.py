@@ -58,6 +58,7 @@ runtime_health_report = {
     "models_by_subset": {},
     "analysis_by_subset": {},
     "model_identities_by_subset": {},
+    "available_models_by_subset": {},
 }
 
 logger = logging.getLogger("AircraftEngineHealthMonitoring")
@@ -653,6 +654,65 @@ def check_dataset_assets():
 # MODEL AND ANALYSIS STARTUP CHECKS
 # ============================================================
 
+def discover_available_models(subset, selected_slug):
+    """Discover and validate alternative models for one FD subset."""
+
+    import joblib
+
+    available = {}
+
+    for model_directory in model_dir.iterdir():
+        if not model_directory.is_dir():
+            continue
+
+        for artifact in model_directory.glob(
+            f"{subset}_*.joblib"
+        ):
+            algorithm_slug = artifact.stem[len(subset) + 1:]
+
+            if not algorithm_slug or algorithm_slug == selected_slug:
+                continue
+
+            try:
+                if is_git_lfs_pointer(artifact):
+                    raise ValueError("Git LFS pointer artifact.")
+
+                if artifact.stat().st_size == 0:
+                    raise ValueError("Empty model artifact.")
+
+                predictor = joblib.load(artifact)
+
+                validate_predictor(predictor, subset)
+
+                identity = predictor.get_model_identity()
+
+                if identity["slug"] != algorithm_slug:
+                    raise ValueError(
+                        "Filename and embedded model identity mismatch."
+                    )
+
+                if model_directory.name != algorithm_slug:
+                    raise ValueError(
+                        "Model directory and artifact identity mismatch."
+                    )
+
+                available[algorithm_slug] = identity["name"]
+
+                logger.info(
+                    "Alternative model validated: %s | %s",
+                    subset,
+                    identity["name"],
+                )
+
+            except Exception as exc:
+                logger.warning(
+                    "Alternative model unavailable: %s | %s",
+                    artifact.name,
+                    exc,
+                )
+
+    return available
+
 def check_model_assets(dataset_results):
     """
     Validate model loading independently from dataset health.
@@ -666,7 +726,8 @@ def check_model_assets(dataset_results):
     model_identities = {}
     model_results = {}
     analysis_results = {}
-
+    available_models = {}
+    
     for subset in subsets:
         try:
             predictor = load_predictor(subset)
@@ -680,6 +741,11 @@ def check_model_assets(dataset_results):
             logger.info(
                 "%s model validation passed.",
                 subset,
+            )
+
+            available_models[subset] = discover_available_models(
+                subset,
+                identity.get("slug"),
             )
 
         except Exception as exc:
@@ -748,7 +814,12 @@ def check_model_assets(dataset_results):
                 str(exc),
             )
 
-    return model_results, analysis_results, model_identities
+    return (
+        model_results,
+        analysis_results,
+        model_identities,
+        available_models,
+    )
 
 # ============================================================
 # RUNTIME HEALTH INITIALIZATION
@@ -765,9 +836,12 @@ def initialize_runtime():
 
     dataset_results = check_dataset_assets()
 
-    model_results, analysis_results, model_identities = check_model_assets(
-        dataset_results
-    )
+    (
+        model_results,
+        analysis_results,
+        model_identities,
+        available_models,
+    ) = check_model_assets(dataset_results)
 
     datasets_ok = (
         bool(dataset_results)
@@ -843,6 +917,7 @@ def initialize_runtime():
         "datasets_by_subset": dict(dataset_results),
         "models_by_subset": dict(model_results),
         "model_identities_by_subset": dict(model_identities),
+        "available_models_by_subset": dict(available_models),
         "analysis_by_subset": dict(analysis_results),
     }
 
