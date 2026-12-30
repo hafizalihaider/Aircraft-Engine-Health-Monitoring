@@ -1861,6 +1861,17 @@ class SensorCategoryIcon(QWidget):
             p.drawArc(3, 4, 19, 19, 0, 180 * 16)
             p.drawLine(12, 14, 19, 7)
             p.drawLine(4, 16, 21, 16)
+        elif self.category == "settings":
+            p.drawEllipse(5, 5, 14, 14)
+            p.drawEllipse(10, 10, 4, 4)
+            p.drawLine(12, 1, 12, 5)
+            p.drawLine(12, 19, 12, 23)
+            p.drawLine(1, 12, 5, 12)
+            p.drawLine(19, 12, 23, 12)
+            p.drawLine(4, 4, 7, 7)
+            p.drawLine(17, 17, 20, 20)
+            p.drawLine(4, 20, 7, 17)
+            p.drawLine(17, 7, 20, 4)
         else:
             p.drawArc(3, 4, 19, 19, 0, 180 * 16)
             p.drawLine(12, 14, 20, 7)
@@ -2012,6 +2023,7 @@ class SensorValuesPanel(GlassPanel):
             )
         )
 
+        # First row: Temperature and Pressure (unchanged).
         top = QHBoxLayout()
         top.setSpacing(8)
 
@@ -2026,12 +2038,21 @@ class SensorValuesPanel(GlassPanel):
         top.addWidget(self.pressure_panel, 1)
         layout.addLayout(top, 1)
 
+        # Second row: Speed and Operational Settings.
+        bottom = QHBoxLayout()
+        bottom.setSpacing(8)
+
         self.speed_panel = self._create_group_panel(
             "SPEED", self.SENSOR_GROUPS["SPEED"]
         )
-        layout.addWidget(self.speed_panel, 1)
+        self.operating_settings_panel = self._create_settings_panel()
 
-        self.setMinimumHeight(280)
+        bottom.addWidget(self.speed_panel, 1)
+        bottom.addWidget(self.operating_settings_panel, 1)
+
+        layout.addLayout(bottom, 1)
+
+        self.setMinimumHeight(330)
 
     def _create_group_panel(self, title, config):
         panel = QWidget()
@@ -2116,7 +2137,84 @@ class SensorValuesPanel(GlassPanel):
         layout.addStretch()
         return panel
 
-    def set_values(self, sensor_values, history=None):
+    def _create_settings_panel(self):
+        panel = QWidget()
+        panel.setObjectName("sensorGroupPanel")
+        panel.setStyleSheet(
+            "QWidget#sensorGroupPanel{"
+            "background:rgba(255,255,255,5);"
+            "border:1px solid rgba(150,195,225,55);"
+            "border-radius:9px;"
+            "}"
+        )
+
+        layout = QVBoxLayout(panel)
+        layout.setContentsMargins(9, 7, 9, 7)
+        layout.setSpacing(5)
+
+        heading = QHBoxLayout()
+        icon = SensorCategoryIcon("settings")
+
+        label = QLabel("OPERATIONAL SETTINGS")
+        label.setStyleSheet(
+            "color:#E8F4FC;"
+            "font-size:10px;"
+            "font-weight:900;"
+            "background:transparent;"
+            "border:0;"
+        )
+
+        heading.addWidget(icon)
+        heading.addWidget(label)
+        heading.addStretch()
+        layout.addLayout(heading)
+
+        grid = QGridLayout()
+        grid.setContentsMargins(2, 2, 2, 2)
+        grid.setHorizontalSpacing(8)
+        grid.setVerticalSpacing(12)
+
+        self.operating_setting_labels = {}
+
+        for index, key in enumerate(
+            ("setting_1", "setting_2", "setting_3")
+        ):
+            cell = QWidget()
+            cell.setStyleSheet("background:transparent;border:0;")
+
+            row = QHBoxLayout(cell)
+            row.setContentsMargins(1, 1, 1, 1)
+            row.setSpacing(4)
+
+            name = QLabel(key.upper())
+            name.setStyleSheet(
+                "color:#D9E8F2;"
+                "font-size:10px;"
+                "font-weight:900;"
+                "background:transparent;"
+            )
+
+            value = AnimatedSensorValueLabel("--")
+            value.setStyleSheet(
+                "color:white;"
+                "font-size:12px;"
+                "font-weight:900;"
+                "background:transparent;"
+            )
+
+            row.addWidget(name)
+            row.addStretch()
+            row.addWidget(value)
+
+            grid.addWidget(cell, index // 2, index % 2)
+            self.operating_setting_labels[key] = value
+
+        layout.addLayout(grid)
+        layout.addStretch()
+
+        return panel
+    
+    def set_values(self, sensor_values, history=None, operating_settings=None):
         sensor_values = sensor_values or {}
         history = history or []
 
@@ -2132,6 +2230,14 @@ class SensorValuesPanel(GlassPanel):
                 label.set_animated_value(None)
 
 
+        operating_settings = operating_settings or {}
+
+        for key, label in self.operating_setting_labels.items():
+            try:
+                value = float(operating_settings[key])
+                label.set_animated_value(value)
+            except (KeyError, TypeError, ValueError):
+                label.set_animated_value(None)
 
 class PythonConsolePanel(GlassPanel):
     """Read-only, color-coded runtime console."""
@@ -2342,26 +2448,26 @@ class DashboardPanel(QWidget):
         self.engine_view = Engine3DPanel()
         layout.addWidget(self.engine_view, 1)
 
-    def set_result(self, result):
-        """Display the prediction and log its model identity."""
+    def set_result(self, result, log=True):
+        """Display the prediction and optionally log its identity."""
 
         self.engine_view.set_analysis_result(result)
 
-        model_name = result.get(
-            "model_name",
-            "MODEL UNAVAILABLE",
-        )
+        if log:
+            model_name = result.get(
+                "model_name",
+                "MODEL UNAVAILABLE",
+            )
 
-        self.log_message(
-            f"Analysis complete: "
-            f"{result.get('subset')} / "
-            f"Engine {result.get('unit_id')} / "
-            f"Cycle {result.get('cycle')} / "
-            f"Model: {model_name} / "
-            f"Predicted RUL "
-            f"{float(result.get('predicted_rul', 0)):.2f}"
-        )
-
+            self.log_message(
+                f"Analysis complete: "
+                f"{result.get('subset')} / "
+                f"Engine {result.get('unit_id')} / "
+                f"Cycle {result.get('cycle')} / "
+                f"Model: {model_name} / "
+                f"Predicted RUL "
+                f"{float(result.get('predicted_rul', 0)):.2f}"
+            )
     def clear(self):
         """Hide the digital twin when the current analysis is cleared."""
         self.engine_view.clear_analysis()
@@ -2372,3 +2478,10 @@ class DashboardPanel(QWidget):
 
     def log_message(self, message, level="INFO"):
         self.message_logged.emit(str(message), str(level))
+
+
+
+
+
+
+

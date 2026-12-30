@@ -329,6 +329,10 @@ class MainWindow(QMainWindow):
         self.model_identities = self.runtime_health.get(
             "model_identities_by_subset", {}
         )
+
+        self.header.set_available_models(
+            self.model_identities
+        )
         self.startup_issues = (
             issues if isinstance(issues, list) else []
         )
@@ -420,7 +424,6 @@ class MainWindow(QMainWindow):
     # SYSTEM CONTROL POLICY
     # =========================================================
 
-
     def _apply_system_control_policy(
         self,
         checking=False,
@@ -428,9 +431,8 @@ class MainWindow(QMainWindow):
         """
         Centralized availability policy for application controls.
 
-        History and Refresh remain independently accessible.
-        Analysis-dependent panels remain disabled until a valid
-        engine prediction is available.
+        Keep panel headings visually active while restricting
+        interactions through each panel's own availability logic.
         """
 
         dataset_ready = (
@@ -459,24 +461,19 @@ class MainWindow(QMainWindow):
             and self.current_result is not None
         )
 
-        # Engine lifecycle and cycle selection require
-        # a successfully generated prediction.
-        self.engine_cycle_panel.setEnabled(
+        # Engine Lifecycle is display-only.
+        # Keep its heading and icon visually enabled.
+
+        # Rotary Cycle Selector manages interaction internally
+        # through its _has_dataset state and action-button states.
+
+        # Restrict trend interactions without disabling its
+        # parent panel or heading icon.
+        self.trend_panel.set_interaction_enabled(
             analysis_available
         )
 
-        self.rotary_cycle_panel.setEnabled(
-            analysis_available
-        )
-
-        # Sensor Trend Analysis must not be interactive
-        # until an analysis provides usable sensor history.
-        self.trend_panel.setEnabled(
-            analysis_available
-        )
-
-        # History remains accessible independently of engine
-        # selection, provided its subsystem is operational.
+        # History remains independently accessible.
         self.history_panel.setEnabled(
             not checking and history_ready
         )
@@ -1070,7 +1067,7 @@ class MainWindow(QMainWindow):
             )
         )
 
-    def _apply_result(self, result):
+    def _apply_result(self, result, log=True):
         self.current_result = result
 
         self.header.set_selected_dataset(
@@ -1087,11 +1084,12 @@ class MainWindow(QMainWindow):
             [],
         )
 
-        self.dashboard.set_result(result)
+        self.dashboard.set_result(result, log=log)
 
         self.sensor_values_panel.set_values(
             result.get("sensor_values", {}),
             history,
+            result.get("operating_settings", {}),
         )
 
         self.trend_panel.set_history(history)
@@ -1274,7 +1272,7 @@ class MainWindow(QMainWindow):
             # This is now the last successfully saved prediction.
             self.applied_result = result
 
-            self._apply_result(result)
+            self._apply_result(result, log=True)
 
             # Initial analysis is already committed.
             # No pending cycle change exists yet.
@@ -1315,10 +1313,7 @@ class MainWindow(QMainWindow):
     # =========================================================
 
     def change_engine_cycle(self, cycle):
-        """
-        Store the selected cycle without calculating a prediction,
-        changing dashboard data, or writing to prediction history.
-        """
+        """Register a pending cycle without applying any changes."""
 
         if (
             self.analysis_state != "ready"
@@ -1330,40 +1325,25 @@ class MainWindow(QMainWindow):
 
         try:
             selected_cycle = int(cycle)
-            applied_cycle = int(
-                self.applied_result["cycle"]
-            )
+            applied_cycle = int(self.applied_result["cycle"])
 
-            self.pending_cycle = (
-                selected_cycle
-                if selected_cycle != applied_cycle
-                else None
-            )
+            if selected_cycle == applied_cycle:
+                self.pending_cycle = None
+                self.rotary_cycle_panel.set_action_buttons_enabled(
+                    False, False
+                )
+                return
 
-            has_pending_change = (
-                self.pending_cycle is not None
-            )
+            self.pending_cycle = selected_cycle
 
             self.rotary_cycle_panel.set_action_buttons_enabled(
-                has_pending_change,
-                has_pending_change,
+                True, True
             )
 
+        except (TypeError, ValueError, KeyError, RuntimeError) as error:
             self.dashboard.log_message(
-                f"Cycle {selected_cycle} selected for "
-                f"engine {self.current_unit_id}. "
-                "Prediction display remains unchanged."
+                f"Cycle selection failed: {error}"
             )
-
-        except (TypeError, ValueError, KeyError) as error:
-            self.dashboard.log_message(
-                f"Invalid cycle selection: {error}",
-                "ERROR",
-            )
-
-    # =========================================================
-    # APPLY SELECTED ENGINE CYCLE
-    # =========================================================
     def apply_engine_cycle(self, cycle):
         """
         Calculate and save the pending cycle.
@@ -1403,7 +1383,7 @@ class MainWindow(QMainWindow):
             self.applied_result = result
             self.pending_cycle = None
 
-            self._apply_result(result)
+            self._apply_result(result, log=False)
 
             self.rotary_cycle_panel.set_action_buttons_enabled(
                 False,
@@ -1434,19 +1414,15 @@ class MainWindow(QMainWindow):
     # =========================================================
 
     def cancel_engine_cycle(self):
-        """
-        Discard the pending cycle and restore the last
-        successfully applied cycle without recalculating anything.
-        """
+        """Discard preview and restore the last applied prediction."""
 
         if self.applied_result is None:
             return
 
-        applied_cycle = int(
-            self.applied_result["cycle"]
-        )
+        applied_cycle = int(self.applied_result["cycle"])
 
         self.pending_cycle = None
+        self._apply_result(self.applied_result, log=False)
 
         self.rotary_cycle_panel.set_cycle(
             applied_cycle,
@@ -1457,11 +1433,6 @@ class MainWindow(QMainWindow):
         self.rotary_cycle_panel.set_action_buttons_enabled(
             False,
             False,
-        )
-
-        self.dashboard.log_message(
-            f"Cycle selection cancelled. "
-            f"Restored cycle {applied_cycle}."
         )
 
     # =========================================================
@@ -1695,6 +1666,12 @@ class MainWindow(QMainWindow):
         self._refresh_pending = False
 
         super().closeEvent(event)
+
+
+
+
+
+
 
 
 

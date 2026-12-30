@@ -857,6 +857,45 @@ class HeaderPanel(GlassPanel):
         animation.stop()
         animation.start()
 
+    def set_available_models(self, model_identities):
+        """Display validated production models in the MODEL tooltip."""
+
+        if not isinstance(model_identities, dict):
+            model_identities = {}
+
+        lines = []
+
+        for subset in ("FD001", "FD002", "FD003", "FD004"):
+            identity = model_identities.get(subset)
+
+            if not isinstance(identity, dict):
+                continue
+
+            model_name = identity.get("name")
+
+            if not model_name:
+                continue
+
+            lines.append(f"{subset}: {model_name}")
+
+        tooltip = (
+            "Validated production models:\n"
+            + "\n".join(lines)
+            if lines
+            else "No validated production models available."
+        )
+
+        for key in ("model",):
+            widget = self.context_values.get(key)
+
+            if widget is not None:
+                widget.setToolTip(tooltip)
+
+            icon = self.context_icons.get(key)
+
+            if icon is not None:
+                icon.setToolTip(tooltip)
+                
     # =====================================================
     # PUBLIC DATASET METHOD
     # =====================================================
