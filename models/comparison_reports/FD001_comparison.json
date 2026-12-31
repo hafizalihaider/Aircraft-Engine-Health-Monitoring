@@ -150,19 +150,21 @@
         ],
         "engine_overlap": []
     },
-    "selected_model": "SVR",
-    "selected_slug": "svr",
-    "selected_best_params": {
+    "experimental_winner": "SVR",
+    "experimental_winner_slug": "svr",
+    "experimental_winner_best_params": {
         "regressor__C": 50.0,
         "regressor__epsilon": 0.5,
         "regressor__gamma": "scale"
     },
-    "selected_best_cv_mae": 11.972407620000027,
+    "experimental_winner_best_cv_mae": 11.972407620000027,
     "candidate_count": 4,
     "candidates": [
         {
             "model_name": "Linear Regression",
             "model_slug": "linear_regression",
+            "artifact_path": "linear_regression\\FD001_linear_regression.joblib",
+            "artifact_sha256": "903af86e17476385a8a5f139f57568d86fbdc5804d541444b6de251021d9b1ee",
             "macro_mae": 14.930888116535424,
             "macro_rmse": 17.49546088392396,
             "pooled_mae": 14.476832607607562,
@@ -177,6 +179,8 @@
         {
             "model_name": "Random Forest",
             "model_slug": "random_forest",
+            "artifact_path": "random_forest\\FD001_random_forest.joblib",
+            "artifact_sha256": "d5449c1648a3db2b5181995e60eb1ecd9784132b992fa640275dee0943e73ce8",
             "macro_mae": 10.924856427929502,
             "macro_rmse": 14.912006508810236,
             "pooled_mae": 10.811158103563786,
@@ -193,6 +197,8 @@
         {
             "model_name": "SVR",
             "model_slug": "svr",
+            "artifact_path": "svr\\FD001_svr.joblib",
+            "artifact_sha256": "4dab5a6d939c4f9953207003941e04f0739f916b0771db086df421bc3bd51961",
             "macro_mae": 10.353080924502256,
             "macro_rmse": 14.094118111453032,
             "pooled_mae": 10.01792302027581,
@@ -209,6 +215,8 @@
         {
             "model_name": "XGBoost",
             "model_slug": "xgboost",
+            "artifact_path": "xgboost\\FD001_xgboost.joblib",
+            "artifact_sha256": "2f4e42bd58309ebfe337a0f9af628567bb885530e6d85332bfe2513b1afa691d",
             "macro_mae": 10.86090638071664,
             "macro_rmse": 14.675618843709831,
             "pooled_mae": 10.702160730687055,

@@ -4,11 +4,22 @@ from numbers import Real
 
 class EngineSensor(ABC):
     def __init__(self, sensor_id, measurements):
-        if not isinstance(sensor_id, int) or isinstance(sensor_id, bool) or sensor_id <= 0:
-            raise ValueError("Sensor ID must be a positive integer")
+        if isinstance(sensor_id, bool) or not isinstance(sensor_id, int):
+            raise TypeError("Sensor ID must be an integer.")
 
-        if not isinstance(measurements, Real) or not math.isfinite(measurements):
-            raise ValueError("Measurement must be a finite number")
+        if sensor_id <= 0:
+            raise ValueError("Sensor ID must be positive.")
+
+        if isinstance(measurements, bool) or not isinstance(measurements, Real):
+            raise TypeError("Measurement must be a real number.")
+
+        try:
+            finite_measurement = math.isfinite(measurements)
+        except OverflowError:
+            finite_measurement = False
+
+        if not finite_measurement:
+            raise ValueError("Measurement must be finite.")
 
         self._sensor_id = sensor_id
         self._measurements = measurements

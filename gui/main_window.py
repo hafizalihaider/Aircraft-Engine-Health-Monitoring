@@ -16,8 +16,8 @@ from gui.workspace_panels import (
     EngineSelectionPanel,
     show_glass_notification,
 )
-from src.error_handler import get_error_handler
 from gui.prediction_history_panel import PredictionHistoryPanel
+from src.error_handler import get_error_handler
 from gui.dashboard_panels import (
     DashboardPanel,
     SensorValuesPanel,
@@ -34,7 +34,6 @@ from main import (
     delete_all_prediction_records,
     drain_startup_issues,
 )
-from src.error_handler import install_global_exception_handlers
 
 # =============================================================
 # BACKGROUND STARTUP / REFRESH WORKER
@@ -121,6 +120,8 @@ class StartupHealthWorker(QThread):
                 "online": False,
                 "datasets_by_subset": {},
                 "models_by_subset": {},
+                "model_identities_by_subset": {},
+                "available_models_by_subset": {},
                 "analysis_by_subset": {},
             }
 
@@ -322,6 +323,10 @@ class MainWindow(QMainWindow):
     ):
         """Apply actual background-check results to the GUI."""
 
+        # Ignore signals from a worker that has been superseded.
+        if self.sender() is not self._startup_worker:
+            return
+
         self.runtime_health = (
             report if isinstance(report, dict) else {}
         )
@@ -405,6 +410,10 @@ class MainWindow(QMainWindow):
     def _on_startup_worker_finished(self):
         """Release the finished worker and process pending actions."""
 
+        # Ignore signals from a worker that has been superseded.
+        if self.sender() is not self._startup_worker:
+            return
+
         self._startup_worker = None
 
         if self._closing:
@@ -463,8 +472,20 @@ class MainWindow(QMainWindow):
         # Engine Lifecycle is display-only.
         # Keep its heading and icon visually enabled.
 
-        # Rotary Cycle Selector manages interaction internally
-        # through its _has_dataset state and action-button states.
+        # Rotary actions require all subsystems and a valid pending cycle.
+        cycle_actions_available = (
+            not checking
+            and dataset_ready
+            and analysis_ready
+            and history_ready
+            and self.applied_result is not None
+            and self.pending_cycle is not None
+        )
+
+        self.rotary_cycle_panel.set_action_buttons_enabled(
+            cycle_actions_available,
+            cycle_actions_available,
+        )
 
         # Restrict trend interactions without disabling its
         # parent panel or heading icon.
@@ -641,54 +662,6 @@ class MainWindow(QMainWindow):
                 "error",
             )
 
-    # =========================================================
-    # COMPONENT STATUS HELPERS
-    # =========================================================
-
-    def _set_component_health(
-        self,
-        component,
-        state,
-        detail=None,
-    ):
-        """
-        Update a global subsystem indicator.
-
-        This method is intentionally restricted to startup/refresh
-        state transitions. Ordinary user operations must not call it.
-        """
-
-        state = str(state).lower()
-
-        if component == "dataset":
-            self.dataset_state = state
-
-        elif component == "analysis":
-            self.analysis_state = state
-
-        elif component == "history":
-            self.history_state = state
-
-        else:
-            raise ValueError(
-                f"Unknown health component: {component}"
-            )
-
-        self.header.set_component_status(
-            component,
-            state,
-            detail,
-        )
-
-        self._apply_system_control_policy(
-            checking=(
-                self.dataset_state == "checking"
-                or self.analysis_state == "checking"
-                or self.history_state == "checking"
-            )
-        )
-
-    # =========================================================
     # NOTIFICATIONS
     # =========================================================
 
@@ -709,43 +682,6 @@ class MainWindow(QMainWindow):
     # APPLICATION ROOT AND SHARED BACKGROUND
     # =========================================================
 
-
-    def diagnose_widget_tree(self):
-        print("\n========== WIDGET TREE DIAGNOSTIC ==========")
-
-        widgets = [
-            self.background_widget,
-            self.application_stack,
-            self.dashboard_page,
-            self.header,
-            self.dashboard,
-            self.history_panel,
-        ]
-
-        for widget in widgets:
-            print(
-                f"{type(widget).__name__}: "
-                f"id={id(widget)}, "
-                f"geometry={widget.geometry()}, "
-                f"visible={widget.isVisible()}, "
-                f"parent={type(widget.parentWidget()).__name__ if widget.parentWidget() else None}"
-            )
-
-        print("============================================\n")
-
-    def diagnose_all_widgets(self):
-        print("\n========== COMPLETE WIDGET TREE ==========")
-
-        for widget in self.background_widget.findChildren(QWidget):
-            print(
-                f"{type(widget).__name__:<30} "
-                f"ID={id(widget)} "
-                f"Geometry={widget.geometry()} "
-                f"Visible={widget.isVisible()} "
-                f"ObjectName={widget.objectName()}"
-            )
-
-        print("==========================================")
 
     def _build_application(self):
         self.background_widget = BackgroundWidget()
@@ -797,8 +733,6 @@ class MainWindow(QMainWindow):
             self.history_panel
         )
 
-        QTimer.singleShot(1000, self.diagnose_widget_tree)
-        QTimer.singleShot(1500, self.diagnose_all_widgets)
 
     # =========================================================
     # DASHBOARD PAGE
@@ -1160,7 +1094,6 @@ class MainWindow(QMainWindow):
             ).get("name")
             self.header.set_selected_model(selected_model)
             self.header.set_available_models(
-                subset,
                 selected_model,
                 self.available_models_by_subset.get(subset, {}),
             )
@@ -1321,11 +1254,17 @@ class MainWindow(QMainWindow):
         """Register a pending cycle without applying any changes."""
 
         if (
-            self.analysis_state != "ready"
+            self.dataset_state != "ready"
+            or self.analysis_state != "ready"
+            or self.history_state != "ready"
             or self.current_unit_id is None
             or self.applied_result is None
             or not self.current_subset
         ):
+            self.pending_cycle = None
+            self.rotary_cycle_panel.set_action_buttons_enabled(
+                False, False
+            )
             return
 
         try:
@@ -1356,11 +1295,18 @@ class MainWindow(QMainWindow):
         """
 
         if (
-            self.current_unit_id is None
+            self.dataset_state != "ready"
+            or self.analysis_state != "ready"
+            or self.history_state != "ready"
+            or self.current_unit_id is None
             or not self.current_subset
             or self.applied_result is None
             or self.pending_cycle is None
         ):
+            self.pending_cycle = None
+            self.rotary_cycle_panel.set_action_buttons_enabled(
+                False, False
+            )
             return
 
         try:
@@ -1440,21 +1386,6 @@ class MainWindow(QMainWindow):
             False,
         )
 
-    # =========================================================
-    # LEGACY RESET HANDLER
-    # =========================================================
-
-    def reset_selection(self):
-        """
-        Compatibility handler.
-
-        Reset now means refresh system health. It no longer clears
-        the current selection or prediction history.
-        """
-
-        self.refresh_system()
-
-    # =========================================================
     # PAGE NAVIGATION
     # =========================================================
 

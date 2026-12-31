@@ -374,7 +374,8 @@ def discover_selected_model(subset):
             f"No selected model found for {subset}. "
             f"Expected a file such as "
             f"{subset}_random_forest.joblib. "
-            "Run train_model.py and compare_model.py first."
+            "Restore the approved production model artifact for this dataset. " 
+            "Experimental comparison does not create production selections."
         )
 
     if len(matches) > 1:
@@ -384,8 +385,8 @@ def discover_selected_model(subset):
 
         raise RuntimeError(
             f"Multiple selected models found for {subset}: "
-            f"{filenames}. Run compare_model.py to regenerate "
-            "the selection."
+            f"{filenames}. Verify the approved production mapping and "
+            "remove unintended duplicate artifacts."
         )
 
     selected_path = matches[0].resolve()
@@ -535,13 +536,13 @@ def _load_selected_predictor(subset):
 
 
 def _recover_selected_model(subset):
-    """Re-run candidate comparison and selection for one dataset."""
+    """Run experimental candidate comparison without changing production selection."""
 
     from compare_model import compare_subset
     from train_model import discover_datasets, discover_models
 
     logger.warning(
-        "Attempting automatic model-selection recovery for %s.",
+        "Running explicit experimental model comparison for %s.",
         subset,
     )
 
@@ -550,7 +551,7 @@ def _recover_selected_model(subset):
 
     if subset not in datasets:
         raise FileNotFoundError(
-            f"Training dataset unavailable for recovery: {subset}"
+            f"Training dataset unavailable for experimental comparison: {subset}"
         )
 
     if not registry:
@@ -565,7 +566,7 @@ def _recover_selected_model(subset):
     )
 
     logger.info(
-        "Recovery selection completed for %s: %s",
+        "Experimental comparison completed for %s: %s",
         subset,
         result["model_name"],
     )

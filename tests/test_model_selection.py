@@ -1,4 +1,14 @@
+import sys
+from pathlib import Path
+
+import sys
+from pathlib import Path
+
 import pytest
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 import compare_model
 import main
@@ -108,3 +118,6 @@ def test_load_predictor_does_not_retry_after_failure(monkeypatch):
         main.load_predictor("FD001")
 
     assert attempts["count"] == 1
+
+if __name__ == "__main__":
+    raise SystemExit(pytest.main([__file__, "-v"]))

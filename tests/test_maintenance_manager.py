@@ -1,6 +1,12 @@
 
 import math
+import sys
 import unittest
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
 from src.maintenance_manager import MaintenanceManager
 
@@ -152,6 +158,11 @@ class TestMaintenanceManager(unittest.TestCase):
                     result["status"],
                     expected_status,
                 )
+
+
+    def test_oversized_integer_raises_value_error(self):
+        with self.assertRaises(ValueError):
+            self.manager.get_recommendation(10**400)
 
 
 if __name__ == "__main__":

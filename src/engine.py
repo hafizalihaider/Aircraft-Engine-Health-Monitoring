@@ -1,5 +1,6 @@
 
 from src.engine_cycle import EngineCycle
+from src.engine_sensor import EngineSensor
 
 class Engine:
     def __init__(self, unit_id):
@@ -26,8 +27,11 @@ class Engine:
         return tuple(self._cycles)
 
     def add_sensor(self, sensor):
-        if sensor is None:
-            raise ValueError("Sensor cannot be None.")
+        if not isinstance(sensor, EngineSensor):
+            raise TypeError("Only EngineSensor objects can be added.")
+
+        if any(existing.sensor_id == sensor.sensor_id for existing in self._sensors):
+            raise ValueError("Duplicate sensor ID.")
 
         self._sensors.append(sensor)
 
@@ -47,6 +51,12 @@ class Engine:
         self._cycles.append(cycle)
 
     def get_sensor(self, sensor_type):
+        if (
+            not isinstance(sensor_type, type)
+            or not issubclass(sensor_type, EngineSensor)
+        ):
+            raise TypeError("Sensor type must be an EngineSensor subclass.")
+
         for sensor in self._sensors:
             if isinstance(sensor, sensor_type):
                 return sensor
@@ -54,6 +64,12 @@ class Engine:
         return None
 
     def get_cycle(self, cycle_number):
+        if isinstance(cycle_number, bool) or not isinstance(cycle_number, int):
+            raise TypeError("Cycle number must be an integer.")
+
+        if cycle_number <= 0:
+            raise ValueError("Cycle number must be positive.")
+
         for cycle in self._cycles:
             if cycle.cycle_number == cycle_number:
                 return cycle

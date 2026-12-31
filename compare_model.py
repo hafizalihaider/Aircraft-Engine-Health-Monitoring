@@ -1,9 +1,9 @@
 """
 Compare tuned candidate models and select one model per CMAPSS subset.
 
-Candidates are evaluated on a deterministic engine-disjoint validation set.
-The winning candidate's tuned hyperparameters are then used to refit that
-algorithm on the complete training subset.
+Existing tuned candidates are evaluated on a deterministic engine-disjoint
+validation set. The experimental winner is reported without modifying any
+candidate or production model artifact.
 
 Run:
     python compare_model.py
@@ -11,7 +11,6 @@ Run:
 
 import hashlib
 import json
-import re
 import time
 from pathlib import Path
 
@@ -39,7 +38,6 @@ from train_model import (
     discover_models,
     get_candidate_path,
     model_slug,
-    save_predictor,
 )
 
 
@@ -51,10 +49,6 @@ COLUMNS = (
     ["unit_id", "cycle"]
     + [f"setting_{i}" for i in range(1, 4)]
     + [f"sensor_{i}" for i in range(1, 22)]
-)
-
-SELECTED_FILENAME_PATTERN = re.compile(
-    r"^(FD00[1-4])_([a-z0-9_]+)\.joblib$"
 )
 
 
@@ -277,8 +271,10 @@ def load_candidate_model(path):
     best_cv_mae = tuning.get("best_cv_mae")
 
     if (
-        not isinstance(best_cv_mae, (int, float))
+        isinstance(best_cv_mae, bool)
+        or not isinstance(best_cv_mae, (int, float))
         or not np.isfinite(best_cv_mae)
+        or best_cv_mae < 0
     ):
         raise ValueError(
             f"Candidate has invalid CV score metadata: {path}"
@@ -287,8 +283,9 @@ def load_candidate_model(path):
     cv_folds = tuning.get("cv_folds")
 
     if (
-        not isinstance(cv_folds, int)
-        or cv_folds < 2
+        isinstance(cv_folds, bool)
+        or not isinstance(cv_folds, int)
+        or not 2 <= cv_folds <= 3
     ):
         raise ValueError(
             f"Candidate has invalid CV fold metadata: {path}"
@@ -302,6 +299,11 @@ def load_candidate_model(path):
     if tuning.get("cv") != "GroupKFold":
         raise ValueError(
             f"Candidate was not tuned using GroupKFold: {path}"
+        )
+
+    if tuning.get("scoring") != "negative_mean_absolute_error":
+        raise ValueError(
+            f"Candidate has an unsupported tuning scoring method: {path}"
         )
 
     return predictor
@@ -465,189 +467,6 @@ def select_best_model(results):
 # SELECTED MODEL PATH
 # ============================================================
 
-def get_selected_model_path(subset, algorithm_slug):
-    """Return the root-level selected model path."""
-
-    return MODEL_DIR / (
-        f"{subset}_{algorithm_slug}.joblib"
-    )
-
-
-# ============================================================
-# REMOVE OBSOLETE SELECTED MODELS
-# ============================================================
-
-def remove_obsolete_selections(subset, selected_path):
-    """
-    Remove other selected artifacts for this subset.
-
-    Called only after the newly selected artifact has been
-    saved and successfully reloaded.
-    """
-
-    for path in MODEL_DIR.glob(
-        f"{subset}_*.joblib"
-    ):
-
-        if path == selected_path:
-            continue
-
-        if SELECTED_FILENAME_PATTERN.fullmatch(
-            path.name
-        ):
-            path.unlink()
-
-            print(
-                f"[REMOVED OBSOLETE SELECTION] {path.name}"
-            )
-
-
-# ============================================================
-# REFIT AND SAVE SELECTED MODEL
-# ============================================================
-
-def train_and_save_selected_model(
-    model_name,
-    subset,
-    dataframe,
-    best_params,
-    best_cv_mae,
-    cv_folds,
-):
-    """
-    Refit the winning algorithm with its tuned parameters
-    on the complete training subset.
-    """
-
-    registry = discover_models()
-
-    if model_name not in registry:
-        raise KeyError(
-            f"Selected algorithm is no longer registered: {model_name}"
-        )
-
-    if not isinstance(best_params, dict):
-        raise TypeError(
-            "Winning candidate's best_params must be a dictionary."
-        )
-
-    if (
-        not isinstance(best_cv_mae, (int, float))
-        or not np.isfinite(best_cv_mae)
-    ):
-        raise ValueError(
-            "Winning candidate's CV MAE is invalid."
-        )
-
-    if (
-        not isinstance(cv_folds, int)
-        or cv_folds < 2
-    ):
-        raise ValueError(
-            "Winning candidate's CV fold count is invalid."
-        )
-
-    # Create a fresh estimator from the registered factory.
-    estimator = registry[model_name]()
-
-    # Apply the exact hyperparameters selected during tuning.
-    try:
-        estimator.set_params(
-            **best_params
-        )
-
-    except (TypeError, ValueError) as exc:
-        raise ValueError(
-            f"Could not apply tuned parameters for {model_name}: "
-            f"{best_params}"
-        ) from exc
-
-    X = dataframe[FEATURE_COLUMNS]
-    y = dataframe["RUL"]
-
-    predictor = RULPredictor(
-        estimator
-    )
-
-    predictor.set_model_identity(
-        model_name
-    )
-
-    # Refit on every available training engine and row.
-    predictor.train(
-        X,
-        y,
-    )
-
-    predictor._tuning_metadata = {
-        "method": "GridSearchCV",
-        "cv": "GroupKFold",
-        "cv_folds": int(cv_folds),
-        "scoring": "negative_mean_absolute_error",
-        "best_cv_mae": float(best_cv_mae),
-        "best_params": best_params,
-        "refit_training_rows": int(len(X)),
-        "refit_training_engines": int(
-            dataframe["unit_id"].nunique()
-        ),
-        "refit_scope": "complete_training_subset",
-    }
-
-    algorithm_slug = model_slug(
-        model_name
-    )
-
-    selected_path = get_selected_model_path(
-        subset,
-        algorithm_slug,
-    )
-
-    save_predictor(
-        predictor,
-        selected_path,
-    )
-
-    # Reload and validate the newly saved artifact.
-    reloaded = load_candidate_model(
-        selected_path
-    )
-
-    # Confirm that the selected artifact retained the exact parameters.
-    saved_params = reloaded._tuning_metadata["best_params"]
-
-    if saved_params != best_params:
-        raise RuntimeError(
-            "Selected artifact does not contain the winning "
-            "candidate's tuned parameters."
-        )
-
-    # Confirm that the artifact can produce valid predictions.
-    sample_predictions = np.asarray(
-        reloaded.predict(
-            X.iloc[:2]
-        ),
-        dtype=float,
-    ).reshape(-1)
-
-    if len(sample_predictions) != min(2, len(X)):
-        raise ValueError(
-            "Selected model failed its post-save prediction check."
-        )
-
-    if not np.isfinite(sample_predictions).all():
-        raise ValueError(
-            "Selected model produced non-finite post-save predictions."
-        )
-
-    # Remove obsolete selections only after successful validation.
-    remove_obsolete_selections(
-        subset,
-        selected_path,
-    )
-
-    return selected_path
-
-
 # ============================================================
 # SAVE COMPARISON REPORT
 # ============================================================
@@ -661,7 +480,7 @@ def save_comparison_report(
     X_validation,
     dataset_path,
 ):
-    """Save metrics, selected parameters, and validation provenance."""
+    """Save experimental comparison metrics and validation provenance."""
 
     report_directory = (
         MODEL_DIR / "comparison_reports"
@@ -733,13 +552,13 @@ def save_comparison_report(
             "engine_overlap": [],
         },
 
-        "selected_model": winner["model_name"],
+        "experimental_winner": winner["model_name"],
 
-        "selected_slug": winner["slug"],
+        "experimental_winner_slug": winner["slug"],
 
-        "selected_best_params": winner["best_params"],
+        "experimental_winner_best_params": winner["best_params"],
 
-        "selected_best_cv_mae": winner["best_cv_mae"],
+        "experimental_winner_best_cv_mae": winner["best_cv_mae"],
 
         "candidate_count": len(results),
 
@@ -747,6 +566,14 @@ def save_comparison_report(
             {
                 "model_name": result["model_name"],
                 "model_slug": result["slug"],
+                "artifact_path": str(
+                    Path(result["candidate_path"]).resolve().relative_to(
+                        MODEL_DIR.resolve()
+                    )
+                ),
+                "artifact_sha256": hashlib.sha256(
+                    Path(result["candidate_path"]).read_bytes()
+                ).hexdigest(),
                 "macro_mae": result["mae"],
                 "macro_rmse": result["rmse"],
                 "pooled_mae": result["pooled_mae"],
@@ -804,7 +631,7 @@ def compare_subset(
     dataset_path,
     registry,
 ):
-    """Evaluate every tuned candidate, select a winner, and refit it."""
+    """Evaluate existing candidates and identify an experimental winner."""
 
     print("\n" + "=" * 76)
     print(f"MODEL COMPARISON: {subset}")
@@ -920,7 +747,7 @@ def compare_subset(
         dataset_path,
     )
 
-    print("\nSelected candidate:")
+    print("\nExperimental candidate ranking:")
 
     print(
         f"  Algorithm: {winner['model_name']}"
@@ -942,19 +769,14 @@ def compare_subset(
         f"  Tuned parameters: {winner['best_params']}"
     )
 
-    selected_path = train_and_save_selected_model(
-        winner["model_name"],
-        subset,
-        dataframe,
-        winner["best_params"],
-        winner["best_cv_mae"],
-        winner["cv_folds"],
-    )
-
-    print("\nFinal selected model:")
+    print("\nExperimental validation winner:")
 
     print(
-        f"  {selected_path}"
+        f"  {winner['model_name']} ({winner['slug']})"
+    )
+
+    print(
+        f"  Comparison report: {report_path}"
     )
 
     return {
@@ -965,7 +787,6 @@ def compare_subset(
         "rmse": winner["rmse"],
         "best_params": winner["best_params"],
         "best_cv_mae": winner["best_cv_mae"],
-        "selected_path": selected_path,
         "evaluated_candidates": len(results),
         "comparison_report": report_path,
     }
@@ -979,7 +800,7 @@ def main():
 
     print("=" * 76)
     print("AIRCRAFT ENGINE HEALTH MONITORING")
-    print("TUNED MODEL COMPARISON AND SELECTION")
+    print("EXPERIMENTAL TUNED MODEL COMPARISON")
     print("=" * 76)
 
     MODEL_DIR.mkdir(
@@ -1069,14 +890,14 @@ def main():
 
     print("\n")
     print("=" * 76)
-    print("FINAL MODEL SELECTION REPORT")
+    print("FINAL EXPERIMENTAL MODEL COMPARISON REPORT")
     print("=" * 76)
 
     if summary:
 
         print(
             f"\n{'SUBSET':<10}"
-            f"{'SELECTED MODEL':<24}"
+            f"{'EXPERIMENTAL WINNER':<24}"
             f"{'MAE':>12}"
             f"{'RMSE':>12}"
         )
@@ -1101,11 +922,11 @@ def main():
             )
 
     print(
-        "\nSelected artifact directory:"
+        "\nComparison reports directory:"
     )
 
     print(
-        MODEL_DIR
+        MODEL_DIR / "comparison_reports"
     )
 
     print(
@@ -1125,7 +946,7 @@ def main():
         )
 
     print(
-        "\n[SUCCESS] Selected models saved for all four subsets."
+        "\n[SUCCESS] Experimental comparisons completed for all four subsets."
     )
 
 

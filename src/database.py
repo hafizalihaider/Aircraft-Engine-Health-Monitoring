@@ -23,6 +23,7 @@ existing tests and scripts that create temporary databases.
 from __future__ import annotations
 
 import math
+from datetime import datetime
 import sqlite3
 import json
 from contextlib import closing
@@ -126,8 +127,10 @@ class Database:
 
             self._validate_existing_file()
 
-            # Migrate before schema validation.
-            # This preserves existing prediction records.
+            # Validate the legacy schema before modifying it.
+            self._validate_schema(allow_missing_snapshot=True)
+
+            # Add the snapshot column only to a compatible database.
             self._ensure_snapshot_column()
 
             if self.create_if_missing:
@@ -254,7 +257,12 @@ class Database:
                 f"Prediction database is unavailable: {self.db_path}"
             )
 
-        self._validate_existing_file()
+        try:
+            self._validate_existing_file()
+
+        except Exception:
+            self._available = False
+            raise
 
         try:
 
@@ -387,12 +395,15 @@ class Database:
     # SCHEMA VALIDATION
     # ========================================================
 
-    def _validate_schema(self) -> None:
+    def _validate_schema(
+        self,
+        allow_missing_snapshot: bool = False,
+    ) -> None:
         """
-        Verify that the existing prediction table has the expected
-        columns.
+        Verify database integrity and the required prediction columns.
 
-        This method does not modify or migrate an existing schema.
+        During legacy migration, snapshot_json may be absent.
+        No schema changes are performed by this method.
         """
 
         try:
@@ -438,8 +449,15 @@ class Database:
                     for column in columns
                 }
 
+                required_columns = self.REQUIRED_COLUMNS
+
+                if allow_missing_snapshot:
+                    required_columns = (
+                        self.REQUIRED_COLUMNS - {"snapshot_json"}
+                    )
+
                 missing_columns = (
-                    self.REQUIRED_COLUMNS - existing_columns
+                    required_columns - existing_columns
                 )
 
                 if missing_columns:
@@ -598,11 +616,21 @@ class Database:
 
             try:
 
-                predicted_rul = float(
-                    str(predicted_rul)
-                    .replace(",", "")
-                    .strip()
-                )
+                numeric_text = str(predicted_rul).strip()
+
+                # Accept commas only as valid thousands separators.
+                if "," in numeric_text:
+                    import re
+
+                    if not re.fullmatch(
+                        r"[+-]?(?:[0-9]{1,3}(?:,[0-9]{3})+)(?:\\.[0-9]*)?",
+                        numeric_text,
+                    ):
+                        raise ValueError("Invalid thousands separators.")
+
+                    numeric_text = numeric_text.replace(",", "")
+
+                predicted_rul = float(numeric_text)
 
             except (TypeError, ValueError):
 
@@ -761,6 +789,44 @@ class Database:
     # ========================================================
 
 
+    @staticmethod
+    def _validate_created_at(value):
+        """Validate imported timestamps without changing their representation."""
+
+        if value is None:
+            return None
+
+        text = str(value).strip()
+
+        if not text:
+            return None
+
+        try:
+            datetime.fromisoformat(text.replace("Z", "+00:00"))
+            return text
+        except ValueError:
+            pass
+
+        formats = (
+            "%Y-%m-%d %H:%M:%S",
+            "%Y-%m-%d %H:%M:%S.%f",
+            "%Y-%m-%dT%H:%M:%S",
+            "%Y-%m-%dT%H:%M:%S.%f",
+            "%Y-%m-%d",
+            "%d-%m-%Y %H:%M:%S",
+            "%d/%m/%Y %H:%M:%S",
+        )
+
+        for fmt in formats:
+            try:
+                datetime.strptime(text, fmt)
+                return text
+            except ValueError:
+                continue
+
+        raise ValueError("Invalid prediction timestamp.")
+
+
     def import_prediction_records(self, records):
         """
         Validate and atomically import prediction records and snapshots.
@@ -810,10 +876,14 @@ class Database:
                     f"Imported record {index}: {error}"
                 ) from error
 
-            created_at = record.get("created_at")
-
-            if created_at is not None:
-                created_at = str(created_at).strip() or None
+            try:
+                created_at = self._validate_created_at(
+                    record.get("created_at")
+                )
+            except (TypeError, ValueError) as error:
+                raise ValueError(
+                    f"Imported record {index}: {error}"
+                ) from error
 
             snapshot = record.get("snapshot")
 
@@ -928,6 +998,12 @@ class Database:
                 "Limit must be positive."
             )
 
+        if limit > (2**63 - 1):
+
+            raise ValueError(
+                "Limit exceeds SQLite's supported integer range."
+            )
+
         query = """
             SELECT
                 id,
@@ -1016,6 +1092,12 @@ class Database:
                     "Record IDs must be positive."
                 )
 
+            if record_id > (2**63 - 1):
+
+                raise ValueError(
+                    "Record IDs exceed SQLite's supported integer range."
+                )
+
             validated_ids.append(record_id)
 
         validated_ids = list(
@@ -1098,3 +1180,4 @@ class Database:
             self._available = False
 
             raise
+

@@ -1,10 +1,16 @@
 
+import sys
+from pathlib import Path
+
 import joblib
 import numpy as np
 import pandas as pd
 import pytest
 
-from pathlib import Path
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
 from sklearn.linear_model import LinearRegression
 
 from src.engine import Engine
@@ -28,8 +34,8 @@ SELECTED_MODELS = {
     "FD004": "FD004_random_forest.joblib",
 }
 
-DATASET_DIRECTORY = Path("dataset/CMAPSSData")
-MODEL_DIRECTORY = Path("models")
+DATASET_DIRECTORY = PROJECT_ROOT / "dataset" / "CMAPSSData"
+MODEL_DIRECTORY = PROJECT_ROOT / "models"
 
 FEATURE_COLUMNS = (
     ["cycle"]
@@ -259,5 +265,161 @@ def test_polymorphism():
         assert abs(actual - target) < 0.0001
 
 
+
+
+
+def test_engine_cycle_numeric_overflow():
+    huge_integer = 10**1000
+
+    with pytest.raises(ValueError, match="finite"):
+        EngineCycle(1, [huge_integer, 2.0, 3.0], [1.0] * 21)
+
+    with pytest.raises(ValueError, match="finite"):
+        EngineCycle(1, [1.0, 2.0, 3.0], [huge_integer] + [1.0] * 20)
+
+
+@pytest.mark.parametrize(
+    "cycle_number",
+    [True, False, 1.5, "1", None],
+)
+def test_engine_cycle_rejects_invalid_cycle_numbers(cycle_number):
+    with pytest.raises(TypeError):
+        EngineCycle(cycle_number, [1.0, 2.0, 3.0], [1.0] * 21)
+
+
+@pytest.mark.parametrize(
+    "settings,sensors",
+    [
+        (None, [1.0] * 21),
+        ([1.0, 2.0, 3.0], None),
+        ([1.0, 2.0, 3.0], [1.0] * 20),
+        ([1.0, 2.0], [1.0] * 21),
+    ],
+)
+def test_engine_cycle_rejects_invalid_dimensions(settings, sensors):
+    with pytest.raises((TypeError, ValueError)):
+        EngineCycle(1, settings, sensors)
+
+
+@pytest.mark.parametrize("value", [True, "1", None, complex(1, 2)])
+def test_engine_cycle_rejects_non_real_measurements(value):
+    with pytest.raises(TypeError):
+        EngineCycle(1, [value, 2.0, 3.0], [1.0] * 21)
+
+
+@pytest.mark.parametrize("value", [float("nan"), float("inf"), float("-inf")])
+def test_engine_cycle_rejects_non_finite_measurements(value):
+    with pytest.raises(ValueError, match="finite"):
+        EngineCycle(1, [1.0, 2.0, 3.0], [value] + [1.0] * 20)
+
+
+def test_engine_cycle_sensor_index_validation():
+    cycle = EngineCycle(1, [1.0, 2.0, 3.0], [float(i) for i in range(21)])
+
+    assert cycle.get_sensor_data() == tuple(float(i) for i in range(21))
+    assert cycle.get_sensor_data(0) == 0.0
+    assert cycle.get_sensor_data(20) == 20.0
+
+    for index in (True, False, 1.5, "1", None):
+        if index is None:
+            continue
+        with pytest.raises(TypeError):
+            cycle.get_sensor_data(index)
+
+    for index in (-1, 21):
+        with pytest.raises(IndexError):
+            cycle.get_sensor_data(index)
+
+
+def test_engine_cycle_properties_are_read_only():
+    cycle = EngineCycle(1, [1.0, 2.0, 3.0], [1.0] * 21)
+
+    assert cycle.cycle_number == 1
+    assert cycle.operating_settings == (1.0, 2.0, 3.0)
+    assert cycle.sensor_data == (1.0,) * 21
+
+    with pytest.raises(AttributeError):
+        cycle.cycle_number = 2
+
+    with pytest.raises(AttributeError):
+        cycle.sensor_data = ()
+
+
+@pytest.mark.parametrize("sensor_id", [True, False, 1.5, "1", None])
+def test_engine_sensor_rejects_invalid_id_types(sensor_id):
+    with pytest.raises(TypeError):
+        TemperatureSensor(sensor_id, 100.0)
+
+
+@pytest.mark.parametrize("sensor_id", [0, -1])
+def test_engine_sensor_rejects_nonpositive_ids(sensor_id):
+    with pytest.raises(ValueError):
+        TemperatureSensor(sensor_id, 100.0)
+
+
+@pytest.mark.parametrize("measurement", [True, False, "100", None, 1 + 2j])
+def test_engine_sensor_rejects_invalid_measurement_types(measurement):
+    with pytest.raises(TypeError):
+        TemperatureSensor(1, measurement)
+
+
+@pytest.mark.parametrize(
+    "measurement",
+    [
+        pytest.param(float("nan"), id="nan"),
+        pytest.param(float("inf"), id="positive-infinity"),
+        pytest.param(float("-inf"), id="negative-infinity"),
+        pytest.param(10**10000, id="oversized-integer"),
+    ],
+)
+def test_engine_sensor_rejects_non_finite_measurements(measurement):
+    with pytest.raises(ValueError):
+        TemperatureSensor(1, measurement)
+
+
+def test_engine_sensor_registration_validation():
+    engine = Engine(1)
+    temperature = TemperatureSensor(1, 100.0)
+
+    engine.add_sensor(temperature)
+    assert engine.sensors == (temperature,)
+
+    with pytest.raises(TypeError):
+        engine.add_sensor(None)
+
+    with pytest.raises(TypeError):
+        engine.add_sensor("invalid")
+
+    with pytest.raises(ValueError):
+        engine.add_sensor(TemperatureSensor(1, 200.0))
+
+
+@pytest.mark.parametrize("sensor_type", [None, "TemperatureSensor", 123, object()])
+def test_engine_get_sensor_rejects_invalid_types(sensor_type):
+    with pytest.raises(TypeError):
+        Engine(1).get_sensor(sensor_type)
+
+
+def test_engine_get_sensor_accepts_sensor_base_and_subclass():
+    engine = Engine(1)
+    temperature = TemperatureSensor(1, 100.0)
+    engine.add_sensor(temperature)
+
+    assert engine.get_sensor(TemperatureSensor) is temperature
+    assert engine.get_sensor(EngineSensor) is temperature
+    assert engine.get_sensor(PressureSensor) is None
+
+
+@pytest.mark.parametrize("cycle_number", [True, False, 1.5, "1", None])
+def test_engine_get_cycle_rejects_invalid_types(cycle_number):
+    with pytest.raises(TypeError):
+        Engine(1).get_cycle(cycle_number)
+
+
+@pytest.mark.parametrize("cycle_number", [0, -1])
+def test_engine_get_cycle_rejects_nonpositive_numbers(cycle_number):
+    with pytest.raises(ValueError):
+        Engine(1).get_cycle(cycle_number)
+
 if __name__ == "__main__":
-    pytest.main([__file__, "-v"])
+    raise SystemExit(pytest.main([__file__, "-v"]))

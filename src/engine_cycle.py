@@ -28,7 +28,14 @@ class EngineCycle:
             if isinstance(value, bool) or not isinstance(value, Real):
                 raise TypeError("All settings and sensor values must be numeric.")
 
-            if not math.isfinite(value):
+            try:
+                is_finite = math.isfinite(value)
+            except OverflowError as error:
+                raise ValueError(
+                    "Settings and sensor values must be finite."
+                ) from error
+
+            if not is_finite:
                 raise ValueError("Settings and sensor values must be finite.")
 
         self._cycle_number = cycle_number

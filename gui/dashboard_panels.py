@@ -1776,11 +1776,15 @@ class SensorTrendPanel(GlassPanel):
         self._refresh_chart(animate=True)
 
     def _zoom_range_changed(self, low, high):
-        self.range_low = max(self.cycle_min, int(low))
-        self.range_high = min(self.cycle_max, int(high))
+        candidate_low = max(self.cycle_min, int(low))
+        candidate_high = min(self.cycle_max, int(high))
 
-        if self.range_low >= self.range_high:
+        # Reject invalid ranges without modifying the current state.
+        if candidate_low >= candidate_high:
             return
+
+        self.range_low = candidate_low
+        self.range_high = candidate_high
 
         self._syncing_range = True
         self.range_slider.set_values(
@@ -1790,7 +1794,6 @@ class SensorTrendPanel(GlassPanel):
 
         self._update_range_readout()
         self._refresh_chart(animate=True)
-
     def _update_range_readout(self):
         self.range_readout.setText(
             f"{self.range_low}  –  {self.range_high}"
@@ -1936,15 +1939,23 @@ class AnimatedSensorValueLabel(QLabel):
         except (TypeError, ValueError):
             if self._value_animation is not None:
                 self._value_animation.stop()
+                self._value_animation = None
+
             self._display_value = None
             self._has_received_value = False
             self.setText("--")
             return
 
+        # Display the first valid reading immediately.
         if not self._has_received_value:
-            self._display_value = 0.0
-            self.setText("0.00")
+            if self._value_animation is not None:
+                self._value_animation.stop()
+                self._value_animation = None
+
+            self._display_value = target
             self._has_received_value = True
+            self.setText(f"{target:.2f}")
+            return
 
         if abs(target - self._display_value) < 1e-10:
             self.setText(f"{target:.2f}")
@@ -1970,7 +1981,6 @@ class AnimatedSensorValueLabel(QLabel):
 
         self._value_animation = animation
         animation.start()
-
     def _update_animated_value(self, value):
         self._display_value = float(value)
         self.setText(f"{self._display_value:.2f}")
@@ -2478,10 +2488,3 @@ class DashboardPanel(QWidget):
 
     def log_message(self, message, level="INFO"):
         self.message_logged.emit(str(message), str(level))
-
-
-
-
-
-
-

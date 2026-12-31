@@ -89,8 +89,10 @@ def test_backend_integration(subset, tmp_path):
         f"{subset}: Loaded object is not a RULPredictor."
     )
 
-    expected_features = list(
-        model.model.feature_names_in_
+    expected_features = model.feature_names
+
+    assert expected_features, (
+        f"{subset}: Loaded model has no registered feature names."
     )
 
     missing_features = [

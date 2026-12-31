@@ -163,9 +163,10 @@ class HeaderPanel(GlassPanel):
         )
 
         self.title_label.setSizePolicy(
-            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Ignored,
             QSizePolicy.Policy.Preferred,
         )
+        self.title_label.setWordWrap(True)
 
         self.title_label.setStyleSheet("""
             QLabel {
@@ -184,9 +185,10 @@ class HeaderPanel(GlassPanel):
         )
 
         self.subtitle_label.setSizePolicy(
-            QSizePolicy.Policy.Expanding,
+            QSizePolicy.Policy.Ignored,
             QSizePolicy.Policy.Preferred,
         )
+        self.subtitle_label.setWordWrap(True)
 
         self.subtitle_label.setStyleSheet("""
             QLabel {
@@ -243,9 +245,10 @@ class HeaderPanel(GlassPanel):
             self.model_label,
         ) = self._create_context_item("MODEL", "model")
 
-        context_layout = QHBoxLayout()
+        context_layout = QGridLayout()
         context_layout.setContentsMargins(0, 0, 0, 0)
-        context_layout.setSpacing(9)
+        context_layout.setHorizontalSpacing(9)
+        context_layout.setVerticalSpacing(3)
 
         context_layout.addLayout(
             self._context_column(
@@ -253,7 +256,7 @@ class HeaderPanel(GlassPanel):
                 self.model_icon,
                 self.model_label,
             ),
-            1,
+            0, 0,
         )
         context_layout.addLayout(
             self._context_column(
@@ -261,25 +264,23 @@ class HeaderPanel(GlassPanel):
                 self.dataset_icon,
                 self.dataset_label,
             ),
-            1,
+            0, 1,
         )
-
         context_layout.addLayout(
             self._context_column(
                 self.engine_caption,
                 self.engine_icon,
                 self.engine_label,
             ),
-            1,
+            1, 0,
         )
-
         context_layout.addLayout(
             self._context_column(
                 self.cycle_caption,
                 self.cycle_icon,
                 self.cycle_label,
             ),
-            1,
+            1, 1,
         )
 
         
@@ -296,7 +297,7 @@ class HeaderPanel(GlassPanel):
 
         model_info_layout = QHBoxLayout(self.model_info_container)
         model_info_layout.setContentsMargins(0, 0, 0, 0)
-        model_info_layout.setSpacing(14)
+        model_info_layout.setSpacing(8)
 
         # First four sections: selected model, dataset, engine, cycle.
         model_info_layout.addLayout(context_layout, 4)
@@ -355,7 +356,7 @@ class HeaderPanel(GlassPanel):
         )
         self.available_models_grid.setContentsMargins(0, 0, 0, 0)
         self.available_models_grid.setHorizontalSpacing(12)
-        self.available_models_grid.setVerticalSpacing(2)
+        self.available_models_grid.setVerticalSpacing(0)
 
         alternatives_layout.addWidget(self.available_models_host)
         model_info_layout.addWidget(
@@ -368,7 +369,7 @@ class HeaderPanel(GlassPanel):
         # LIVE DATE AND TIME
         # =====================================================
         datetime_container = QWidget()
-        datetime_container.setFixedWidth(190)
+        datetime_container.setFixedWidth(140)
         datetime_container.setSizePolicy(
             QSizePolicy.Policy.Fixed,
             QSizePolicy.Policy.Preferred,
@@ -389,6 +390,7 @@ class HeaderPanel(GlassPanel):
             QSizePolicy.Policy.Expanding,
             QSizePolicy.Policy.Preferred,
         )
+        self.date_label.setWordWrap(True)
 
         self.time_label.setSizePolicy(
             QSizePolicy.Policy.Expanding,
@@ -399,7 +401,7 @@ class HeaderPanel(GlassPanel):
             QLabel {
                 color: rgba(205, 229, 247, 220);
                 font-family: "Segoe UI";
-                font-size: 11px;
+                font-size: 9px;
                 font-weight: 700;
                 background: transparent;
                 border: none;
@@ -411,7 +413,7 @@ class HeaderPanel(GlassPanel):
             QLabel {
                 color: #F4FAFF;
                 font-family: "Segoe UI";
-                font-size: 17px;
+                font-size: 11px;
                 font-weight: 800;
                 background: transparent;
                 border: none;
@@ -450,9 +452,10 @@ class HeaderPanel(GlassPanel):
         self.status_label = QLabel("SYSTEM CHECKING")
         self.status_label.setAlignment(Qt.AlignmentFlag.AlignVCenter)
         self.status_label.setSizePolicy(
-            QSizePolicy.Policy.Preferred,
+            QSizePolicy.Policy.Expanding,
             QSizePolicy.Policy.Preferred,
         )
+        self.status_label.setWordWrap(True)
 
         self.status_label.setStyleSheet(
             self._status_stylesheet("#55D9FF")
@@ -470,7 +473,7 @@ class HeaderPanel(GlassPanel):
 
         # A dedicated container makes vertical centering explicit.
         self.overall_status_container = QWidget()
-        self.overall_status_container.setFixedWidth(190)
+        self.overall_status_container.setFixedWidth(164)
         self.overall_status_container.setSizePolicy(
             QSizePolicy.Policy.Fixed,
             QSizePolicy.Policy.Expanding,
@@ -490,7 +493,7 @@ class HeaderPanel(GlassPanel):
         # Independent column containing three vertical rows.
         # =====================================================
         self.component_status_container = QWidget()
-        self.component_status_container.setFixedWidth(205)
+        self.component_status_container.setFixedWidth(159)
         self.component_status_container.setSizePolicy(
             QSizePolicy.Policy.Fixed,
             QSizePolicy.Policy.Expanding,
@@ -535,7 +538,7 @@ class HeaderPanel(GlassPanel):
         # =====================================================
         self.blink_timer = QTimer(self)
         self.blink_timer.timeout.connect(self.blink_status)
-        self.blink_timer.start(550)
+        # Started only while the overall system is operational.
 
         # Initial states are CHECKING.
         # Actual subsystem results must come from the application.
@@ -1016,8 +1019,8 @@ class HeaderPanel(GlassPanel):
             </svg>
         """
 
-    def set_available_models(self, subset, selected_model, available_models):
-        """Display validated alternative models in three-row columns."""
+    def set_available_models(self, selected_model, available_models):
+        """Display validated alternative models in two-row columns."""
         while self.available_models_grid.count():
             item = self.available_models_grid.takeAt(0)
             widget = item.widget()
@@ -1057,8 +1060,16 @@ class HeaderPanel(GlassPanel):
                 )
             )
 
-            name = QLabel(str(model_name), entry)
+            full_name = str(model_name)
+
+            name = QLabel(entry)
             name.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+            name.setSizePolicy(
+                QSizePolicy.Policy.Ignored,
+                QSizePolicy.Policy.Preferred,
+            )
+            name.setMinimumWidth(0)
+            name.setFixedHeight(17)
             name.setStyleSheet("""
                 QLabel {
                     color: rgba(225, 239, 250, 235);
@@ -1070,19 +1081,27 @@ class HeaderPanel(GlassPanel):
                 }
             """)
 
-            entry.setToolTip(
-                f"Validated alternative model: {model_name} ({slug})"
+            name.setText(
+                name.fontMetrics().elidedText(
+                    full_name,
+                    Qt.TextElideMode.ElideRight,
+                    130,
+                )
             )
 
-            entry_layout.addWidget(icon)
-            entry_layout.addWidget(name)
-            entry_layout.addStretch(1)
+            tooltip = (
+                f"Validated alternative model: {full_name} ({slug})"
+            )
+            entry.setToolTip(tooltip)
+            name.setToolTip(tooltip)
 
-            # Two entries per column; the third starts column two.
-            row = index % 2
-            column = index // 2
+            entry.setFixedHeight(17)
+            entry_layout.addWidget(icon)
+            entry_layout.addWidget(name, 1)
+
+            # One compact column; full names remain available in tooltips.
             self.available_models_grid.addWidget(
-                entry, row, column
+                entry, index, 0
             )
 
 
@@ -1132,7 +1151,7 @@ class HeaderPanel(GlassPanel):
         now = QDateTime.currentDateTime()
 
         self.date_label.setText(
-            now.toString("dddd, dd MMM yyyy")
+            now.toString("dd MMM yyyy")
         )
 
         self.time_label.setText(
@@ -1148,9 +1167,9 @@ class HeaderPanel(GlassPanel):
             QLabel {{
                 color: {color};
                 font-family: "Segoe UI";
-                font-size: 13px;
+                font-size: 9px;
                 font-weight: 900;
-                letter-spacing: 0.65px;
+                letter-spacing: 0.1px;
                 background: transparent;
                 border: none;
             }}
@@ -1233,37 +1252,6 @@ class HeaderPanel(GlassPanel):
         self._update_overall_status()
 
     # =====================================================
-    # UPDATE MULTIPLE COMPONENT STATUSES
-    # =====================================================
-    def set_component_statuses(self, statuses):
-        """
-        Update multiple subsystem states.
-
-        Example:
-            {
-                "dataset": "ready",
-                "analysis": "checking",
-                "history": "ready"
-            }
-
-        Only supplied subsystem states are changed.
-        """
-
-        if not isinstance(statuses, dict):
-            raise TypeError(
-                "statuses must be a dictionary"
-            )
-
-        for component, state in statuses.items():
-            if isinstance(state, dict):
-                state = state.get("state", "checking")
-
-            self.set_component_status(
-                component,
-                state,
-            )
-
-    # =====================================================
     # RESET SYSTEM CHECKING
     # =====================================================
     def set_system_checking(self):
@@ -1287,20 +1275,6 @@ class HeaderPanel(GlassPanel):
                 )
             )
 
-        self._update_overall_status()
-
-    # =====================================================
-    # SYSTEM ERROR
-    # =====================================================
-    def set_system_error(self):
-        """
-        Display a genuine application-level error.
-
-        Prefer set_component_status(component, 'error')
-        when the failing subsystem is known.
-        """
-
-        self._forced_error = True
         self._update_overall_status()
 
     # =====================================================
@@ -1361,6 +1335,7 @@ class HeaderPanel(GlassPanel):
         )
 
         self.loading_indicator.start()
+        self.blink_timer.stop()
         self.dot.hide()
         self.error_icon.hide()
 
@@ -1381,6 +1356,8 @@ class HeaderPanel(GlassPanel):
         self.dot.show()
 
         self.blink_visible = True
+        if not self.blink_timer.isActive():
+            self.blink_timer.start(550)
         self.blink_status()
 
 
@@ -1403,6 +1380,8 @@ class HeaderPanel(GlassPanel):
         self.dot.show()
 
         self.blink_visible = True
+        if not self.blink_timer.isActive():
+            self.blink_timer.start(550)
         self.blink_status()
 
     # =====================================================
@@ -1417,6 +1396,7 @@ class HeaderPanel(GlassPanel):
         )
 
         self.loading_indicator.stop()
+        self.blink_timer.stop()
         self.dot.hide()
         self.error_icon.show()
 
@@ -1451,8 +1431,3 @@ class HeaderPanel(GlassPanel):
     # =====================================================
     def paintEvent(self, event):
         super().paintEvent(event)
-
-
-
-
-

@@ -8,7 +8,12 @@ class MaintenanceManager:
         if isinstance(predicted_rul, bool) or not isinstance(predicted_rul, Real):
             raise TypeError("Predicted RUL must be a numerical value.")
 
-        predicted_rul = float(predicted_rul)
+        try:
+            predicted_rul = float(predicted_rul)
+        except OverflowError as error:
+            raise ValueError(
+                "Predicted RUL must be finite and between 0 and 125."
+            ) from error
 
         if not math.isfinite(predicted_rul) or not 0 <= predicted_rul <= 125:
             raise ValueError("Predicted RUL must be finite and between 0 and 125.")

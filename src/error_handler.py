@@ -138,8 +138,14 @@ class ErrorHandler:
             datefmt="%Y-%m-%d %H:%M:%S",
         )
 
-        # Reuse existing handlers or create a new file handler.
-        if not self.logger.handlers:
+        # Preserve unrelated handlers while ensuring file logging exists.
+        file_handlers = [
+            handler
+            for handler in self.logger.handlers
+            if isinstance(handler, RotatingFileHandler)
+        ]
+
+        if not file_handlers:
 
             handler = self._create_file_handler()
 
@@ -150,7 +156,10 @@ class ErrorHandler:
             handler.setFormatter(formatter)
             self.logger.addHandler(handler)
 
-        self._logging_initialized = bool(self.logger.handlers)
+        self._logging_initialized = any(
+            isinstance(handler, RotatingFileHandler)
+            for handler in self.logger.handlers
+        )
 
         if not self._logging_initialized:
             return False
@@ -194,7 +203,7 @@ class ErrorHandler:
                     maxBytes=MAX_LOG_SIZE,
                     backupCount=BACKUP_COUNT,
                     encoding="utf-8",
-                    delay=True,
+                    delay=False,
                 )
 
                 self.log_file = log_path

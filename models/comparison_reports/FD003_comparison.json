@@ -150,19 +150,21 @@
         ],
         "engine_overlap": []
     },
-    "selected_model": "XGBoost",
-    "selected_slug": "xgboost",
-    "selected_best_params": {
+    "experimental_winner": "XGBoost",
+    "experimental_winner_slug": "xgboost",
+    "experimental_winner_best_params": {
         "learning_rate": 0.03,
         "max_depth": 6,
         "n_estimators": 200
     },
-    "selected_best_cv_mae": 9.639435157909277,
+    "experimental_winner_best_cv_mae": 9.639435157909277,
     "candidate_count": 4,
     "candidates": [
         {
             "model_name": "Linear Regression",
             "model_slug": "linear_regression",
+            "artifact_path": "linear_regression\\FD003_linear_regression.joblib",
+            "artifact_sha256": "4131b093c4b848cd44b5ab21d7fce591844be975a28ed333edbab5b38dbd29f8",
             "macro_mae": 16.25404389154679,
             "macro_rmse": 19.52831334819769,
             "pooled_mae": 15.004219305526748,
@@ -177,8 +179,10 @@
         {
             "model_name": "Random Forest",
             "model_slug": "random_forest",
+            "artifact_path": "random_forest\\FD003_random_forest.joblib",
+            "artifact_sha256": "8e846e3eb43eb9b81a5ccadb6cd70f89f9512ee61ecee6361b083058d4d3a6bf",
             "macro_mae": 8.61975208970252,
-            "macro_rmse": 12.548798836562558,
+            "macro_rmse": 12.54879883656256,
             "pooled_mae": 8.162768922848839,
             "pooled_rmse": 13.029154006680004,
             "engine_count": 20,
@@ -193,6 +197,8 @@
         {
             "model_name": "SVR",
             "model_slug": "svr",
+            "artifact_path": "svr\\FD003_svr.joblib",
+            "artifact_sha256": "6e71000ea0a0d533a01e74b17eeba5139475afa898ffc1df74327b6e1bc4f403",
             "macro_mae": 8.96171957480449,
             "macro_rmse": 12.845053705109304,
             "pooled_mae": 8.001581370275268,
@@ -209,6 +215,8 @@
         {
             "model_name": "XGBoost",
             "model_slug": "xgboost",
+            "artifact_path": "xgboost\\FD003_xgboost.joblib",
+            "artifact_sha256": "ed6116d1622c195ceedd1fca0f4af2efe847aff751c3a80bb2390e10a58a4c03",
             "macro_mae": 8.562577824306626,
             "macro_rmse": 12.179054669311174,
             "pooled_mae": 8.025253827573641,

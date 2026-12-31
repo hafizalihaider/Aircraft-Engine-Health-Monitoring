@@ -10,9 +10,10 @@ Candidate artifacts:
     models/<algorithm_slug>/<subset>_<algorithm_slug>.joblib
 
 Run:
-    python train_model.py
+    python train_model.py --retrain-candidates
 """
 
+import argparse
 import json
 import os
 import re
@@ -609,25 +610,21 @@ def validate_artifact_destination(predictor, destination):
         identity["name"]
     )
 
-    if len(relative_path.parts) == 1:
-        filename = relative_path.name
-
-    elif len(relative_path.parts) == 2:
-        directory_slug = relative_path.parts[0]
-
-        if directory_slug != algorithm_slug:
-            raise ValueError(
-                f"Model directory mismatch. Expected "
-                f"'{algorithm_slug}', received '{directory_slug}'."
-            )
-
-        filename = relative_path.name
-
-    else:
+    if len(relative_path.parts) != 2:
         raise ValueError(
-            f"Invalid model artifact directory structure: "
-            f"{relative_path}"
+            "Candidate artifacts must be saved inside "
+            "models/<algorithm_slug>/."
         )
+
+    directory_slug = relative_path.parts[0]
+
+    if directory_slug != algorithm_slug:
+        raise ValueError(
+            f"Model directory mismatch. Expected "
+            f"'{algorithm_slug}', received '{directory_slug}'."
+        )
+
+    filename = relative_path.name
 
     expected_names = {
         f"{subset}_{algorithm_slug}.joblib"
@@ -686,6 +683,11 @@ def save_predictor(predictor, destination):
         )
 
         validate_predictor(reloaded)
+
+        validate_artifact_destination(
+            reloaded,
+            destination,
+        )
 
         os.replace(
             temporary_name,
@@ -952,5 +954,39 @@ def train_registered_models():
     return summary
 
 
-if __name__ == "__main__":
+def main(argv=None):
+    """Require explicit authorization before candidate retraining."""
+
+    parser = argparse.ArgumentParser(
+        description="Tune and train experimental CMAPSS candidate models."
+    )
+
+    parser.add_argument(
+        "--retrain-candidates",
+        action="store_true",
+        help=(
+            "Authorize retraining and replacement of existing "
+            "experimental candidate artifacts."
+        ),
+    )
+
+    args = parser.parse_args(argv)
+
+    if not args.retrain_candidates:
+        parser.print_usage()
+        print(
+            "[BLOCKED] Candidate training was not authorized. "
+            "No models were trained or saved."
+        )
+        print(
+            "To authorize candidate retraining, run: "
+            "python train_model.py --retrain-candidates"
+        )
+        return 2
+
     train_registered_models()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -249,7 +249,6 @@ class SensorDistributionBar(QWidget):
         self.track_color = QColor(220, 238, 250, 35)
         self.border_color = QColor(220, 240, 255, 35)
 
-        self.counts = None
         self.display_counts = None
 
         self.animation_start = [0.0, 0.0, 0.0]
@@ -268,7 +267,6 @@ class SensorDistributionBar(QWidget):
         self.animation.stop()
 
         if counts is None:
-            self.counts = None
             self.display_counts = None
             self.update()
             return
@@ -286,7 +284,6 @@ class SensorDistributionBar(QWidget):
             float(value) for value in new_counts
         ]
 
-        self.counts = new_counts
 
         if self.animation_start == self.animation_target:
             self.display_counts = self.animation_target.copy()
@@ -536,10 +533,7 @@ class EngineCyclePanel(GlassPanel):
     def __init__(self, parent=None):
         super().__init__(parent)
 
-        self.current_cycle = None
         self.predicted_rul = None
-        self.maintenance_status = None
-        self.maintenance_recommendation = None
 
         self._count_animations = {}
         self._bar_animations = {}
@@ -557,13 +551,6 @@ class EngineCyclePanel(GlassPanel):
         )
 
         self._build_ui()
-
-    # ---------------------------------------------------------
-    # ENHANCED GLASS BACKGROUND
-    # ---------------------------------------------------------
-
-    def paintEvent(self, event):
-        super().paintEvent(event)
 
     # ---------------------------------------------------------
     # GLASS PANEL CONTENT
@@ -881,12 +868,35 @@ class EngineCyclePanel(GlassPanel):
     # ANIMATIONS
     # ---------------------------------------------------------
 
+    @staticmethod
+    def _stop_tracked_animation(store, key):
+        animation = store.pop(key, None)
+        if animation is not None:
+            animation.stop()
+            animation.deleteLater()
+
+    @staticmethod
+    def _finish_tracked_animation(store, key, animation):
+        if store.get(key) is animation:
+            store.pop(key, None)
+        animation.deleteLater()
+
+    def _stop_named_animation(self, name):
+        animation = getattr(self, name, None)
+        if animation is not None:
+            setattr(self, name, None)
+            animation.stop()
+            animation.deleteLater()
+
+    def _finish_named_animation(self, name, animation):
+        if getattr(self, name, None) is animation:
+            setattr(self, name, None)
+        animation.deleteLater()
+
     def _animate_count(self, key, target):
         label = self.trend_labels[key]
 
-        old_animation = self._count_animations.get(key)
-        if old_animation is not None:
-            old_animation.stop()
+        self._stop_tracked_animation(self._count_animations, key)
 
         try:
             start = int(label.text().split("/")[0].strip())
@@ -910,6 +920,10 @@ class EngineCyclePanel(GlassPanel):
                 f"{value} / {self.MAX_SENSORS}"
             )
         )
+        animation.finished.connect(
+            lambda store=self._count_animations, item_key=key, item=animation:
+            self._finish_tracked_animation(store, item_key, item)
+        )
 
         self._count_animations[key] = animation
         animation.start()
@@ -917,9 +931,7 @@ class EngineCyclePanel(GlassPanel):
     def _animate_trend_bar(self, key, target):
         bar = self.trend_bars[key]
 
-        old_animation = self._bar_animations.get(key)
-        if old_animation is not None:
-            old_animation.stop()
+        self._stop_tracked_animation(self._bar_animations, key)
 
         animation = QPropertyAnimation(bar, b"value", self)
         animation.setDuration(650)
@@ -927,15 +939,18 @@ class EngineCyclePanel(GlassPanel):
         animation.setEndValue(target)
         animation.setEasingCurve(QEasingCurve.Type.OutCubic)
 
+        animation.finished.connect(
+            lambda store=self._bar_animations, item_key=key, item=animation:
+            self._finish_tracked_animation(store, item_key, item)
+        )
+
         self._bar_animations[key] = animation
         animation.start()
 
     def _animate_condition_bar(self, index, target_color):
         bar = self.condition_bars[index]
 
-        old_animation = self._condition_animations.get(index)
-        if old_animation is not None:
-            old_animation.stop()
+        self._stop_tracked_animation(self._condition_animations, index)
 
         start_color = self._condition_colors[index]
         end_color = QColor(target_color)
@@ -959,13 +974,16 @@ class EngineCyclePanel(GlassPanel):
 
         animation.valueChanged.connect(update_color)
 
+        animation.finished.connect(
+            lambda store=self._condition_animations, item_key=index, item=animation:
+            self._finish_tracked_animation(store, item_key, item)
+        )
+
         self._condition_animations[index] = animation
         animation.start()
 
     def _fade_label(self, effect, animation_name):
-        old_animation = getattr(self, animation_name, None)
-        if old_animation is not None:
-            old_animation.stop()
+        self._stop_named_animation(animation_name)
 
         effect.setOpacity(0.0)
 
@@ -974,6 +992,11 @@ class EngineCyclePanel(GlassPanel):
         animation.setStartValue(0.0)
         animation.setEndValue(1.0)
         animation.setEasingCurve(QEasingCurve.Type.OutCubic)
+
+        animation.finished.connect(
+            lambda name=animation_name, item=animation:
+            self._finish_named_animation(name, item)
+        )
 
         setattr(self, animation_name, animation)
         animation.start()
@@ -1019,6 +1042,11 @@ class EngineCyclePanel(GlassPanel):
 
         if any(value is None for value in counts.values()):
             for key in self.trend_labels:
+                self._stop_tracked_animation(
+                    self._count_animations,
+                    key,
+                )
+
                 self.trend_labels[key].setText("-- / 21")
                 self._animate_trend_bar(key, 0)
             return
@@ -1031,17 +1059,23 @@ class EngineCyclePanel(GlassPanel):
     # CONDITION DATA
     # ---------------------------------------------------------
 
-    def _update_condition(self, maintenance_status):
-        recommendation = None
-
+    def _update_condition(self, maintenance_status, recommendation=None):
         if isinstance(maintenance_status, dict):
-            recommendation = maintenance_status.get("recommendation")
+            recommendation = maintenance_status.get(
+                "recommendation",
+                recommendation,
+            )
             maintenance_status = maintenance_status.get("status")
+
+        if not isinstance(recommendation, str):
+            recommendation = None
+        else:
+            recommendation = recommendation.strip()
+            if not recommendation:
+                recommendation = None
 
         status = str(maintenance_status or "Unknown").strip()
 
-        self.maintenance_status = status
-        self.maintenance_recommendation = recommendation
 
         style = self.STATUS_STYLES.get(status)
 
@@ -1106,35 +1140,37 @@ class EngineCyclePanel(GlassPanel):
         predicted_rul=None,
         health_status=None,
         maintenance_status=None,
+        recommendation=None,
     ):
         if isinstance(current_cycle, dict):
             result = current_cycle
 
-            current_cycle = result.get(
-                "cycle",
-                result.get("current_cycle"),
-            )
             predicted_rul = result.get("predicted_rul")
             health_status = result.get("health_status")
             maintenance_status = result.get("maintenance_status")
-
-        self.current_cycle = current_cycle
+            recommendation = result.get("recommendation", recommendation)
 
         if predicted_rul is not None:
-            predicted_rul = max(
-                0.0,
-                min(float(predicted_rul), self.rul_ring.MAX_RUL),
-            )
-            self.predicted_rul = predicted_rul
-        else:
-            self.predicted_rul = None
+            try:
+                predicted_rul = float(predicted_rul)
+                if not math.isfinite(predicted_rul):
+                    raise ValueError("Predicted RUL must be finite.")
+
+                predicted_rul = max(
+                    0.0,
+                    min(predicted_rul, self.rul_ring.MAX_RUL),
+                )
+            except (TypeError, ValueError, OverflowError):
+                predicted_rul = None
+
+        self.predicted_rul = predicted_rul
 
         self.rul_ring.set_values(
             self.predicted_rul if self.predicted_rul is not None else 0,
             "#16BDE0",
         )
 
-        self._update_condition(maintenance_status)
+        self._update_condition(maintenance_status, recommendation)
         self._update_trends(health_status)
 
     def set_cycles(self, current_cycle, total_cycles):
@@ -1142,29 +1178,41 @@ class EngineCyclePanel(GlassPanel):
             self.reset()
             return
 
-        self.current_cycle = current_cycle
+        if current_cycle is None or total_cycles is None:
+            self.predicted_rul = None
+            self.rul_ring.set_values(0, "#16BDE0")
+            return
 
-        if current_cycle is not None and total_cycles is not None:
-            remaining = max(
-                0.0,
-                float(total_cycles) - float(current_cycle),
-            )
+        try:
+            current_cycle = float(current_cycle)
+            total_cycles = float(total_cycles)
 
-            self.predicted_rul = min(
-                remaining,
-                self.rul_ring.MAX_RUL,
-            )
+            if (
+                not math.isfinite(current_cycle)
+                or not math.isfinite(total_cycles)
+                or current_cycle < 0
+                or total_cycles < current_cycle
+            ):
+                raise ValueError("Invalid engine-cycle range.")
 
-            self.rul_ring.set_values(
-                self.predicted_rul,
-                "#16BDE0",
-            )
+        except (TypeError, ValueError, OverflowError):
+            self.predicted_rul = None
+            self.rul_ring.set_values(0, "#16BDE0")
+            return
+
+        remaining = total_cycles - current_cycle
+        self.predicted_rul = min(
+            remaining,
+            self.rul_ring.MAX_RUL,
+        )
+
+        self.rul_ring.set_values(
+            self.predicted_rul,
+            "#16BDE0",
+        )
 
     def reset(self):
-        self.current_cycle = None
         self.predicted_rul = None
-        self.maintenance_status = None
-        self.maintenance_recommendation = None
 
         self.rul_ring.set_values(0, "#16BDE0")
 
@@ -1190,6 +1238,11 @@ class EngineCyclePanel(GlassPanel):
             )
 
         for key in self.trend_labels:
+            self._stop_tracked_animation(
+                self._count_animations,
+                key,
+            )
+
             self.trend_labels[key].setText("-- / 21")
             self._animate_trend_bar(key, 0)
 

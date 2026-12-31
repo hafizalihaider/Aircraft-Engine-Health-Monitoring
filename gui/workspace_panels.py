@@ -10,10 +10,16 @@ from PySide6.QtGui import (
     QPainter, QPen
 )
 from PySide6.QtWidgets import (
-    QVBoxLayout, QHBoxLayout, QLabel,
-    QComboBox, QPushButton, QTableWidget, QTableWidgetItem,
-    QHeaderView, QSizePolicy, QGraphicsDropShadowEffect,
-    QFrame, QToolButton, QDialog
+    QVBoxLayout,
+    QHBoxLayout,
+    QLabel,
+    QComboBox,
+    QPushButton,
+    QSizePolicy,
+    QGraphicsDropShadowEffect,
+    QFrame,
+    QToolButton,
+    QDialog,
 )
 from gui.glass_effect import GlassPanel
 
@@ -451,9 +457,11 @@ class AnimatedActionButton(QPushButton):
         self.animation_group.start()
 
     def enterEvent(self, event):
+        self.animate_glow(True)
         super().enterEvent(event)
 
     def leaveEvent(self, event):
+        self.animate_glow(False)
         super().leaveEvent(event)
 
 
@@ -1628,19 +1636,6 @@ class EngineSelectionPanel(GlassPanel):
     # DATASET ERROR
     # ---------------------------------------------------------
 
-    def set_dataset_error(
-        self,
-        message="Dataset could not be loaded"
-    ):
-        self.current_subset = ""
-        self._clear_dataset_selection()
-
-        show_glass_notification(
-            self,
-            "Dataset Error",
-            message,
-            "error"
-        )
 
     # ---------------------------------------------------------
     # GET SELECTION
@@ -1710,231 +1705,3 @@ class EngineSelectionPanel(GlassPanel):
 
         self._update_readiness()
 
-class PredictionHistoryPanel(GlassPanel):
-    refresh_requested = Signal()
-    back_requested = Signal()
-
-    def __init__(self, parent=None):
-        super().__init__(parent)
-
-        layout = QVBoxLayout(self)
-        layout.setContentsMargins(20, 18, 20, 18)
-        layout.setSpacing(12)
-
-        top = QHBoxLayout()
-
-        heading = QLabel("PREDICTION HISTORY")
-
-        heading.setStyleSheet("""
-            color: white;
-            font-size: 17px;
-            font-weight: 700;
-            letter-spacing: 1px;
-            background: transparent;
-        """)
-
-        top.addWidget(make_heading_icon())
-        top.addWidget(heading)
-        top.addStretch()
-
-        self.refresh_button = QPushButton("REFRESH")
-        self.back_button = QPushButton("BACK")
-
-        top.addWidget(self.refresh_button)
-        top.addWidget(self.back_button)
-
-        layout.addLayout(top)
-
-        self.record_count = QLabel(
-            "Saved prediction records"
-        )
-
-        self.record_count.setStyleSheet("""
-            color: rgba(215,235,250,190);
-            font-size: 10px;
-            background: transparent;
-        """)
-
-        layout.addWidget(self.record_count)
-
-        self.table = QTableWidget(0, 8)
-
-        self.table.setHorizontalHeaderLabels([
-            "Record ID",
-            "Dataset",
-            "Engine ID",
-            "Cycle",
-            "Predicted RUL",
-            "Status",
-            "Recommendation",
-            "Created At"
-        ])
-
-        self.table.setEditTriggers(
-            QTableWidget.EditTrigger.NoEditTriggers
-        )
-
-        self.table.setSelectionBehavior(
-            QTableWidget.SelectionBehavior.SelectRows
-        )
-
-        self.table.setSelectionMode(
-            QTableWidget.SelectionMode.SingleSelection
-        )
-
-        self.table.verticalHeader().setVisible(False)
-        self.table.setWordWrap(True)
-
-        header = self.table.horizontalHeader()
-
-        header.setSectionResizeMode(
-            QHeaderView.ResizeMode.ResizeToContents
-        )
-
-        header.setSectionResizeMode(
-            6,
-            QHeaderView.ResizeMode.Stretch
-        )
-
-        self.table.setStyleSheet("""
-            QTableWidget {
-                color: rgba(240,248,255,235);
-                background: rgba(5,25,48,85);
-                border: 1px solid rgba(205,235,255,65);
-                border-radius: 8px;
-                gridline-color: rgba(205,235,255,35);
-                font-size: 10px;
-            }
-
-            QHeaderView::section {
-                color: white;
-                background: rgba(55,105,145,150);
-                border: none;
-                padding: 8px 4px;
-                font-size: 10px;
-                font-weight: 700;
-            }
-
-            QTableWidget::item {
-                padding: 6px 4px;
-            }
-
-            QTableWidget::item:selected {
-                background: rgba(35,145,195,145);
-            }
-        """)
-
-        layout.addWidget(self.table)
-
-        self.empty_label = QLabel(
-            "No saved predictions yet."
-        )
-
-        self.empty_label.setAlignment(
-            Qt.AlignmentFlag.AlignCenter
-        )
-
-        self.empty_label.setStyleSheet("""
-            color: rgba(215,235,250,170);
-            font-size: 12px;
-            background: transparent;
-        """)
-
-        layout.addWidget(self.empty_label)
-
-        self.setStyleSheet("""
-            QPushButton {
-                color: white;
-                background: rgba(100,145,180,65);
-                border: 1px solid rgba(205,235,255,90);
-                border-radius: 7px;
-                padding: 8px 12px;
-                font-size: 10px;
-                font-weight: 700;
-            }
-
-            QPushButton:hover {
-                background: rgba(30,82,112,155);
-                border: 1px solid #48D9FF;
-            }
-        """)
-
-        self.refresh_button.clicked.connect(
-            self.refresh_requested.emit
-        )
-
-        self.back_button.clicked.connect(
-            self.back_requested.emit
-        )
-
-        self.table.cellDoubleClicked.connect(
-            self.show_record_details
-        )
-
-        self.records = []
-
-    def set_records(self, records):
-        self.records = records
-        self.table.setRowCount(len(records))
-
-        for row, record in enumerate(records):
-            values = [
-                str(record[0]),
-                str(record[1]),
-                str(record[2]),
-                str(record[3]),
-                f"{float(record[4]):.2f}",
-                str(record[5]),
-                str(record[6]),
-                str(record[7])
-            ]
-
-            for column, value in enumerate(values):
-                item = QTableWidgetItem(value)
-
-                item.setFlags(
-                    item.flags()
-                    & ~Qt.ItemFlag.ItemIsEditable
-                )
-
-                self.table.setItem(
-                    row,
-                    column,
-                    item
-                )
-
-        self.record_count.setText(
-            f"{len(records)} saved prediction record(s)"
-        )
-
-        self.empty_label.setVisible(
-            not records
-        )
-
-        self.table.setVisible(
-            bool(records)
-        )
-
-    def show_record_details(self, row, column):
-        if row < 0 or row >= len(self.records):
-            return
-
-        record = self.records[row]
-
-        details = (
-            f"Record ID: {record[0]}\n"
-            f"Dataset: {record[1]}\n"
-            f"Engine ID: {record[2]}\n"
-            f"Final cycle: {record[3]}\n"
-            f"Predicted RUL: {float(record[4]):.2f} cycles\n"
-            f"Maintenance status: {record[5]}\n"
-            f"Recommendation: {record[6]}\n"
-            f"Created at: {record[7]}"
-        )
-
-        show_glass_notification(
-            self,
-            "Prediction Record Details",
-            details,
-            "info"
-        )

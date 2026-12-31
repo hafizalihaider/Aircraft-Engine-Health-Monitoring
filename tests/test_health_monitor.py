@@ -1,5 +1,6 @@
 
 import sys
+import pytest
 from pathlib import Path
 
 # Add the project root to Python's import path.
@@ -37,7 +38,36 @@ def test_health_monitor_chronological_trend_analysis():
     assert status["stable_sensors"] == 0
 
 
+
+
+def test_health_monitor_empty_engine():
+    monitor = HealthMonitor(Engine(1))
+
+    assert monitor.get_sensor_measurements() == {}
+    assert monitor.get_sensor_trends() == {}
+    assert monitor.get_health_status() == "Insufficient data"
+
+
+def test_health_monitor_mixed_sensor_trends():
+    engine = Engine(1)
+
+    initial = [100.0] * 21
+    final = (
+        [110.0] * 7
+        + [90.0] * 6
+        + [100.0] * 8
+    )
+
+    engine.add_cycle(EngineCycle(1, [1.0] * 3, initial))
+    engine.add_cycle(EngineCycle(2, [1.0] * 3, final))
+
+    status = HealthMonitor(engine).get_health_status()
+
+    assert status == {
+        "increasing_sensors": 7,
+        "decreasing_sensors": 6,
+        "stable_sensors": 8,
+    }
+
 if __name__ == "__main__":
-    test_health_monitor_chronological_trend_analysis()
-    print("HealthMonitor chronological trend analysis: PASS")
-    print("HealthMonitor sensor counts: PASS")
+    raise SystemExit(pytest.main([__file__, "-v"]))

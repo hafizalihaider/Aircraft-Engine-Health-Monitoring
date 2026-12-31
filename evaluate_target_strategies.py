@@ -27,11 +27,12 @@ import main
 from src.rul_predictor import RULPredictor
 
 
+PROJECT_DIR = Path(__file__).resolve().parent
 OUTPUT_DIR = (
-    Path("evaluation_reports")
+    PROJECT_DIR
+    / "evaluation_reports"
     / "pseudotest_target_strategy"
 )
-OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
 
 SEEDS = [42, 21, 7, 13, 99]
 
@@ -39,7 +40,6 @@ RESULTS_PATH = OUTPUT_DIR / "five_seed_validation_results.csv"
 METADATA_PATH = OUTPUT_DIR / "five_seed_experiment_metadata.json"
 
 MAX_RUL = float(train_model.MAX_RUL)
-RANDOM_STATE = train_model.RANDOM_STATE
 VALIDATION_SIZE = train_model.VALIDATION_SIZE
 
 FEATURES = train_model.FEATURE_COLUMNS
@@ -61,20 +61,17 @@ def macro_engine_metrics(actual, predicted, engine_ids):
         evaluation["actual"] - evaluation["predicted"]
     ).abs()
 
-    evaluation["squared_error"] = (
-        evaluation["actual"] - evaluation["predicted"]
-    ) ** 2
-
     per_engine = evaluation.groupby("engine_id").agg(
         mae=("absolute_error", "mean"),
-        mse=("squared_error", "mean"),
     )
 
-    per_engine["rmse"] = np.sqrt(per_engine["mse"])
+    # Exactly one observation is evaluated per engine.
+    # Therefore each engine's RMSE equals its MAE.
+    macro_mae = float(per_engine["mae"].mean())
 
     return {
-        "macro_mae": float(per_engine["mae"].mean()),
-        "macro_rmse": float(per_engine["rmse"].mean()),
+        "macro_mae": macro_mae,
+        "macro_rmse": macro_mae,
         "per_engine": per_engine.reset_index(),
     }
 
@@ -144,8 +141,6 @@ def prepare_split(subset, seed):
 
     # Use only observable test-file cycle numbers.
     # Do not read official RUL labels.
-    test_path = main.dataset_dir / f"test_{subset}.txt"
-
     test_dataframe = main.load_dataset(subset)
 
     test_final_cycles = (
@@ -158,6 +153,16 @@ def prepare_split(subset, seed):
     if len(test_final_cycles) == 0:
         raise RuntimeError(
             f"{subset}: no test final-cycle observations found."
+        )
+
+    if not validation_engines:
+        raise RuntimeError(
+            f"{subset}: validation split contains no engines."
+        )
+
+    if np.any(test_final_cycles < 1):
+        raise RuntimeError(
+            f"{subset}: invalid test final-cycle values."
         )
 
     # Deterministically map validation engines across the
@@ -188,6 +193,12 @@ def prepare_split(subset, seed):
         engine_max_cycle = int(
             engine_rows["cycle"].max()
         )
+
+        if engine_max_cycle < 2:
+            raise RuntimeError(
+                f"{subset}, engine {engine_id}: "
+                "at least two cycles are required."
+            )
 
         # Keep the simulated observation before failure.
         cutoff = min(
@@ -256,6 +267,11 @@ def run_experiment(
 ):
     """Train one model and evaluate simulated truncated engines."""
 
+    if strategy not in {"capped", "uncapped"}:
+        raise ValueError(
+            f"Unsupported target strategy: {strategy!r}"
+        )
+
     target = (
         split["capped_train"]
         if strategy == "capped"
@@ -281,8 +297,20 @@ def run_experiment(
     if raw_predictions.shape != actual.shape:
         raise ValueError("Prediction count mismatch.")
 
+    if len(actual) == 0:
+        raise ValueError("Validation set is empty.")
+
+    if not np.isfinite(actual).all():
+        raise ValueError("Non-finite validation targets detected.")
+
     if not np.isfinite(raw_predictions).all():
         raise ValueError("Non-finite predictions detected.")
+
+    if len(split["validation_engines"]) != len(actual):
+        raise ValueError("Validation engine ID count mismatch.")
+
+    if len(np.unique(split["validation_engines"])) != len(actual):
+        raise ValueError("Duplicate validation engine IDs detected.")
 
     clipped_predictions = np.clip(
         raw_predictions,
@@ -310,31 +338,7 @@ def run_experiment(
 
     engine_errors.to_csv(
         OUTPUT_DIR / (
-            f"{subset}_{strategy}_engine_errors.csv"
-        ),
-        index=False,
-    )
-    engine_errors = pd.DataFrame({
-        "dataset": subset,
-        "model_name": model_name,
-        "strategy": strategy,
-        "engine_id": split["validation_engines"],
-        "actual_rul": actual,
-        "raw_prediction": raw_predictions,
-        "clipped_prediction": clipped_predictions,
-    })
-
-    engine_errors["absolute_error"] = np.abs(
-        actual - clipped_predictions
-    )
-
-    engine_errors["signed_error"] = (
-        clipped_predictions - actual
-    )
-
-    engine_errors.to_csv(
-        OUTPUT_DIR / (
-            f"{subset}_{strategy}_engine_errors.csv"
+            f"{subset}_{strategy}_seed_{seed}_engine_errors.csv"
         ),
         index=False,
     )
@@ -385,8 +389,34 @@ def main_experiment():
         "official_test_rul_labels_used": False,
         "production_artifacts_modified": False,
         "target_strategies": ["capped", "uncapped"],
+        "validation_observations_per_engine": 1,
+        "macro_rmse_equals_macro_mae": True,
         "splits": {},
     }
+
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+
+    def save_progress():
+        metadata["successful_runs"] = sum(
+            item["status"] == "success"
+            for item in results
+        )
+        metadata["failed_runs"] = sum(
+            item["status"] == "failed"
+            for item in results
+        )
+
+        pd.DataFrame(results).to_csv(
+            RESULTS_PATH,
+            index=False,
+        )
+
+        METADATA_PATH.write_text(
+            json.dumps(metadata, indent=4, default=int),
+            encoding="utf-8",
+        )
+
+    save_progress()
 
     for seed in SEEDS:
         print("\n" + "#" * 75)
@@ -398,11 +428,28 @@ def main_experiment():
             print(f"{subset} | SEED {seed}")
             print("=" * 70)
 
-            model_name, model_factory = (
-                get_selected_production_algorithm(subset)
-            )
+            try:
+                model_name, model_factory = (
+                    get_selected_production_algorithm(subset)
+                )
+                split = prepare_split(subset, seed)
 
-            split = prepare_split(subset, seed)
+            except Exception as exc:
+                error = f"{type(exc).__name__}: {exc}"
+                print(f"[SETUP FAILED] {error}")
+
+                for strategy in ("capped", "uncapped"):
+                    results.append({
+                        "dataset": subset,
+                        "model_name": None,
+                        "strategy": strategy,
+                        "seed": seed,
+                        "status": "failed",
+                        "error": f"Setup failed: {error}",
+                    })
+
+                save_progress()
+                continue
 
             split_key = f"{subset}_seed_{seed}"
 
@@ -456,25 +503,9 @@ def main_experiment():
                     results.append(result)
                     print(f"[FAILED] {result['error']}")
 
-                pd.DataFrame(results).to_csv(
-                    RESULTS_PATH,
-                    index=False,
-                )
+                save_progress()
 
-    metadata["successful_runs"] = sum(
-        item["status"] == "success"
-        for item in results
-    )
-
-    metadata["failed_runs"] = sum(
-        item["status"] == "failed"
-        for item in results
-    )
-
-    METADATA_PATH.write_text(
-        json.dumps(metadata, indent=4, default=int),
-        encoding="utf-8",
-    )
+    save_progress()
 
     print("\n" + "=" * 75)
     print("FIVE-SEED SUMMARY")
@@ -488,18 +519,6 @@ def main_experiment():
     if successful:
         report = pd.DataFrame(successful)
 
-        report["improvement"] = (
-            report.groupby(["dataset", "seed"])[
-                "clipped_macro_mae"
-            ].transform(
-                lambda values: (
-                    values.iloc[0] - values.iloc[1]
-                    if len(values) == 2
-                    else np.nan
-                )
-            )
-        )
-
         paired = report.pivot_table(
             index=["dataset", "seed"],
             columns="strategy",
@@ -509,6 +528,8 @@ def main_experiment():
         paired["improvement"] = (
             paired["capped"] - paired["uncapped"]
         )
+
+        paired = paired.dropna(subset=["improvement"])
 
         print("\n=== PAIRED RESULTS: POSITIVE FAVORS UNCAPPED ===")
         print(paired.to_string(index=False))

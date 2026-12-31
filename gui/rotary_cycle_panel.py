@@ -312,6 +312,7 @@ class RotaryCyclePanel(GlassPanel):
         self._resetting = False
         self._emit_timer.stop()
         self._pending_cycle = None
+        self._dragging = False
         for animation in (
             self._fraction_animation,
             self._number_animation,
@@ -368,6 +369,11 @@ class RotaryCyclePanel(GlassPanel):
             self.minimum_cycle,
             min(self.maximum_cycle, cycle)
         )
+
+        # Discard any delayed interaction from the previous selection.
+        self._emit_timer.stop()
+        self._pending_cycle = None
+        self._dragging = False
 
         changed = cycle != self.current_cycle
         self.current_cycle = cycle
@@ -810,8 +816,7 @@ class RotaryCyclePanel(GlassPanel):
         self,
         painter,
         rect,
-        radius=9,
-        strong=False
+        radius=9
     ):
         """
         Delegate inner-surface rendering to the shared glass component.
@@ -1246,8 +1251,7 @@ class RotaryCyclePanel(GlassPanel):
             self._draw_glass_surface(
                 painter,
                 readout_rect,
-                radius=int(readout_radius),
-                strong=True
+                radius=int(readout_radius)
             )
 
             painter.setBrush(Qt.BrushStyle.NoBrush)
@@ -1363,3 +1367,5 @@ class RotaryCyclePanel(GlassPanel):
 
         finally:
             painter.end()
+
+

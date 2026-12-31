@@ -2400,10 +2400,3 @@ class Engine3DPanel(GlassPanel):
         except (TypeError, ValueError):
             return None
 
-    @property
-    def is_vtk_ready(self):
-        return self._vtk_ready
-
-    @property
-    def initialization_error(self):
-        return self._initialization_error

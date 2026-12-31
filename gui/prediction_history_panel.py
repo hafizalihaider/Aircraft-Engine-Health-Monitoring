@@ -1,12 +1,13 @@
 import csv
+import math
 from datetime import datetime
 
 from PySide6.QtCore import (
-    Qt, QRectF, QSize, Signal, QVariantAnimation,
+    Qt, QSize, Signal, QVariantAnimation,
     QPropertyAnimation, QEasingCurve, QDate, QTime, QDateTime, QTimer
 )
 from PySide6.QtGui import (
-    QColor, QPen, QLinearGradient, QPalette,
+    QColor, QPalette,
     QIcon, QDoubleValidator, QIntValidator, QStandardItem,
 )
 from PySide6.QtWidgets import (
@@ -206,7 +207,6 @@ class FilterActionButton(QPushButton):
     def __init__(self, icon_name, text, accent, parent=None):
         super().__init__(text, parent)
 
-        self.accent = accent
 
         # Use the project's custom SVG icon in the button's accent color.
         self.setIcon(svg_icon(icon_name, accent, 19))
@@ -275,7 +275,6 @@ class HistoryStatistic(GlassSurface):
     ):
         super().__init__(parent)
 
-        self.accent = QColor(accent)
         self.current_value = 0
 
         self.animation = QVariantAnimation(self)
@@ -798,58 +797,6 @@ class GlassDateTimeDialog(QDialog):
 
 
     @staticmethod
-    def _make_panel_heading(title_text, subtitle_text):
-        """Create a heading using the Engine Control reference design."""
-
-        container = QWidget()
-        layout = QHBoxLayout(container)
-        layout.setContentsMargins(0, 0, 0, 0)
-        layout.setSpacing(8)
-
-        icon_label = QLabel()
-        icon_label.setFixedSize(27, 27)
-        icon_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        icon_label.setPixmap(
-            svg_icon("intelligence", "#69D9FF", 25).pixmap(27, 27)
-        )
-        icon_label.setStyleSheet(
-            "background:transparent;border:none;"
-        )
-
-        text_layout = QVBoxLayout()
-        text_layout.setContentsMargins(0, 0, 0, 0)
-        text_layout.setSpacing(2)
-
-        title = QLabel(title_text)
-        title.setStyleSheet("""
-            color:#F0F8FF;
-            font-size:14px;
-            font-weight:800;
-            letter-spacing:0.8px;
-            background:transparent;
-            border:none;
-        """)
-
-        subtitle = QLabel(subtitle_text)
-        subtitle.setStyleSheet("""
-            color:rgba(155,205,235,190);
-            font-size:8px;
-            font-weight:700;
-            letter-spacing:1px;
-            background:transparent;
-            border:none;
-        """)
-
-        text_layout.addWidget(title)
-        text_layout.addWidget(subtitle)
-
-        layout.addWidget(icon_label)
-        layout.addLayout(text_layout)
-        layout.addStretch(1)
-
-        return container
-
-    @staticmethod
     def _style_picker_combo(combo):
         combo.setFixedHeight(34)
         combo.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -1165,7 +1112,6 @@ class DateTimeField(QWidget):
 
     def __init__(self, placeholder, parent=None):
         super().__init__(parent)
-        self.placeholder = placeholder
         self.selected_value = None
         self._picker_dialog = None
 
@@ -1880,6 +1826,7 @@ class PredictionHistoryPanel(QWidget):
         "Recommendation",
         "Model",
         "Created At",
+        "Snapshot",
     ]
 
     def __init__(self, parent=None):
@@ -2436,6 +2383,7 @@ class PredictionHistoryPanel(QWidget):
             self.total_stat,
             self.engines_stat,
             self.critical_stat,
+            self.severe_stat,
             self.normal_stat,
         )
 
@@ -3270,10 +3218,6 @@ class PredictionHistoryPanel(QWidget):
         )
 
         self.table.itemDoubleClicked.connect(
-            self._show_record_details
-        )
-
-        self.table.itemDoubleClicked.connect(
             self._show_prediction_details
         )
 
@@ -3367,335 +3311,6 @@ class PredictionHistoryPanel(QWidget):
 
         # Update all enabled/disabled controls.
         self._update_empty_state_controls()
-
-    def _show_record_details(self, item):
-        """
-        Display the original saved prediction snapshot.
-
-        Historical predictions are never recalculated using
-        the currently loaded model.
-        """
-
-        if item is None:
-            return
-
-        record_id = item.text().strip()
-
-        try:
-            record_id = int(record_id)
-        except (TypeError, ValueError):
-            return
-
-        record = next(
-            (
-                entry
-                for entry in self.records
-                if len(entry) >= 1
-                and str(entry[0]).strip() == str(record_id)
-            ),
-            None,
-        )
-
-        if record is None:
-            return
-
-        dialog = QDialog(self)
-        dialog.setWindowTitle(
-            f"Prediction Details — Record {record_id}"
-        )
-        dialog.setMinimumSize(700, 580)
-        dialog.resize(760, 680)
-
-        dialog.setStyleSheet("""
-            QDialog {
-                background: #071B2D;
-                color: #EAF7FF;
-            }
-
-            QLabel {
-                background: transparent;
-                border: none;
-            }
-
-            QScrollArea {
-                background: transparent;
-                border: none;
-            }
-
-            QPushButton {
-                color: #FFFFFF;
-                background: #205B7B;
-                border: 1px solid #69D9FF;
-                border-radius: 7px;
-                padding: 7px 22px;
-                font-size: 10px;
-                font-weight: 900;
-            }
-
-            QPushButton:hover {
-                background: #28799F;
-            }
-        """)
-
-        root = QVBoxLayout(dialog)
-        root.setContentsMargins(16, 14, 16, 14)
-        root.setSpacing(10)
-
-        heading = QLabel(
-            f"PREDICTION DETAILS  |  RECORD #{record_id}"
-        )
-        heading.setStyleSheet("""
-            color: #69D9FF;
-            font-size: 15px;
-            font-weight: 900;
-        """)
-        root.addWidget(heading)
-
-        scroll = QScrollArea()
-        scroll.setWidgetResizable(True)
-
-        content = QWidget()
-        content_layout = QVBoxLayout(content)
-        content_layout.setContentsMargins(5, 5, 5, 5)
-        content_layout.setSpacing(13)
-
-        scroll.setWidget(content)
-        root.addWidget(scroll, 1)
-
-        def add_section(title):
-            label = QLabel(title.upper())
-            label.setStyleSheet("""
-                color: #69D9FF;
-                font-size: 11px;
-                font-weight: 900;
-                padding-top: 5px;
-                padding-bottom: 4px;
-                border-bottom: 1px solid rgba(105,217,255,75);
-            """)
-            content_layout.addWidget(label)
-
-            grid = QGridLayout()
-            grid.setHorizontalSpacing(18)
-            grid.setVerticalSpacing(7)
-
-            content_layout.addLayout(grid)
-
-            return grid
-
-        def format_value(value):
-            if isinstance(value, float):
-                return f"{value:.5f}"
-
-            return str(value)
-
-        def add_pair(grid, row, column, name, value):
-            name_label = QLabel(f"{name}:")
-            name_label.setStyleSheet("""
-                color: #91B7D0;
-                font-size: 10px;
-                font-weight: 700;
-            """)
-
-            value_label = QLabel(
-                format_value(value)
-            )
-            value_label.setWordWrap(True)
-            value_label.setTextInteractionFlags(
-                Qt.TextInteractionFlag.TextSelectableByMouse
-            )
-            value_label.setStyleSheet("""
-                color: #F0F8FF;
-                font-size: 10px;
-                font-weight: 600;
-            """)
-
-            grid.addWidget(name_label, row, column * 2)
-            grid.addWidget(value_label, row, column * 2 + 1)
-
-        # -------------------------------------------------
-        # SNAPSHOT AVAILABILITY
-        # -------------------------------------------------
-
-        snapshot = None
-
-        if len(record) >= 9 and record[8]:
-
-            try:
-                snapshot = (
-                    json.loads(record[8])
-                    if isinstance(record[8], str)
-                    else record[8]
-                )
-
-                if not isinstance(snapshot, dict):
-                    snapshot = None
-
-            except (TypeError, ValueError, json.JSONDecodeError):
-                snapshot = None
-
-        if snapshot is None:
-            unavailable = QLabel(
-                "A complete prediction snapshot is unavailable "
-                "for this record. It may have been created before "
-                "snapshot support was introduced, or its stored "
-                "snapshot data is invalid."
-            )
-            unavailable.setWordWrap(True)
-            unavailable.setStyleSheet("""
-                color: #FFC66D;
-                font-size: 11px;
-                padding: 12px;
-            """)
-            content_layout.addWidget(unavailable)
-
-        else:
-
-            # ---------------------------------------------
-            # PREDICTION SUMMARY
-            # ---------------------------------------------
-
-            summary_grid = add_section(
-                "Prediction Summary"
-            )
-
-            summary_fields = [
-                ("Model", snapshot.get("model_name", "Unknown")),
-                ("Dataset", snapshot.get("dataset", "Unknown")),
-                ("Engine ID", snapshot.get("engine_id", "Unknown")),
-                ("Cycle", snapshot.get("cycle", "Unknown")),
-                ("Maximum Cycle", snapshot.get("max_cycle", "Unknown")),
-                ("Predicted RUL", snapshot.get("predicted_rul", "Unknown")),
-                ("Health Status", snapshot.get("health_status", "Unknown")),
-                ("Maintenance Status", snapshot.get("maintenance_status", "Unknown")),
-                ("Timestamp", record[7]),
-            ]
-
-            for index, (name, value) in enumerate(summary_fields):
-                add_pair(
-                    summary_grid,
-                    index,
-                    0,
-                    name,
-                    value,
-                )
-
-            # ---------------------------------------------
-            # OPERATING SETTINGS
-            # ---------------------------------------------
-
-            settings_grid = add_section(
-                "Operating Settings"
-            )
-
-            settings = snapshot.get(
-                "operating_settings",
-                {},
-            )
-
-            if isinstance(settings, dict):
-                for index, (name, value) in enumerate(
-                    sorted(settings.items())
-                ):
-                    add_pair(
-                        settings_grid,
-                        index,
-                        0,
-                        name,
-                        value,
-                    )
-
-            # ---------------------------------------------
-            # SENSOR READINGS
-            # ---------------------------------------------
-
-            sensor_grid = add_section(
-                "Sensor Readings"
-            )
-
-            sensors = snapshot.get(
-                "sensor_values",
-                {},
-            )
-
-            if isinstance(sensors, dict):
-
-                sensor_items = sorted(
-                    sensors.items(),
-                    key=lambda entry: (
-                        int(entry[0].split("_")[-1])
-                        if entry[0].split("_")[-1].isdigit()
-                        else 0
-                    ),
-                )
-
-                for index, (name, value) in enumerate(
-                    sensor_items
-                ):
-                    add_pair(
-                        sensor_grid,
-                        index // 2,
-                        index % 2,
-                        name,
-                        value,
-                    )
-
-            # ---------------------------------------------
-            # FEATURE VALUES
-            # ---------------------------------------------
-
-            feature_grid = add_section(
-                "Model Input Features"
-            )
-
-            features = snapshot.get(
-                "feature_values",
-                {},
-            )
-
-            if isinstance(features, dict):
-                for index, (name, value) in enumerate(
-                    sorted(features.items())
-                ):
-                    add_pair(
-                        feature_grid,
-                        index // 2,
-                        index % 2,
-                        name,
-                        value,
-                    )
-
-            # ---------------------------------------------
-            # MAINTENANCE RECOMMENDATION
-            # ---------------------------------------------
-
-            recommendation_grid = add_section(
-                "Maintenance Recommendation"
-            )
-
-            add_pair(
-                recommendation_grid,
-                0,
-                0,
-                "Recommendation",
-                snapshot.get(
-                    "recommendation",
-                    record[6],
-                ),
-            )
-
-        content_layout.addStretch(1)
-
-        close_button = QPushButton("CLOSE")
-        close_button.clicked.connect(dialog.accept)
-
-        button_layout = QHBoxLayout()
-        button_layout.addStretch(1)
-        button_layout.addWidget(close_button)
-
-        root.addLayout(button_layout)
-
-        dialog.exec()
-
 
     def _show_prediction_details(self, item):
         """Open the immutable snapshot belonging to the selected record."""
@@ -3938,7 +3553,7 @@ class PredictionHistoryPanel(QWidget):
         except (TypeError, ValueError):
             return None
 
-        return value if value >= 0 else None
+        return value if math.isfinite(value) and value >= 0 else None
 
     @staticmethod
     def _record_datetime(value):
@@ -4073,6 +3688,15 @@ class PredictionHistoryPanel(QWidget):
                     "Invalid Filter Value",
                     f"{label} must be a valid "
                     f"{'whole number' if integer_only else 'number'}.",
+                    "error",
+                )
+                field.setFocus()
+                return False
+
+            if not integer_only and not math.isfinite(value):
+                self.export_notification_requested.emit(
+                    "Invalid Filter Value",
+                    f"{label} must be a finite number.",
                     "error",
                 )
                 field.setFocus()
@@ -4611,15 +4235,77 @@ class PredictionHistoryPanel(QWidget):
     # ---------------------------------------------------------
 
     def _get_export_records(self):
-        return [
-            [
+        exported = []
+
+        for record in self.filtered_records:
+            if len(record) < 8:
+                continue
+
+            snapshot = None
+
+            if len(record) >= 9 and record[8] not in (None, ""):
+                raw_snapshot = record[8]
+
+                if isinstance(raw_snapshot, str):
+                    try:
+                        snapshot = json.loads(raw_snapshot)
+                    except json.JSONDecodeError as error:
+                        raise ValueError(
+                            f"Record ID {record[0]} contains "
+                            "invalid stored snapshot JSON."
+                        ) from error
+                elif isinstance(raw_snapshot, dict):
+                    snapshot = dict(raw_snapshot)
+                else:
+                    raise ValueError(
+                        f"Record ID {record[0]} contains "
+                        "an unsupported snapshot data type."
+                    )
+
+                if not isinstance(snapshot, dict):
+                    raise ValueError(
+                        f"Record ID {record[0]} snapshot "
+                        "must be a JSON object."
+                    )
+
+            model_name = self._get_model_name(record)
+
+            if model_name != "Unknown":
+                if snapshot is None:
+                    snapshot = {"model_name": model_name}
+                else:
+                    snapshot_model = snapshot.get("model_name")
+
+                    if snapshot_model in (None, ""):
+                        snapshot["model_name"] = model_name
+                    elif (
+                        not isinstance(snapshot_model, str)
+                        or snapshot_model.strip() != model_name
+                    ):
+                        raise ValueError(
+                            f"Record ID {record[0]} has conflicting "
+                            "model identity and snapshot data."
+                        )
+
+            snapshot_json = (
+                json.dumps(
+                    snapshot,
+                    ensure_ascii=False,
+                    allow_nan=False,
+                    separators=(",", ":"),
+                )
+                if snapshot is not None
+                else ""
+            )
+
+            exported.append([
                 *list(record[:7]),
-                self._get_model_name(record),
+                model_name,
                 record[7],
-            ]
-            for record in self.filtered_records
-            if len(record) >= 8
-        ]
+                snapshot_json,
+            ])
+
+        return exported
 
     def _get_export_records_or_notify(self):
         records = self._get_export_records()
@@ -4755,9 +4441,7 @@ class PredictionHistoryPanel(QWidget):
 
         QTimer.singleShot(0, exporter)
 
-    def _get_export_path(
-        self, title, filename, file_filter, extension
-    ):
+    def _get_export_path(self, title, file_filter, extension):
         timestamp = datetime.now().strftime("%Y-%m-%d_%I-%M-%p")
 
         if extension.lower() == ".pdf":
@@ -4828,6 +4512,11 @@ class PredictionHistoryPanel(QWidget):
                 "recommendation",
                 "maintenance recommendation",
             },
+            "model": {
+                "model",
+                "model name",
+                "prediction model",
+            },
             "created at": {
                 "created at",
                 "timestamp",
@@ -4848,10 +4537,20 @@ class PredictionHistoryPanel(QWidget):
         mapping = {}
 
         for canonical, accepted in aliases.items():
-            for index, header in enumerate(normalized):
-                if header in accepted:
-                    mapping[canonical] = index
-                    break
+            matches = [
+                index
+                for index, header in enumerate(normalized)
+                if header in accepted
+            ]
+
+            if len(matches) > 1:
+                raise ValueError(
+                    f"Multiple columns map to the import field "
+                    f"'{canonical}'. Remove the duplicate column."
+                )
+
+            if matches:
+                mapping[canonical] = matches[0]
 
         required = {
             "dataset",
@@ -4953,6 +4652,7 @@ class PredictionHistoryPanel(QWidget):
 
             created_at = cell("created at")
             snapshot = cell("snapshot")
+            model_name = cell("model")
 
             if snapshot in ("", None):
                 snapshot = None
@@ -4970,6 +4670,29 @@ class PredictionHistoryPanel(QWidget):
                 raise ValueError(
                     "An imported prediction snapshot must be a JSON object."
                 )
+
+            model_name = (
+                str(model_name).strip()
+                if model_name not in (None, "")
+                else None
+            )
+
+            if model_name and model_name.casefold() != "unknown":
+                if snapshot is None:
+                    snapshot = {"model_name": model_name}
+                else:
+                    snapshot_model = snapshot.get("model_name")
+
+                    if snapshot_model in (None, ""):
+                        snapshot["model_name"] = model_name
+                    elif (
+                        not isinstance(snapshot_model, str)
+                        or snapshot_model.strip() != model_name
+                    ):
+                        raise ValueError(
+                            "The imported Model column conflicts "
+                            "with the model identity in its Snapshot."
+                        )
 
             imported.append({
                 "subset": str(
@@ -5188,7 +4911,6 @@ class PredictionHistoryPanel(QWidget):
 
         path = self._get_export_path(
             "Export Prediction History as CSV",
-            "prediction_history.csv",
             "CSV Files (*.csv)",
             ".csv",
         )
@@ -5224,7 +4946,6 @@ class PredictionHistoryPanel(QWidget):
 
         path = self._get_export_path(
             "Export Prediction History as Excel",
-            "prediction_history.xlsx",
             "Excel Workbook (*.xlsx)",
             ".xlsx",
         )
@@ -5335,7 +5056,7 @@ class PredictionHistoryPanel(QWidget):
 
                 sheet.row_dimensions[row_index].height = 25
 
-            widths = [13, 13, 13, 12, 18, 19, 55, 24, 23]
+            widths = [13, 13, 13, 12, 18, 19, 55, 24, 23, 60]
 
             for index, width in enumerate(widths, start=1):
                 sheet.column_dimensions[
@@ -5438,7 +5159,6 @@ class PredictionHistoryPanel(QWidget):
 
         path = self._get_export_path(
             "Export Prediction History as JSON",
-            "prediction_history.json",
             "JSON Files (*.json)",
             ".json",
         )

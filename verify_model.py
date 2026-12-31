@@ -1,31 +1,21 @@
 
 """
-Verify all candidate models and selected final models.
+Verify candidate artifacts and approved production models.
 
 Candidate artifacts:
-    models/
-        linear_regression/
-            FD001_linear_regression.joblib
-            FD002_linear_regression.joblib
-        random_forest/
-            FD001_random_forest.joblib
-            FD002_random_forest.joblib
-        svr/
-            FD001_svr.joblib
-        xgboost/
-            FD001_xgboost.joblib
+    models/<algorithm_slug>/<subset>_<algorithm_slug>.joblib
 
-Selected artifacts:
-    models/
-        FD001_random_forest.joblib
-        FD002_xgboost.joblib
-        FD003_svr.joblib
-        FD004_linear_regression.joblib
+Approved production artifacts:
+    models/FD001_svr.joblib
+    models/FD002_xgboost.joblib
+    models/FD003_xgboost.joblib
+    models/FD004_random_forest.joblib
 
 Run:
     python verify_model.py
 
-This script does not train, modify, or delete model artifacts.
+This script validates artifacts without training, modifying,
+deleting, or automatically replacing model files.
 """
 
 import re
@@ -58,13 +48,21 @@ SELECTED_FILENAME_PATTERN = re.compile(
     r"^(FD00[1-4])_([a-z0-9_]+)\.joblib$"
 )
 
+# Immutable production assignments. Experimental winners cannot change these.
+PRODUCTION_MODEL_MAPPING = {
+    "FD001": "svr",
+    "FD002": "xgboost",
+    "FD003": "xgboost",
+    "FD004": "random_forest",
+}
+
 
 # ============================================================
 # VALIDATE ONE MODEL ARTIFACT
 # ============================================================
 
-def validate_model_artifact(path):
-    """Deserialize and structurally validate one predictor."""
+def validate_model_artifact(path, expected_model_name):
+    """Validate artifact structure and expected algorithm identity."""
 
     path = Path(path)
 
@@ -87,20 +85,54 @@ def validate_model_artifact(path):
         )
 
     if getattr(predictor, "_is_trained", False) is not True:
-        raise ValueError(
-            "Predictor is not marked as trained."
-        )
+        raise ValueError("Predictor is not marked as trained.")
 
-    if predictor._feature_count != EXPECTED_FEATURE_COUNT:
+    feature_count = getattr(
+        predictor,
+        "_feature_count",
+        None,
+    )
+
+    if feature_count != EXPECTED_FEATURE_COUNT:
         raise ValueError(
             f"Incorrect feature count. Expected "
-            f"{EXPECTED_FEATURE_COUNT}, received "
-            f"{predictor._feature_count}."
+            f"{EXPECTED_FEATURE_COUNT}, received {feature_count}."
         )
 
-    if predictor.feature_names != FEATURE_COLUMNS:
+    if predictor.feature_names is None:
+        raise ValueError("Predictor feature metadata is missing.")
+
+    if list(predictor.feature_names) != FEATURE_COLUMNS:
         raise ValueError(
             "Feature names or feature ordering do not match."
+        )
+
+    identity = predictor.get_model_identity()
+
+    if not isinstance(identity, dict):
+        raise ValueError(
+            "Model identity metadata is missing or invalid."
+        )
+
+    actual_name = identity.get("name")
+    actual_slug = identity.get("slug")
+
+    expected_slug = re.sub(
+        r"[^a-z0-9]+",
+        "_",
+        expected_model_name.lower(),
+    ).strip("_")
+
+    if actual_name != expected_model_name:
+        raise ValueError(
+            f"Algorithm identity mismatch. Expected "
+            f"'{expected_model_name}', received '{actual_name}'."
+        )
+
+    if actual_slug != expected_slug:
+        raise ValueError(
+            f"Algorithm slug mismatch. Expected "
+            f"'{expected_slug}', received '{actual_slug}'."
         )
 
     sample = pd.DataFrame(
@@ -127,7 +159,6 @@ def validate_model_artifact(path):
         )
 
     return predictor
-
 
 # ============================================================
 # DISCOVER CANDIDATE ARTIFACTS
@@ -224,7 +255,7 @@ def verify_candidate_models(registry):
                 continue
 
             try:
-                validate_model_artifact(path)
+                validate_model_artifact(path, model_name)
 
                 verified += 1
 
@@ -278,6 +309,7 @@ def discover_selected_artifacts():
         subset: []
         for subset in EXPECTED_SUBSETS
     }
+    unexpected = []
 
     for path in MODEL_DIR.glob("*.joblib"):
         match = SELECTED_FILENAME_PATTERN.fullmatch(
@@ -285,11 +317,8 @@ def discover_selected_artifacts():
         )
 
         if match is None:
-            raise ValueError(
-                f"Unexpected root-level model artifact: "
-                f"{path.name}. Selected models must use "
-                "FD00x_algorithm_name.joblib naming."
-            )
+            unexpected.append(path)
+            continue
 
         subset, algorithm_slug = match.groups()
 
@@ -297,7 +326,7 @@ def discover_selected_artifacts():
             (algorithm_slug, path)
         )
 
-    return selected
+    return selected, unexpected
 
 
 # ============================================================
@@ -311,10 +340,15 @@ def verify_selected_models(registry):
     print("SELECTED MODEL VERIFICATION")
     print("=" * 72)
 
-    selected = discover_selected_artifacts()
+    selected, unexpected = discover_selected_artifacts()
 
-    registered_slugs = {
-        model_slug(name)
+    for path in unexpected:
+        print(
+            f"[UNEXPECTED] Root-level artifact: {path.name}"
+        )
+
+    registered_models = {
+        model_slug(name): name
         for name in registry
     }
 
@@ -347,43 +381,58 @@ def verify_selected_models(registry):
                 f"[DUPLICATE] {subset}: {filenames}"
             )
 
-            continue
+        expected_slug = PRODUCTION_MODEL_MAPPING[subset]
 
-        algorithm_slug, path = matches[0]
+        # Validate every artifact, including duplicates.
+        for algorithm_slug, path in matches:
+            if algorithm_slug != expected_slug:
+                failed += 1
 
-        if algorithm_slug not in registered_slugs:
-            failed += 1
+                print(
+                    f"[FAILED] {path.name}: Production mapping requires "
+                    f"'{expected_slug}' for {subset}, received "
+                    f"'{algorithm_slug}'."
+                )
 
-            print(
-                f"[FAILED] {path.name}: "
-                "Algorithm is not registered in train_model.py."
-            )
+                continue
 
-            continue
+            if algorithm_slug not in registered_models:
+                failed += 1
 
-        try:
-            validate_model_artifact(path)
+                print(
+                    f"[FAILED] {path.name}: "
+                    "Algorithm is not registered in train_model.py."
+                )
 
-            verified += 1
+                continue
 
-            print(
-                f"[VERIFIED] {subset} | "
-                f"{algorithm_slug} | {path.name}"
-            )
+            try:
+                validate_model_artifact(
+                    path,
+                    registered_models[algorithm_slug],
+                )
 
-        except Exception as exc:
-            failed += 1
+                verified += 1
 
-            print(
-                f"[FAILED] {path.name}: "
-                f"{type(exc).__name__}: {exc}"
-            )
+                print(
+                    f"[VERIFIED] {subset} | "
+                    f"{algorithm_slug} | {path.name}"
+                )
+
+            except Exception as exc:
+                failed += 1
+
+                print(
+                    f"[FAILED] {path.name}: "
+                    f"{type(exc).__name__}: {exc}"
+                )
 
     return {
         "verified": verified,
         "failed": failed,
         "missing": missing,
         "duplicate": duplicate,
+        "unexpected": len(unexpected),
     }
 
 
@@ -455,6 +504,9 @@ def main():
     print(
         f"  Duplicate: {selected_results['duplicate']}"
     )
+    print(
+        f"  Unexpected: {selected_results['unexpected']}"
+    )
 
     expected_candidate_count = (
         len(registry) * len(EXPECTED_SUBSETS)
@@ -467,6 +519,7 @@ def main():
         and selected_results["failed"] == 0
         and selected_results["missing"] == 0
         and selected_results["duplicate"] == 0
+        and selected_results["unexpected"] == 0
         and candidate_results["verified"]
         == expected_candidate_count
         and selected_results["verified"]
@@ -491,7 +544,7 @@ def main():
     )
 
     print(
-        "Run train_model.py and compare_model.py as required."
+        "Restore missing or invalid artifacts from approved production backups. Do not retrain or change production assignments automatically."
     )
 
     return False

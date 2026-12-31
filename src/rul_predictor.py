@@ -36,7 +36,11 @@ class RULPredictor:
 
     @property
     def feature_names(self):
-        return self._feature_names
+        return (
+            list(self._feature_names)
+            if self._feature_names is not None
+            else None
+        )
 
     @property
     def model_name(self):
@@ -151,10 +155,16 @@ class RULPredictor:
                     "Invalid training feature names"
                 )
 
-        self._model.fit(
-            X_train,
-            y_array,
-        )
+        try:
+            self._model.fit(
+                X_train,
+                y_array,
+            )
+        except Exception:
+            self._is_trained = False
+            self._feature_count = None
+            self._feature_names = None
+            raise
 
         self._feature_count = X_array.shape[1]
         self._feature_names = feature_names
@@ -208,7 +218,14 @@ class RULPredictor:
         predictions = np.asarray(
             self._model.predict(X),
             dtype=float,
-        ).reshape(-1)
+        )
+
+        if predictions.ndim == 2 and predictions.shape[1] == 1:
+            predictions = predictions.reshape(-1)
+        elif predictions.ndim != 1:
+            raise ValueError(
+                "Model generated invalid predictions"
+            )
 
         if (
             len(predictions) != X_array.shape[0]

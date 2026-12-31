@@ -557,7 +557,7 @@ def evaluate_all():
                 MAX_RUL,
             ],
             "prediction_postprocessing": (
-                "Matches main.predict_engine"
+                "Predictions clipped to [0, MAX_RUL], matching main.predict_engine"
             ),
             "feature_columns": main.feature_columns,
             "feature_count": main.EXPECTED_FEATURE_COUNT,
