@@ -3814,7 +3814,7 @@ class PredictionHistoryPanel(QWidget):
         animate_counters=True,
     ):
         if not self._validate_filters():
-            return
+            return False
 
         dataset = self.dataset_filter.currentText()
         selected_status = self.status_filter.currentText()
@@ -3963,8 +3963,7 @@ class PredictionHistoryPanel(QWidget):
         # ---------------------------------------------------------
 
         self._update_empty_state_controls()
-
-
+        return True
 
     def reset_filters(self):
         combos = (

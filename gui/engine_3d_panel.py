@@ -113,7 +113,6 @@ class Engine3DPanel(GlassPanel):
     """
 
     error_occurred = Signal(str, str)
-
     EXPECTED_ACTOR_COUNT = 113
     MAX_RUL = 125.0
 
@@ -284,11 +283,11 @@ class Engine3DPanel(GlassPanel):
         # clipping of a native VTK/OpenGL surface to rounded corners.
         self.viewport_frame.setAttribute(
             Qt.WidgetAttribute.WA_TranslucentBackground,
-            True,
+            False,
         )
         self.viewport_frame.setAttribute(
             Qt.WidgetAttribute.WA_NoSystemBackground,
-            True,
+            False,
         )
         self.viewport_frame.setAutoFillBackground(False)
         self._set_viewport_model_style(False)
@@ -408,7 +407,6 @@ class Engine3DPanel(GlassPanel):
         self.reset_button.clicked.connect(
             self.reset_view
         )
-
         self.xray_button = QPushButton("X-RAY")
         self.xray_button.setCheckable(True)
         self.xray_button.setToolTip(
@@ -417,7 +415,6 @@ class Engine3DPanel(GlassPanel):
         self.xray_button.toggled.connect(
             self.set_xray_mode
         )
-
         self.color_button = QPushButton(
             "COMPONENT COLORS"
         )
@@ -429,7 +426,6 @@ class Engine3DPanel(GlassPanel):
         self.color_button.toggled.connect(
             self.set_component_colors
         )
-
         button_style = (
             "QPushButton{"
             "color:#CBE7F4;"
@@ -482,7 +478,6 @@ class Engine3DPanel(GlassPanel):
         self.explosion_slider.valueChanged.connect(
             self._apply_explosion
         )
-
         self.explosion_slider.setStyleSheet(
             "QSlider::groove:horizontal{"
             "height:4px;"
@@ -2132,17 +2127,9 @@ class Engine3DPanel(GlassPanel):
     # -----------------------------------------------------------------
 
     def _set_viewport_model_style(self, model_visible):
-        """Switch the viewport between transparent and loaded-model states."""
+        """Change viewport appearance without reconfiguring its native surface."""
 
         if model_visible:
-            self.viewport_frame.setAttribute(
-                Qt.WidgetAttribute.WA_TranslucentBackground,
-                False,
-            )
-            self.viewport_frame.setAttribute(
-                Qt.WidgetAttribute.WA_NoSystemBackground,
-                False,
-            )
             self.viewport_frame.setStyleSheet(
                 "QFrame#engine3DViewport{"
                 "background:#061426;"
@@ -2151,14 +2138,6 @@ class Engine3DPanel(GlassPanel):
                 "}"
             )
         else:
-            self.viewport_frame.setAttribute(
-                Qt.WidgetAttribute.WA_TranslucentBackground,
-                True,
-            )
-            self.viewport_frame.setAttribute(
-                Qt.WidgetAttribute.WA_NoSystemBackground,
-                True,
-            )
             self.viewport_frame.setStyleSheet(
                 "QFrame#engine3DViewport{"
                 "background:transparent;"

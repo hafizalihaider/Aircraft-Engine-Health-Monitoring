@@ -18,6 +18,7 @@ from gui.workspace_panels import (
 )
 from gui.prediction_history_panel import PredictionHistoryPanel
 from src.error_handler import get_error_handler
+from src.voice_manager import VoiceManager
 from gui.dashboard_panels import (
     DashboardPanel,
     SensorValuesPanel,
@@ -143,6 +144,8 @@ class MainWindow(QMainWindow):
 
     def __init__(self):
         super().__init__()
+
+        self.voice_manager = VoiceManager(self)
 
         self._error_notification_bridge = ErrorNotificationBridge(self)
 
@@ -400,6 +403,25 @@ class MainWindow(QMainWindow):
         self._apply_system_control_policy(
             checking=False
         )
+
+        if all(
+            state == "ready"
+            for state in (
+                self.dataset_state,
+                self.analysis_state,
+                self.history_state,
+            )
+        ):
+            self.voice_manager.announce(
+                "Aircraft health monitoring system is ready.",
+                priority=4,
+            )
+        else:
+            self.voice_manager.announce(
+                "System initialization completed with errors. "
+                "Please check subsystem status.",
+                priority=8,
+            )
 
         self._log_startup_report()
 
@@ -678,6 +700,17 @@ class MainWindow(QMainWindow):
             notification_type,
         )
 
+    def _on_voice_announcement_failed(self, message):
+        self.dashboard.log_message(
+            f"Voice announcement failed: {message}",
+            "ERROR",
+        )
+        self._show_notification(
+            "Voice Announcement Failed",
+            str(message),
+            "warning",
+        )
+
     # =========================================================
     # APPLICATION ROOT AND SHARED BACKGROUND
     # =========================================================
@@ -861,7 +894,7 @@ class MainWindow(QMainWindow):
         self.trend_panel.setMinimumHeight(230)
         self.trend_panel.chart.setMinimumHeight(110)
 
-        self.console_panel = PythonConsolePanel()
+        self.console_panel = PythonConsolePanel(self.voice_manager)
 
         content_grid.addWidget(
             self.trend_panel,
@@ -888,6 +921,10 @@ class MainWindow(QMainWindow):
     # =========================================================
 
     def _connect_signals(self):
+        self.voice_manager.announcementFailed.connect(
+            self._on_voice_announcement_failed
+        )
+
         self.selection_panel.subset_changed.connect(
             self.load_engine_catalog
         )
@@ -912,7 +949,6 @@ class MainWindow(QMainWindow):
         self.history_panel.refresh_requested.connect(
             self.refresh_history
         )
-
         self.history_panel.back_requested.connect(
             self.open_dashboard
         )
@@ -965,7 +1001,6 @@ class MainWindow(QMainWindow):
             notification_type,
         )
 
-    # =========================================================
     # ANALYSIS DISPLAY
     # =========================================================
 
@@ -1059,6 +1094,11 @@ class MainWindow(QMainWindow):
         if self.dataset_state != "ready":
             return
 
+        # A dataset change invalidates the previous speech context.
+        self._voice_selection_context = None
+        self.voice_manager.cancel_pending()
+        self.voice_manager.interrupt_current()
+
         self.current_subset = ""
         self.engine_ids.clear()
 
@@ -1103,6 +1143,12 @@ class MainWindow(QMainWindow):
                 f"{len(engine_ids)} engines available."
             )
 
+            self.voice_manager.announce(
+                f"Dataset {subset} loaded successfully. "
+                f"{len(engine_ids)} engines are available.",
+                priority=2,
+            )
+
         except Exception as error:
             self.current_subset = ""
             self.engine_ids.clear()
@@ -1113,6 +1159,12 @@ class MainWindow(QMainWindow):
             self.dashboard.log_message(
                 f"Dataset {subset} could not be loaded: {error}",
                 "ERROR",
+            )
+
+            self.voice_manager.announce(
+                f"Dataset {subset} could not be loaded. "
+                "Please verify the selected dataset.",
+                priority=8,
             )
 
             self._show_notification(
@@ -1186,6 +1238,19 @@ class MainWindow(QMainWindow):
                 f"engine {unit_id}..."
             )
 
+            # Remove obsolete routine announcements before this
+            # analysis. Preserve queued failures and critical alerts.
+            self.voice_manager.cancel_pending(
+                prefixes=(
+                    f"Dataset {subset} loaded successfully.",
+                ),
+                contains=(
+                    " analysis completed. Cycle ",
+                ),
+            )
+            self.voice_manager.interrupt_current(
+                contains=" analysis completed. Cycle "
+            )
             result = predict_engine(
                 subset,
                 unit_id,
@@ -1233,10 +1298,65 @@ class MainWindow(QMainWindow):
                 f"History record ID: {result['record_id']}."
             )
 
+            condition_alerts = {
+                "critical": (
+                    "Engine condition is critical. "
+                    "Immediate maintenance assessment is required.",
+                    10,
+                ),
+                "severe warning": (
+                    "Engine condition is severe warning. Urgent maintenance assessment is required.",
+                    8,
+                ),
+                "warning": (
+                    "Engine condition is warning. Schedule maintenance and "
+                    "increase condition monitoring.",
+                    8,
+                ),
+                "caution": (
+                    "Engine condition is caution. Continue enhanced condition monitoring.",
+                    6,
+                ),
+                "normal": (
+                    "Engine condition is normal. Continue routine monitoring.",
+                    2,
+                ),
+            }
+
+            maintenance_status = str(
+                result.get("maintenance_status", "Unavailable")
+            ).strip()
+
+            condition_message, announcement_priority = (
+                condition_alerts.get(
+                    maintenance_status.casefold(),
+                    (
+                        "Maintenance status is unavailable. "
+                        "Review the analysis result.",
+                        8,
+                    ),
+                )
+            )
+
+            self.voice_manager.announce(
+                f"Engine {unit_id} analysis completed. "
+                f"Cycle {result['cycle']}. "
+                f"Predicted remaining useful life: "
+                f"{self._rul_speech_value(result['predicted_rul'])} "
+                f"cycles. {condition_message}",
+                priority=announcement_priority,
+            )
+
         except Exception as error:
             self.dashboard.log_message(
                 f"Analysis operation failed: {error}",
                 "ERROR",
+            )
+
+            self.voice_manager.announce(
+                "Engine analysis could not be completed and saved. "
+                "Please review the system error notification.",
+                priority=8,
             )
 
             self._show_notification(
@@ -1288,6 +1408,42 @@ class MainWindow(QMainWindow):
             self.dashboard.log_message(
                 f"Cycle selection failed: {error}"
             )
+    @staticmethod
+    def _rul_speech_value(value):
+        """Format predicted RUL to the same two-decimal precision as the UI."""
+        from decimal import Decimal, InvalidOperation
+
+        digit_words = {
+            "0": "zero",
+            "1": "one",
+            "2": "two",
+            "3": "three",
+            "4": "four",
+            "5": "five",
+            "6": "six",
+            "7": "seven",
+            "8": "eight",
+            "9": "nine",
+        }
+
+        try:
+            number = Decimal(str(value))
+        except (InvalidOperation, ValueError, TypeError):
+            raise ValueError(
+                f"Invalid predicted RUL value: {value!r}"
+            )
+
+        if not number.is_finite():
+            raise ValueError("Predicted RUL must be finite.")
+
+        rounded = number.quantize(Decimal("0.01"))
+        integer, fractional = format(rounded, ".2f").split(".", 1)
+
+        spoken_digits = " ".join(
+            digit_words[digit] for digit in fractional
+        )
+        return f"{integer} point {spoken_digits}"
+
     def apply_engine_cycle(self, cycle):
         """
         Calculate and save the pending cycle.
@@ -1348,10 +1504,43 @@ class MainWindow(QMainWindow):
                 f"saved successfully. Record ID: {record_id}."
             )
 
+            condition_alerts = {
+                "critical": ("Critical", 10),
+                "severe warning": ("Severe Warning", 8),
+                "warning": ("Warning", 8),
+                "caution": ("Caution", 6),
+                "normal": ("Normal", 2),
+            }
+
+            maintenance_status = str(
+                result.get("maintenance_status", "Unavailable")
+            ).strip()
+
+            condition_label, announcement_priority = (
+                condition_alerts.get(
+                    maintenance_status.casefold(),
+                    ("Unavailable", 8),
+                )
+            )
+
+            self.voice_manager.announce(
+                f"Engine {self.current_unit_id} updated. "
+                f"Cycle {result['cycle']}. "
+                f"Predicted remaining useful life: "
+                f"{self._rul_speech_value(result['predicted_rul'])} "
+                f"cycles. Engine condition is {condition_label}.",
+                priority=announcement_priority,
+            )
+
         except Exception as error:
             self.dashboard.log_message(
                 f"Could not save cycle {cycle}: {error}",
                 "ERROR",
+            )
+
+            self.voice_manager.announce(
+                "Prediction could not be saved.",
+                priority=8,
             )
 
             self._show_notification(
@@ -1391,6 +1580,10 @@ class MainWindow(QMainWindow):
 
     def open_history(self):
         if self.history_state != "ready":
+            self.voice_manager.announce(
+                "Prediction history is currently unavailable.",
+                priority=8,
+            )
             self._show_notification(
                 "History Unavailable",
                 "Prediction history cannot be opened because "
@@ -1450,6 +1643,11 @@ class MainWindow(QMainWindow):
             if not self._history_error_notified:
                 self._history_error_notified = True
 
+                self.voice_manager.announce(
+                    "Prediction history refresh failed. "
+                    "History data may be unavailable.",
+                    priority=8,
+                )
                 self._show_notification(
                     "History Refresh Failed",
                     str(error),
@@ -1570,7 +1768,6 @@ class MainWindow(QMainWindow):
                 "prediction record(s).",
                 "success",
             )
-
         except Exception as error:
             self.dashboard.log_message(
                 f"Deleting all prediction history failed: {error}",
@@ -1605,7 +1802,10 @@ class MainWindow(QMainWindow):
         # a callback to this window's Qt notification bridge.
         self._error_handler.set_notification_callback(None)
 
+        self.voice_manager.shutdown()
+
         super().closeEvent(event)
+
 
 
 

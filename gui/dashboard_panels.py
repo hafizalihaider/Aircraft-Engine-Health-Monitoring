@@ -2,7 +2,7 @@
 import math
 
 from PySide6.QtCore import (
-    Qt, QDateTime, QTimer, Signal, QPointF, QRectF,
+    Qt, QSize, QDateTime, QTimer, Signal, QPointF, QRectF,
     QPropertyAnimation, QEasingCurve, QVariantAnimation
 )
 from PySide6.QtGui import (
@@ -11,7 +11,7 @@ from PySide6.QtGui import (
 from PySide6.QtWidgets import (
     QWidget, QFrame, QVBoxLayout, QHBoxLayout, QLabel, QGridLayout,
     QPlainTextEdit, QSizePolicy, QPushButton, QScrollArea,
-    QGraphicsOpacityEffect
+    QGraphicsOpacityEffect, QGraphicsDropShadowEffect, QToolButton
 )
 from gui.glass_effect import GlassPanel
 from gui.custom_icons import svg_icon
@@ -2260,8 +2260,9 @@ class PythonConsolePanel(GlassPanel):
         "DEBUG": "#8294AA",
     }
 
-    def __init__(self, parent=None):
+    def __init__(self, voice_manager, parent=None):
         super().__init__(parent)
+        self.voice_manager = voice_manager
 
         layout = QVBoxLayout(self)
         layout.setContentsMargins(12, 10, 12, 10)
@@ -2278,6 +2279,94 @@ class PythonConsolePanel(GlassPanel):
             ),
             1
         )
+
+        self.voice_toggle_button = QToolButton(self)
+        self.voice_toggle_button.setObjectName("voiceToggleButton")
+        self.voice_toggle_button.setCursor(
+            Qt.CursorShape.PointingHandCursor
+        )
+        self.voice_toggle_button.setToolTip(
+            "Toggle spoken system announcements"
+        )
+        self.voice_toggle_button.setAccessibleName(
+            "Voice announcements toggle"
+        )
+        self.voice_toggle_button.setAutoRaise(True)
+        self.voice_toggle_button.setFixedSize(54, 23)
+        self.voice_toggle_button.setIconSize(QSize(16, 16))
+        self.voice_toggle_button.setStyleSheet("""
+            QToolButton {
+                background: rgba(20, 65, 95, 100);
+                border: 1px solid rgba(105, 217, 255, 90);
+                border-radius: 7px;
+                padding: 5px;
+            }
+            QToolButton:hover {
+                background: rgba(35, 105, 145, 170);
+                border: 1px solid #69D9FF;
+            }
+            QToolButton:pressed {
+                background: rgba(10, 40, 65, 210);
+            }
+        """)
+
+        self._voice_speaking = False
+
+        self.voice_glow = QGraphicsDropShadowEffect(self.voice_toggle_button)
+        self.voice_glow.setColor(QColor("#69D9FF"))
+        self.voice_glow.setOffset(0, 0)
+        self.voice_glow.setBlurRadius(0)
+        self.voice_toggle_button.setGraphicsEffect(self.voice_glow)
+
+        self.voice_glow_animation = QPropertyAnimation(
+            self.voice_glow,
+            b"blurRadius",
+            self.voice_toggle_button,
+        )
+        self.voice_glow_animation.setDuration(900)
+        self.voice_glow_animation.setStartValue(2.0)
+        self.voice_glow_animation.setEndValue(13.0)
+        self.voice_glow_animation.setEasingCurve(
+            QEasingCurve.Type.InOutSine
+        )
+        self.voice_glow_animation.setLoopCount(-1)
+
+        def update_voice_glow(speaking):
+            self._voice_speaking = bool(speaking)
+
+            if not self.voice_manager.is_enabled() or not speaking:
+                self.voice_glow_animation.stop()
+                self.voice_glow.setBlurRadius(0)
+                return
+
+            if self.voice_glow_animation.state() != (
+                QPropertyAnimation.State.Running
+            ):
+                self.voice_glow_animation.start()
+
+        def update_voice_icon(enabled):
+            icon_name = "volume" if enabled else "volume-muted"
+            self.voice_toggle_button.setIcon(
+                svg_icon(icon_name, "#69D9FF", 22)
+            )
+            state = "enabled" if enabled else "disabled"
+            self.voice_toggle_button.setToolTip(
+                f"Voice announcements {state}. Click to toggle."
+            )
+            self.voice_toggle_button.setAccessibleName(
+                f"Voice announcements {state}"
+            )
+
+            update_voice_glow(
+                self._voice_speaking if enabled else False
+            )
+
+        update_voice_icon(self.voice_manager.is_enabled())
+        self.voice_toggle_button.clicked.connect(
+            self.voice_manager.toggle
+        )
+        self.voice_manager.enabledChanged.connect(update_voice_icon)
+        self.voice_manager.speakingChanged.connect(update_voice_glow)
 
         self.clear_button = QPushButton("CLEAR")
         self.clear_button.setCursor(
@@ -2310,7 +2399,12 @@ class PythonConsolePanel(GlassPanel):
         header_row.addWidget(
             self.clear_button,
             0,
-            Qt.AlignmentFlag.AlignTop
+            Qt.AlignmentFlag.AlignVCenter
+        )
+        header_row.addWidget(
+            self.voice_toggle_button,
+            0,
+            Qt.AlignmentFlag.AlignVCenter
         )
 
         layout.addLayout(header_row)
